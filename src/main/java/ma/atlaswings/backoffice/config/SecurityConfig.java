@@ -7,6 +7,7 @@ import java.util.Map;
 import jakarta.servlet.DispatcherType;
 import jakarta.servlet.http.HttpServletResponse;
 
+import ma.atlaswings.backoffice.auth.SessionLogin;
 import ma.atlaswings.backoffice.auth.SessionMaxAgeFilter;
 
 import org.springframework.beans.factory.annotation.Value;
@@ -77,16 +78,22 @@ public class SecurityConfig {
 			if (openApiDocs) {
 				requests.requestMatchers(HttpMethod.GET, API_DOCS_PATHS).permitAll();
 			}
+			// Half-done login (password OK, 2FA step missing): only the 2FA endpoints.
+			requests.requestMatchers(HttpMethod.POST, "/api/auth/2fa/verify")
+				.hasAuthority(SessionLogin.TWO_FACTOR_PENDING)
+				.requestMatchers(HttpMethod.POST, "/api/auth/2fa/setup", "/api/auth/2fa/confirm")
+				.hasAnyAuthority(SessionLogin.TWO_FACTOR_PENDING, "ROLE_OWNER", "ROLE_MANAGER", "ROLE_FLEET");
 			// Every role (FLEET included): its own auth calls, profile and trips. Everything else under
 			// /api is for OWNER and MANAGER only (finer rules: @PreAuthorize and the services).
 			requests.requestMatchers("/api/auth/**", "/api/me", "/api/fleet/**")
-				.authenticated()
+				.hasAnyRole("OWNER", "MANAGER", "FLEET")
 				.requestMatchers("/api/**")
 				.hasAnyRole("OWNER", "MANAGER")
 				.anyRequest()
 				.denyAll();
 		});
-		http.addFilterBefore(new SessionMaxAgeFilter(properties.auth().sessionMaxAge(), clock),
+		http.addFilterBefore(new SessionMaxAgeFilter(properties.auth().sessionMaxAge(),
+				properties.twoFactor().pendingTimeout(), clock),
 				SecurityContextHolderFilter.class);
 		http.csrf((csrf) -> csrf.spa().csrfTokenRepository(csrfTokenRepository));
 		http.securityContext((context) -> context.securityContextRepository(securityContextRepository));
@@ -102,6 +109,10 @@ public class SecurityConfig {
 				if (ex instanceof CsrfException) {
 					writeError(response, HttpServletResponse.SC_FORBIDDEN, "csrf_invalid",
 							"Missing or invalid CSRF token");
+				}
+				else if (isTwoFactorPending()) {
+					writeError(response, HttpServletResponse.SC_FORBIDDEN, "two_factor_pending",
+							"Finish the two-factor step first");
 				}
 				else {
 					writeError(response, HttpServletResponse.SC_FORBIDDEN, "forbidden", "You cannot do this");
@@ -153,6 +164,15 @@ public class SecurityConfig {
 	@Bean
 	UserDetailsService userDetailsService() {
 		return new InMemoryUserDetailsManager();
+	}
+
+	private static boolean isTwoFactorPending() {
+		org.springframework.security.core.Authentication authentication = org.springframework.security.core.context.SecurityContextHolder
+			.getContext()
+			.getAuthentication();
+		return authentication != null && authentication.getAuthorities()
+			.stream()
+			.anyMatch((authority) -> SessionLogin.TWO_FACTOR_PENDING.equals(authority.getAuthority()));
 	}
 
 	private static void writeError(HttpServletResponse response, int status, String code, String message)

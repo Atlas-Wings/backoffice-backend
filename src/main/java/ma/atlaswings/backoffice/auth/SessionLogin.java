@@ -11,6 +11,7 @@ import jakarta.servlet.http.HttpSession;
 import ma.atlaswings.backoffice.user.User;
 
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContext;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -20,14 +21,30 @@ import org.springframework.security.web.csrf.CsrfTokenRepository;
 import org.springframework.stereotype.Component;
 
 /**
- * Starts the logged-in session: new session id (stops session fixation), user saved in
- * the session, login time saved (for the 7-day max age), new CSRF token.
+ * Starts a session: new session id (stops session fixation), user saved in the session,
+ * new CSRF token.
+ * <ul>
+ * <li>{@link #start}: fully logged in (authority {@code ROLE_<role>}), login time saved for
+ * the 7-day max age.</li>
+ * <li>{@link #startPartial}: password OK but the 2FA step is missing. The only authority is
+ * {@link #TWO_FACTOR_PENDING}, so this session can only call the 2FA endpoints. It ends
+ * after {@code app.two-factor.pending-timeout}.</li>
+ * </ul>
  */
 @Component
 public class SessionLogin {
 
+	/** The only authority of a half-done (2FA) login. */
+	public static final String TWO_FACTOR_PENDING = "TWO_FACTOR_PENDING";
+
 	/** Session attribute: when this session's login happened (epoch milliseconds). */
 	public static final String LOGIN_AT_ATTRIBUTE = "backoffice.loginAt";
+
+	/** Session attribute: the {@link TwoFactorStage} name of a half-done login. */
+	public static final String STAGE_ATTRIBUTE = "backoffice.twoFactorStage";
+
+	/** Session attribute: when the half-done login started (epoch milliseconds). */
+	public static final String PENDING_AT_ATTRIBUTE = "backoffice.twoFactorPendingAt";
 
 	private final SecurityContextRepository securityContextRepository;
 
@@ -45,23 +62,56 @@ public class SessionLogin {
 		this.clock = clock;
 	}
 
+	/** Fully logged in. */
 	public void start(User loggedIn, HttpServletRequest request, HttpServletResponse response) {
-		AuthUser user = new AuthUser(loggedIn.getId(), loggedIn.getEmail(), loggedIn.getRole());
+		save(loggedIn, new SimpleGrantedAuthority("ROLE_" + loggedIn.getRole().name()), request, response);
+		HttpSession session = request.getSession();
+		session.setAttribute(LOGIN_AT_ATTRIBUTE, this.clock.millis());
+		session.removeAttribute(STAGE_ATTRIBUTE);
+		session.removeAttribute(PENDING_AT_ATTRIBUTE);
+	}
+
+	/** Password OK, the 2FA step is missing. */
+	public void startPartial(User user, TwoFactorStage stage, HttpServletRequest request,
+			HttpServletResponse response) {
+		save(user, new SimpleGrantedAuthority(TWO_FACTOR_PENDING), request, response);
+		HttpSession session = request.getSession();
+		session.setAttribute(STAGE_ATTRIBUTE, stage.name());
+		session.setAttribute(PENDING_AT_ATTRIBUTE, this.clock.millis());
+		session.removeAttribute(LOGIN_AT_ATTRIBUTE);
+	}
+
+	private void save(User user, GrantedAuthority authority, HttpServletRequest request,
+			HttpServletResponse response) {
+		AuthUser principal = new AuthUser(user.getId(), user.getEmail(), user.getRole());
 		if (request.getSession(false) != null) {
 			request.changeSessionId();
 		}
 		SecurityContext context = this.securityContextHolderStrategy.createEmptyContext();
-		context.setAuthentication(UsernamePasswordAuthenticationToken.authenticated(user, null,
-				List.of(new SimpleGrantedAuthority("ROLE_" + user.role().name()))));
+		context.setAuthentication(UsernamePasswordAuthenticationToken.authenticated(principal, null, List.of(authority)));
 		this.securityContextHolderStrategy.setContext(context);
 		this.securityContextRepository.saveContext(context, request, response);
 		this.csrfTokenRepository.saveToken(this.csrfTokenRepository.generateToken(request), request, response);
-		request.getSession().setAttribute(LOGIN_AT_ATTRIBUTE, this.clock.millis());
 	}
 
 	/** When this session's login happened, or null if unknown. */
 	public static Instant loginAt(HttpSession session) {
-		Object value = session.getAttribute(LOGIN_AT_ATTRIBUTE);
+		return instant(session.getAttribute(LOGIN_AT_ATTRIBUTE));
+	}
+
+	/** When the half-done login started, or null if this is not one. */
+	public static Instant pendingAt(HttpSession session) {
+		return instant(session.getAttribute(PENDING_AT_ATTRIBUTE));
+	}
+
+	/** The stage of a half-done login, or null. */
+	public static TwoFactorStage stage(HttpServletRequest request) {
+		HttpSession session = request.getSession(false);
+		Object value = (session != null) ? session.getAttribute(STAGE_ATTRIBUTE) : null;
+		return (value instanceof String name) ? TwoFactorStage.valueOf(name) : null;
+	}
+
+	private static Instant instant(Object value) {
 		return (value instanceof Long millis) ? Instant.ofEpochMilli(millis) : null;
 	}
 

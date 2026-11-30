@@ -31,6 +31,7 @@ import org.springframework.test.context.ActiveProfiles;
 		properties = { "SPRING_DATASOURCE_URL=jdbc:postgresql://unused:5432/unused",
 				"SPRING_DATASOURCE_USERNAME=unused", "SPRING_DATASOURCE_PASSWORD=unused",
 				"APP_BASE_URL=https://app.example.test", "RESEND_API_KEY=re_test_placeholder",
+				"APP_TOTP_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
 				"app.bootstrap.password-file=" + ProdProfileIntegrationTests.BOOTSTRAP_FILE })
 @ActiveProfiles("prod")
 @Import(TestcontainersConfiguration.class)

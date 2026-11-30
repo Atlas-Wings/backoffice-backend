@@ -32,7 +32,8 @@ class AppPropertiesTests {
 				"--app.bootstrap.owner-email=a@example.test", "--app.bootstrap.password-file=target/x.txt",
 				"--app.auth.max-failed-attempts=5", "--app.auth.lock-time=15m", "--app.auth.reset-token-ttl=1h", "--app.auth.invite-token-ttl=7d",
 				"--app.auth.session-max-age=7d", "--app.auth.forgot-password-max-requests=3",
-				"--app.auth.forgot-password-window=15m")) {
+				"--app.auth.forgot-password-window=15m", "--app.two-factor.issuer=Atlas Wings",
+				"--app.two-factor.pending-timeout=10m")) {
 			// should not get here
 		}
 		catch (RuntimeException ex) {

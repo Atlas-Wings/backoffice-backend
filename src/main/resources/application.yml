@@ -94,6 +94,14 @@ app:
     # Forgot password: at most this many emails per email + IP in the window.
     forgot-password-max-requests: 3
     forgot-password-window: 15m
+  two-factor:
+    # AES key for the TOTP secrets: base64 of 32 random bytes (openssl rand -base64 32).
+    # Empty locally = a random key for this run only. Required in prod.
+    encryption-key: ${APP_TOTP_ENCRYPTION_KEY:}
+    require-encryption-key: false
+    issuer: Atlas Wings
+    # A login with the right password but no code yet lasts this long.
+    pending-timeout: 10m
 
 logging:
   level:

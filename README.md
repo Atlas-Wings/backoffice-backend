@@ -102,8 +102,9 @@ See `.env.example`. Never commit real secrets.
 | `APP_MAIL_FROM` | Email sender | `Atlas Wings <no-reply@atlaswings.ma>` |
 | `APP_BOOTSTRAP_OWNER_EMAIL` | First OWNER, created when there is no OWNER | `admin@atlaswings.ma` |
 | `APP_BOOTSTRAP_PASSWORD_FILE` | Where its one-time password is written | `./bootstrap/owner-password.txt` (prod: `/app/bootstrap/owner-password.txt`) |
+| `APP_TOTP_ENCRYPTION_KEY` | AES key for 2FA secrets, base64 of 32 bytes (`openssl rand -base64 32`). Empty = random key for this run (local only). Never change it in prod | (empty) |
 
-In the `prod` profile the database variables, `APP_BASE_URL` and `RESEND_API_KEY` have no defaults:
+In the `prod` profile the database variables, `APP_BASE_URL`, `RESEND_API_KEY` and `APP_TOTP_ENCRYPTION_KEY` have no defaults:
 the app will not start if one is missing.
 
 ## Times
@@ -133,7 +134,10 @@ Auth (full details in Swagger):
 | `GET /api/auth/invitation?token=` | 200 `{email,displayName,role,fleetType}` · 400 `invalid_or_expired_token` |
 | `POST /api/auth/accept-invite` `{token,password}` | 200 me + `SESSION` cookie (logged in) · 400 `invalid_or_expired_token` · 422 `weak_password` |
 
-"me" = `{id,email,displayName,role,fleetType}` (`fleetType` is null unless FLEET).
+"me" = `{id,email,displayName,role,fleetType,twoFactorRequired,twoFactorEnabled}` (`fleetType` is null unless FLEET).
+
+Login and accept-invite answer "me" when the login is done, or `{"status":"2fa_required"}` / `{"status":"2fa_setup_required"}`
+when the 2FA step is missing (see below).
 
 Errors are JSON: `{"error":"code","message":"..."}`.
 
@@ -146,6 +150,23 @@ Errors are JSON: `{"error":"code","message":"..."}`.
 - **Password rules:** 10 to 128 characters, not a common password (`common-passwords.txt`), not the email.
   `reasons`: `too_short`, `too_long`, `too_common`, `same_as_email`.
 - **Reset link:** works once, expires after 1 hour. A reset logs the user out of every session.
+
+Two-factor (authenticator app, TOTP 6 digits, 30 s, issuer "Atlas Wings"):
+
+| Call | Who | Answer |
+| --- | --- | --- |
+| `POST /api/auth/2fa/verify` `{code}` or `{backupCode}` | half-done login (`2fa_required`) | 200 me (login done) · 401 `invalid_code` · 423 `locked` |
+| `POST /api/auth/2fa/setup` | half-done login (`2fa_setup_required`) or logged in | 200 `{secret,otpauthUri,qrCode}` (QR = SVG data URL) · 409 `already_enabled` |
+| `POST /api/auth/2fa/confirm` `{code}` | same as setup | 200 `{backupCodes:[10],user}` (codes shown ONCE; `user` = me when it finished a login) · 401 `invalid_code` |
+| `POST /api/auth/2fa/backup-codes` `{code}` | logged in | 200 `{backupCodes:[10]}` (old ones die) |
+| `POST /api/auth/2fa/disable` `{code}` | logged in | 204 · 409 `two_factor_required` |
+| `PUT /api/users/{id}/two-factor` `{required}` | OWNER only | 200 user |
+| `POST /api/users/{id}/two-factor/reset` | OWNER only, not on the OWNER | 200 user (their sessions end) |
+
+- A half-done login can only call the 2FA endpoints (other calls: 403 `two_factor_pending`) and ends after 10 minutes.
+- Wrong codes count toward the same lock as wrong passwords (5 in a row = 15 minutes).
+- A code works once (no replay); one 30 s step of clock drift is accepted.
+- Secrets are encrypted at rest (AES-GCM, `APP_TOTP_ENCRYPTION_KEY`). 10 backup codes, hashed, single use.
 
 Users (OWNER and MANAGER only; a MANAGER only sees and manages FLEET users, others answer 404):
 
@@ -160,7 +181,7 @@ Users (OWNER and MANAGER only; a MANAGER only sees and manages FLEET users, othe
 | `POST /api/users/{id}/enable` | 200 user |
 | `PUT /api/users/{id}/role` `{role,fleetType?}` | 200 user (their sessions end) · 403 `forbidden` · OWNER only |
 
-user = `{id,email,displayName,role,fleetType,status,enabled,invitedBy:{id,displayName},invitedAt,activatedAt,lastLoginAt,createdAt}`.
+user = `{id,email,displayName,role,fleetType,status,enabled,invitedBy:{id,displayName},invitedAt,activatedAt,lastLoginAt,createdAt,twoFactorRequired,twoFactorEnabled}`.
 
 - **Roles:** OWNER, MANAGER, FLEET (FLEET has `fleetType` DRIVER or CAR). No public sign-up.
 - **Invites:** OWNER invites MANAGER or FLEET; MANAGER invites FLEET; nobody invites OWNER. The email link

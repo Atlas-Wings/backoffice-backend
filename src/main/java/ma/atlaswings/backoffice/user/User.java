@@ -78,6 +78,23 @@ public class User {
 	@Column(name = "password_changed_at")
 	private Instant passwordChangedAt;
 
+	@Column(name = "two_factor_required", nullable = false)
+	private boolean twoFactorRequired;
+
+	/** Encrypted TOTP secret. Null = 2FA not set up. */
+	@Column(name = "totp_secret")
+	private String totpSecret;
+
+	/** Encrypted secret from "setup", waiting for "confirm". */
+	@Column(name = "totp_pending_secret")
+	private String totpPendingSecret;
+
+	@Column(name = "two_factor_enabled_at")
+	private Instant twoFactorEnabledAt;
+
+	@Column(name = "totp_last_step")
+	private Long totpLastStep;
+
 	protected User() {
 	}
 
@@ -199,6 +216,62 @@ public class User {
 	public void renewInvite(Instant now) {
 		this.invitedAt = now;
 		this.updatedAt = now;
+	}
+
+	/** 2FA is set up (a confirmed authenticator app). */
+	public boolean isTwoFactorEnabled() {
+		return this.totpSecret != null;
+	}
+
+	public void setTwoFactorRequired(boolean required, Instant now) {
+		this.twoFactorRequired = required;
+		this.updatedAt = now;
+	}
+
+	public void startTwoFactorSetup(String encryptedSecret, Instant now) {
+		this.totpPendingSecret = encryptedSecret;
+		this.updatedAt = now;
+	}
+
+	public void enableTwoFactor(long usedStep, Instant now) {
+		this.totpSecret = this.totpPendingSecret;
+		this.totpPendingSecret = null;
+		this.twoFactorEnabledAt = now;
+		this.totpLastStep = usedStep;
+		this.updatedAt = now;
+	}
+
+	/** Turned off by the user, or reset by the OWNER. */
+	public void clearTwoFactor(Instant now) {
+		this.totpSecret = null;
+		this.totpPendingSecret = null;
+		this.twoFactorEnabledAt = null;
+		this.totpLastStep = null;
+		this.updatedAt = now;
+	}
+
+	public void useTotpStep(long step) {
+		this.totpLastStep = step;
+	}
+
+	public boolean isTwoFactorRequired() {
+		return this.twoFactorRequired;
+	}
+
+	public String getTotpSecret() {
+		return this.totpSecret;
+	}
+
+	public String getTotpPendingSecret() {
+		return this.totpPendingSecret;
+	}
+
+	public Instant getTwoFactorEnabledAt() {
+		return this.twoFactorEnabledAt;
+	}
+
+	public Long getTotpLastStep() {
+		return this.totpLastStep;
 	}
 
 	public UUID getId() {

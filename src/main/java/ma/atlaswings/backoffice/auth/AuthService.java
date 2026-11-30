@@ -105,9 +105,19 @@ public class AuthService {
 					ip, userAgent);
 			throw lockedNow ? ApiException.locked(user.lockSecondsLeft(now)) : invalidCredentials();
 		}
-		user.recordLogin(now);
-		this.loginEvents.record(user.getId(), LoginEvent.LOGIN_SUCCESS, ip, userAgent);
+		finishOrWaitForSecondStep(user, now, ip, userAgent);
 		return user;
+	}
+
+	/**
+	 * Right password. Without 2FA the login is done. With 2FA the wrong-try counter is NOT
+	 * cleared yet (so wrong codes keep counting toward the lock); see TwoFactorService.
+	 */
+	private void finishOrWaitForSecondStep(User user, Instant now, String ip, String userAgent) {
+		if (TwoFactorStage.after(user) == null) {
+			user.recordLogin(now);
+			this.loginEvents.record(user.getId(), LoginEvent.LOGIN_SUCCESS, ip, userAgent);
+		}
 	}
 
 	private User failUnknownEmail(String email, String password) {
@@ -178,8 +188,7 @@ public class AuthService {
 		Instant now = this.clock.instant();
 		user.activate(this.passwordEncoder.encode(password), now);
 		this.invitationTokens.deleteAll(user);
-		user.recordLogin(now);
-		this.loginEvents.record(user.getId(), LoginEvent.LOGIN_SUCCESS, ip, userAgent);
+		finishOrWaitForSecondStep(user, now, ip, userAgent);
 		return user;
 	}
 

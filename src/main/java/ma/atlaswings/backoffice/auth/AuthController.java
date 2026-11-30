@@ -76,6 +76,8 @@ public class AuthController {
 	}
 
 	@Operation(summary = "Log in", description = "Starts a session (SESSION cookie) and sends a new XSRF-TOKEN cookie. "
+			+ "Answer: me, or {status: 2fa_required | 2fa_setup_required} with a half-done session that can only "
+			+ "call the 2FA endpoints (10 minutes). "
 			+ "5 wrong passwords in a row lock the account for 15 minutes (the 5th already answers 423).")
 	@ApiResponse(responseCode = "200", description = "Logged in")
 	@ApiResponse(responseCode = "401", description = "invalid_credentials (unknown email or wrong password)",
@@ -83,12 +85,11 @@ public class AuthController {
 	@ApiResponse(responseCode = "423", description = "locked, with retryAfterSeconds (also in the Retry-After header)",
 			content = @Content(schema = @Schema(implementation = ApiError.class)))
 	@PostMapping("/login")
-	public MeResponse login(@Valid @RequestBody LoginRequest body, HttpServletRequest request,
+	public Object login(@Valid @RequestBody LoginRequest body, HttpServletRequest request,
 			HttpServletResponse response) {
 		User loggedIn = this.authService.login(body.email(), body.password(), request.getRemoteAddr(),
 				request.getHeader(HttpHeaders.USER_AGENT));
-		this.sessionLogin.start(loggedIn, request, response);
-		return MeResponse.from(loggedIn);
+		return afterPassword(loggedIn, request, response);
 	}
 
 	@Operation(summary = "Log out", description = "Ends this session. Works even if not logged in.")
@@ -177,12 +178,25 @@ public class AuthController {
 	@ApiResponse(responseCode = "422", description = "weak_password",
 			content = @Content(schema = @Schema(implementation = ApiError.class)))
 	@PostMapping("/accept-invite")
-	public MeResponse acceptInvite(@Valid @RequestBody AcceptInviteRequest body, HttpServletRequest request,
+	public Object acceptInvite(@Valid @RequestBody AcceptInviteRequest body, HttpServletRequest request,
 			HttpServletResponse response) {
 		User user = this.authService.acceptInvite(body.token(), body.password(), request.getRemoteAddr(),
 				request.getHeader(HttpHeaders.USER_AGENT));
-		this.sessionLogin.start(user, request, response);
-		return MeResponse.from(user);
+		return afterPassword(user, request, response);
+	}
+
+	/**
+	 * Right password: fully logged in (me), or a half-done login waiting for the 2FA step
+	 * ({@code {"status":"2fa_required"}} or {@code {"status":"2fa_setup_required"}}).
+	 */
+	private Object afterPassword(User user, HttpServletRequest request, HttpServletResponse response) {
+		TwoFactorStage stage = TwoFactorStage.after(user);
+		if (stage == null) {
+			this.sessionLogin.start(user, request, response);
+			return MeResponse.from(user);
+		}
+		this.sessionLogin.startPartial(user, stage, request, response);
+		return new LoginStep(stage.status());
 	}
 
 	private AuthUser currentUser() {
@@ -212,11 +226,18 @@ public class AuthController {
 	}
 
 	/** @param fleetType null unless the role is FLEET */
-	public record MeResponse(UUID id, String email, String displayName, Role role, FleetType fleetType) {
+	/**
+	 * @param status {@code 2fa_required} or {@code 2fa_setup_required}
+	 */
+	public record LoginStep(String status) {
+	}
+
+	public record MeResponse(UUID id, String email, String displayName, Role role, FleetType fleetType,
+			boolean twoFactorRequired, boolean twoFactorEnabled) {
 
 		public static MeResponse from(User user) {
 			return new MeResponse(user.getId(), user.getEmail(), user.getDisplayName(), user.getRole(),
-					user.getFleetType());
+					user.getFleetType(), user.isTwoFactorRequired(), user.isTwoFactorEnabled());
 		}
 
 	}

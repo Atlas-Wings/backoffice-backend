@@ -19,7 +19,7 @@ import org.springframework.validation.annotation.Validated;
 @Validated
 @ConfigurationProperties(prefix = "app")
 public record AppProperties(@NotBlank String baseUrl, @Valid @NotNull Mail mail, @Valid @NotNull Bootstrap bootstrap,
-		@Valid @NotNull Auth auth) {
+		@Valid @NotNull Auth auth, @Valid @NotNull TwoFactor twoFactor) {
 
 	public AppProperties {
 		RequiredSetting.check("app.base-url (APP_BASE_URL)", baseUrl);
@@ -67,6 +67,22 @@ public record AppProperties(@NotBlank String baseUrl, @Valid @NotNull Mail mail,
 			@NotNull Duration inviteTokenTtl,
 			@NotNull Duration sessionMaxAge, @Min(1) int forgotPasswordMaxRequests,
 			@NotNull Duration forgotPasswordWindow) {
+	}
+
+
+	/**
+	 * @param encryptionKey AES key for TOTP secrets, base64 of 32 bytes (APP_TOTP_ENCRYPTION_KEY)
+	 * @param requireEncryptionKey true in prod: the app does not start without the key
+	 * @param issuer name shown in the authenticator app
+	 * @param pendingTimeout how long a half-done login (password OK, code missing) lasts
+	 */
+	public record TwoFactor(String encryptionKey, boolean requireEncryptionKey, @NotBlank String issuer,
+			@NotNull Duration pendingTimeout) {
+
+		public TwoFactor {
+			RequiredSetting.check("app.two-factor.encryption-key (APP_TOTP_ENCRYPTION_KEY)", encryptionKey);
+		}
+
 	}
 
 }

@@ -35,6 +35,10 @@ app:
   bootstrap:
     # Volume /opt/backoffice/bootstrap on the server (see deploy/compose.prod.yaml).
     password-file: /app/bootstrap/owner-password.txt
+  two-factor:
+    encryption-key: ${APP_TOTP_ENCRYPTION_KEY}
+    # Fail at startup instead of using a random key.
+    require-encryption-key: true
 
 logging:
   level:

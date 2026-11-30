@@ -16,6 +16,7 @@ import jakarta.validation.constraints.Size;
 import ma.atlaswings.backoffice.auth.AuthUser;
 import ma.atlaswings.backoffice.common.ApiError;
 import ma.atlaswings.backoffice.common.PageResponse;
+import ma.atlaswings.backoffice.twofactor.TwoFactorService;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -44,8 +45,11 @@ public class UserController {
 
 	private final UserAdminService service;
 
-	public UserController(UserAdminService service) {
+	private final TwoFactorService twoFactor;
+
+	public UserController(UserAdminService service, TwoFactorService twoFactor) {
 		this.service = service;
+		this.twoFactor = twoFactor;
 	}
 
 	@Operation(summary = "List users", description = "Paged (page is 0-based, size 1 to 100), sorted by name. "
@@ -129,6 +133,29 @@ public class UserController {
 	public UserResponse changeRole(@AuthenticationPrincipal AuthUser actor, @PathVariable UUID id,
 			@Valid @RequestBody ChangeRoleRequest body) {
 		return this.service.changeRole(actor.id(), id, body.role(), body.fleetType());
+	}
+
+	@Operation(summary = "Require 2FA for a user (OWNER only)",
+			description = "On: the user must set up 2FA at the next login. Works for the OWNER too.")
+	@PutMapping("/{id}/two-factor")
+	@PreAuthorize("hasRole('OWNER')")
+	public UserResponse twoFactorRequired(@AuthenticationPrincipal AuthUser actor, @PathVariable UUID id,
+			@Valid @RequestBody TwoFactorRequiredRequest body) {
+		return this.twoFactor.setRequired(actor.id(), id, body.required());
+	}
+
+	@Operation(summary = "Reset a user's 2FA (OWNER only)",
+			description = "Removes their app and backup codes; they set it up again at the next login (if required). "
+					+ "Their sessions end. Not on the OWNER.")
+	@ApiResponse(responseCode = "403", description = "forbidden",
+			content = @Content(schema = @Schema(implementation = ApiError.class)))
+	@PostMapping("/{id}/two-factor/reset")
+	@PreAuthorize("hasRole('OWNER')")
+	public UserResponse resetTwoFactor(@AuthenticationPrincipal AuthUser actor, @PathVariable UUID id) {
+		return this.twoFactor.reset(actor.id(), id);
+	}
+
+	public record TwoFactorRequiredRequest(@NotNull Boolean required) {
 	}
 
 	public record InviteRequest(@NotBlank @Email @Size(max = 320) String email,
