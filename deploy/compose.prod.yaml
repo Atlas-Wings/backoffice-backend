@@ -1,0 +1,81 @@
+# Production stack for the Atlas Wings back office API.
+# Lives in /opt/backoffice on the VPS, next to a .env file (see .env.example).
+# Run: docker compose -f compose.prod.yaml up -d --wait
+#
+# - own compose project ("backoffice") and own internal network
+# - own Postgres with a named volume and NO published port
+# - the API has NO published port either: Caddy (its own compose project) reaches it
+#   on the external "edge" network as api:8080 and serves https://api.atlaswings.ma
+name: backoffice
+
+services:
+  db:
+    image: postgres:18
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:?set POSTGRES_DB in .env}
+      POSTGRES_USER: ${POSTGRES_USER:?set POSTGRES_USER in .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      # Postgres 18 images keep data under /var/lib/postgresql (not .../data).
+      - db-data:/var/lib/postgresql
+    networks:
+      - internal
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    deploy:
+      resources:
+        limits:
+          memory: 1g
+    logging: &logging
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+
+  api:
+    image: ghcr.io/atlas-wings/backoffice-backend:${IMAGE_TAG:-latest}
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      SPRING_PROFILES_ACTIVE: prod
+      SPRING_DATASOURCE_URL: ${SPRING_DATASOURCE_URL:?set SPRING_DATASOURCE_URL in .env}
+      SPRING_DATASOURCE_USERNAME: ${SPRING_DATASOURCE_USERNAME:?set SPRING_DATASOURCE_USERNAME in .env}
+      SPRING_DATASOURCE_PASSWORD: ${SPRING_DATASOURCE_PASSWORD:?set SPRING_DATASOURCE_PASSWORD in .env}
+      APP_TIME_ZONE: ${APP_TIME_ZONE:-Africa/Casablanca}
+    networks:
+      internal: {}
+      edge:
+        # Caddy: reverse_proxy api:8080
+        aliases:
+          - api
+    healthcheck:
+      # The image has curl (see Dockerfile). Readiness = app started and DB reachable.
+      test: ["CMD", "curl", "-fsS", "http://localhost:8080/actuator/health/readiness"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+    deploy:
+      resources:
+        limits:
+          memory: 1g # the JVM uses 75% of this (MaxRAMPercentage=75)
+    logging: *logging
+
+networks:
+  internal:
+    name: backoffice-internal
+  edge:
+    # Created by the Caddy compose project. Name can be changed with EDGE_NETWORK in .env.
+    name: ${EDGE_NETWORK:-edge}
+    external: true
+
+volumes:
+  db-data:
+    name: backoffice-db-data

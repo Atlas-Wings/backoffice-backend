@@ -63,6 +63,10 @@ docker run -p 8080:8080 \
 
 The image runs as a non-root user and has a Docker `HEALTHCHECK` on the readiness probe.
 
+## Deploy
+
+Every push to `main` runs `.github/workflows/ci-cd.yml`: build & test, then build & push the Docker image, then deploy to the VPS. See [deploy/README.md](deploy/README.md).
+
 ## Environment variables
 
 See `.env.example`. Never commit real secrets.

@@ -8,3 +8,8 @@ spring:
   docker:
     compose:
       enabled: false
+
+server:
+  # The API runs behind Caddy (HTTPS). Use its X-Forwarded-* headers for the real
+  # scheme, host and client IP. Safe because the API port is not published: only Caddy reaches it.
+  forward-headers-strategy: framework
