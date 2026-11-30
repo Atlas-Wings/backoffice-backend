@@ -1,7 +1,11 @@
-# Local development database only. Not used in production.
-# Spring Boot starts it automatically on `./mvnw spring-boot:run`,
-# or start it yourself with `docker compose up -d`.
-# The password below is a local-only dev value, not a real secret.
+# LOCAL development only. Not used in production (see deploy/compose.prod.yaml).
+#
+# Everything (database + backend) with one command:
+#   docker compose --profile app up -d --build
+# Database only (for ./mvnw spring-boot:run, which starts it for you):
+#   docker compose up -d
+#
+# All passwords and keys below are local dev values, not real secrets. Never use them in prod.
 services:
   postgres:
     image: 'postgres:18'
@@ -14,6 +18,38 @@ services:
       - '5432:5432'
     volumes:
       - 'backoffice-postgres-data:/var/lib/postgresql'
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U backoffice -d backoffice']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # The backend, built from the Dockerfile, with local settings. Only with --profile app,
+  # so ./mvnw spring-boot:run does not start a second backend on port 8080.
+  backend:
+    profiles: ['app']
+    build: .
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      # "dev" = the default settings of application.yml (not prod): cookies not Secure,
+      # Swagger on (http://localhost:8080/swagger-ui.html).
+      SPRING_PROFILES_ACTIVE: 'dev'
+      SPRING_DATASOURCE_URL: 'jdbc:postgresql://postgres:5432/backoffice'
+      SPRING_DATASOURCE_USERNAME: 'backoffice'
+      SPRING_DATASOURCE_PASSWORD: 'backoffice'
+      APP_BASE_URL: 'http://localhost:3000'
+      # Empty: no email is sent; reset and invite links are written to the backend log.
+      RESEND_API_KEY: ''
+      # DEV ONLY key for the 2FA secrets. Public in git on purpose: NEVER use it in prod.
+      APP_TOTP_ENCRYPTION_KEY: 'ZGV2LW9ubHktbm90LWEtc2VjcmV0LWF0bGFzd2luZ3M='
+      # The first OWNER's one-time password lands in ./bootstrap/owner-password.txt (git-ignored).
+      APP_BOOTSTRAP_PASSWORD_FILE: '/app/bootstrap/owner-password.txt'
+    volumes:
+      - './bootstrap:/app/bootstrap'
+    ports:
+      - '8080:8080'
 
 volumes:
   backoffice-postgres-data:

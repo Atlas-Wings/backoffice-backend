@@ -12,7 +12,33 @@ Status: login and sessions are done (Module 1, part 1). 2FA, roles screens and t
 
 You do not need to install Maven. Use the Maven wrapper (`./mvnw`, or `mvnw.cmd` on Windows).
 
-## Run locally
+## Run everything locally (one command, no Java needed)
+
+Docker must be running. From this folder:
+
+```bash
+docker compose --profile app up -d --build      # start (or update after a git pull)
+docker compose --profile app ps                 # status
+docker compose --profile app stop               # stop (data is kept)
+docker compose --profile app down -v            # reset: delete the local database too
+```
+
+- Backend: http://localhost:8080 (Swagger: http://localhost:8080/swagger-ui.html). Database: `localhost:5432`
+  (db, user and password: `backoffice`). Data is kept in the Docker volume `backoffice-postgres-data`.
+- The frontend (http://localhost:3000) uses this backend. Reset and invite links point to http://localhost:3000.
+- Local settings: profile `dev`, cookies not Secure, Swagger on, no emails sent, a DEV ONLY 2FA key (in `compose.yaml`).
+- **Local owner:** `admin@atlaswings.ma`. Its random password is written once to `./bootstrap/owner-password.txt`
+  (git-ignored) at the first start. After a reset (`down -v`), delete that file before starting again, so a new owner
+  and a new password are made.
+- **Reset and invite links** are not emailed locally. They appear in the backend log:
+
+  ```bash
+  docker compose logs backend | grep -A10 "EMAIL (not sent"
+  ```
+
+  (Windows PowerShell: `docker compose logs backend | Select-String -Context 0,10 "EMAIL \(not sent"`)
+
+## Run locally with Java 21
 
 ```bash
 ./mvnw spring-boot:run
