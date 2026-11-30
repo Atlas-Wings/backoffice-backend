@@ -61,6 +61,15 @@ class ApplicationIntegrationTests {
 	}
 
 	@Test
+	void apiDocsAreOnLocally() throws Exception {
+		HttpResponse<String> docs = get("/v3/api-docs");
+		assertThat(docs.statusCode()).isEqualTo(200);
+		assertThat(docs.body()).contains("\"/api/ping\"").contains("Atlas Wings Back Office API");
+		assertThat(get("/swagger-ui.html").statusCode()).isIn(200, 302);
+		assertThat(get("/swagger-ui/index.html").statusCode()).isEqualTo(200);
+	}
+
+	@Test
 	void flywayBaselineRan() {
 		Integer applied = this.jdbc.queryForObject(
 				"SELECT count(*) FROM flyway_schema_history WHERE version = '1' AND success", Integer.class);

@@ -28,6 +28,11 @@ curl http://localhost:8080/actuator/health
 curl http://localhost:8080/api/ping
 ```
 
+## API docs (Swagger, local only)
+
+Run the app locally, then open http://localhost:8080/swagger-ui.html (raw OpenAPI JSON: http://localhost:8080/v3/api-docs).
+Swagger is on only for local runs and tests. The `prod` profile turns it off, so these pages do not exist in production.
+
 ## Run tests
 
 ```bash

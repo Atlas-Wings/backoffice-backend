@@ -44,6 +44,15 @@ management:
         enabled: true
       show-details: never
 
+# API docs (local only). On by default for local runs and tests:
+#   Swagger UI http://localhost:8080/swagger-ui.html, OpenAPI JSON /v3/api-docs
+# The prod profile turns both off, so these paths do not exist in production.
+springdoc:
+  api-docs:
+    enabled: true
+  swagger-ui:
+    enabled: true
+
 app:
   # Business time zone: JVM default, for business rules like "today" or opening hours.
   # It does not change the API (UTC) or the database (UTC).
