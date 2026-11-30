@@ -1,0 +1,50 @@
+# Default (local) configuration.
+# Every value can be overridden with an environment variable (see .env.example).
+spring:
+  application:
+    name: backoffice-backend
+  datasource:
+    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/backoffice}
+    username: ${SPRING_DATASOURCE_USERNAME:backoffice}
+    password: ${SPRING_DATASOURCE_PASSWORD:backoffice}
+  jpa:
+    open-in-view: false
+    hibernate:
+      # Flyway owns the schema. Hibernate only checks that entities match the tables.
+      ddl-auto: validate
+    properties:
+      hibernate:
+        # Times are stored in UTC, whatever the JVM or server time zone is.
+        jdbc:
+          time_zone: UTC
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+  jackson:
+    # The API sends times in UTC (ISO-8601 with Z). The frontend shows them in Casablanca time.
+    time-zone: UTC
+  docker:
+    compose:
+      # Local runs: ./mvnw spring-boot:run starts the Postgres in compose.yaml if Docker is up.
+      lifecycle-management: start-only
+
+server:
+  port: ${SERVER_PORT:8080}
+  # Clean stop: finish running requests before the app shuts down.
+  shutdown: graceful
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      show-details: never
+
+app:
+  # Business time zone: JVM default, for business rules like "today" or opening hours.
+  # It does not change the API (UTC) or the database (UTC).
+  time-zone: ${APP_TIME_ZONE:Africa/Casablanca}

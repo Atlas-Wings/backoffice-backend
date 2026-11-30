@@ -1,0 +1,19 @@
+# Local development database only. Not used in production.
+# Spring Boot starts it automatically on `./mvnw spring-boot:run`,
+# or start it yourself with `docker compose up -d`.
+# The password below is a local-only dev value, not a real secret.
+services:
+  postgres:
+    image: 'postgres:18'
+    environment:
+      - 'POSTGRES_DB=backoffice'
+      - 'POSTGRES_USER=backoffice'
+      - 'POSTGRES_PASSWORD=backoffice'
+      - 'TZ=Africa/Casablanca'
+    ports:
+      - '5432:5432'
+    volumes:
+      - 'backoffice-postgres-data:/var/lib/postgresql'
+
+volumes:
+  backoffice-postgres-data:

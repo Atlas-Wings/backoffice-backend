@@ -1,0 +1,4 @@
+-- Baseline migration: intentionally empty.
+-- It only marks the start of the schema history. Business tables come with the modules
+-- (Module 1: users, roles, action log). Add new files as V2__description.sql, V3__..., and so on.
+-- Never edit a migration that has already run.
