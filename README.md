@@ -189,6 +189,26 @@ user = `{id,email,displayName,role,fleetType,status,enabled,invitedBy:{id,displa
 - **Disable, never delete.** The OWNER can never be disabled or demoted; nobody becomes OWNER.
 - **FLEET** only reaches `/api/auth/*`, `/api/me` and `/api/fleet/trips` (empty list for now). Everything else: 403.
 
+Action log (ACC-17..22):
+
+| Call | Who | Answer |
+| --- | --- | --- |
+| `GET /api/audit?userId=&action=&category=&from=&to=&targetType=&targetId=&page=0&size=50` | OWNER: all. MANAGER: category `OPERATIONS` only. FLEET: 403 | 200 `{items,page,size,totalItems,totalPages}`, newest first |
+
+entry = `{id,at,actor:{type,id,email,displayName},action,category,targetType,targetId,oldValue,newValue,clientIp,peerIp,userAgent}`.
+`from` (inclusive) and `to` (exclusive) are ISO-8601 instants. `userId` matches the actor or the target user.
+
+- **One append-only table** `audit_log`. A database trigger refuses UPDATE, DELETE and TRUNCATE; there is no API to change it.
+- **Categories:** ACCESS (logins, logouts, passwords, own 2FA), USERS (invites, roles, disable/enable, 2FA rules), OPERATIONS and CONFIG (later modules).
+- **Recorded now:** LOGIN_SUCCESS, LOGIN_FAILED (`newValue.reason`: wrong_password / wrong_code), ACCOUNT_LOCKED, LOGIN_BLOCKED, LOGOUT, LOGOUT_ALL,
+  PASSWORD_RESET_REQUESTED, PASSWORD_RESET, TWO_FACTOR_ENABLED, TWO_FACTOR_DISABLED, BACKUP_CODES_REGENERATED, USER_INVITED, INVITE_RESENT,
+  INVITE_CANCELLED, USER_ACTIVATED, USER_DISABLED, USER_ENABLED, ROLE_CHANGED, TWO_FACTOR_REQUIRED_CHANGED, TWO_FACTOR_RESET, OWNER_CREATED (actor SYSTEM).
+  Failed logins for unknown emails are not recorded (people sometimes type a password in the email field).
+- **For later modules:** inject `AuditLog` and call `record(action, actorId, targetType, targetId, oldValue, newValue)` in the same
+  transaction as the change. Never put passwords, tokens or secrets in the values.
+- **Client IP:** `clientIp` = first `X-Forwarded-For` address, `peerIp` = the direct peer (the proxy). Until the backend is only reachable
+  through Vercel and Caddy (BUGS #1), anyone calling it directly can fake `clientIp`. Caddy must pass Vercel's `X-Forwarded-For` through.
+
 Other `/api` calls need a logged-in OWNER or MANAGER (401 not logged in, 403 FLEET). Other paths are denied.
 
 ## Database migrations

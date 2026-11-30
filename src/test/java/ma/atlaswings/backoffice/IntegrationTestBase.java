@@ -77,7 +77,6 @@ public abstract class IntegrationTestBase {
 	@BeforeEach
 	void cleanState() throws IOException {
 		this.jdbc.update("DELETE FROM spring_session");
-		this.jdbc.update("DELETE FROM login_events");
 		this.jdbc.update("DELETE FROM password_reset_tokens");
 		this.jdbc.update("DELETE FROM invitation_tokens");
 		this.jdbc.update("DELETE FROM users");
@@ -112,8 +111,9 @@ public abstract class IntegrationTestBase {
 	}
 
 	protected List<String> events(User user) {
-		return this.jdbc.queryForList("SELECT event FROM login_events WHERE user_id = ? ORDER BY created_at, event",
-				String.class, user.getId());
+		return this.jdbc.queryForList(
+				"SELECT action FROM audit_log WHERE actor_id = ? OR (target_type = 'USER' AND target_id = ?) ORDER BY id",
+				String.class, user.getId(), user.getId().toString());
 	}
 
 	/** Token from the invite link in the last email sent to this address. */
@@ -162,6 +162,8 @@ public abstract class IntegrationTestBase {
 		private final int port;
 
 		private final CookieManager cookies = new CookieManager();
+
+		private final java.util.Map<String, String> headers = new java.util.LinkedHashMap<>();
 
 		private final HttpClient http;
 
@@ -218,6 +220,12 @@ public abstract class IntegrationTestBase {
 			return post("/api/auth/login", json("email", email, "password", password));
 		}
 
+		/** Sends this header on every request (e.g. X-Forwarded-For). */
+		public Client header(String name, String value) {
+			this.headers.put(name, value);
+			return this;
+		}
+
 		public String cookie(String name) {
 			return this.cookies.getCookieStore()
 				.getCookies()
@@ -229,6 +237,7 @@ public abstract class IntegrationTestBase {
 		}
 
 		private HttpResponse<String> send(HttpRequest.Builder request) throws Exception {
+			this.headers.forEach(request::header);
 			return this.http.send(request.header("User-Agent", "test-browser").build(),
 					HttpResponse.BodyHandlers.ofString());
 		}

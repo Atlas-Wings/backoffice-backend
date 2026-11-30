@@ -17,9 +17,11 @@ springdoc:
     enabled: false
 
 server:
-  # The API runs behind Caddy (HTTPS). Use its X-Forwarded-* headers for the real
-  # scheme, host and client IP. Safe because the API port is not published: only Caddy reaches it.
-  forward-headers-strategy: framework
+  # The API runs behind Vercel and Caddy (HTTPS). The app reads X-Forwarded-For itself
+  # (audit.ClientIp: first address = client, direct peer kept too), so Spring must NOT
+  # rewrite the request: "framework" would replace the peer address and drop the header.
+  # Cookies are Secure by config (below), not by the request scheme.
+  forward-headers-strategy: none
   servlet:
     session:
       cookie:

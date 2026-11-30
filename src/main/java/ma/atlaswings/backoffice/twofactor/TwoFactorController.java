@@ -21,7 +21,6 @@ import ma.atlaswings.backoffice.common.ApiError;
 import ma.atlaswings.backoffice.common.ApiException;
 import ma.atlaswings.backoffice.user.User;
 
-import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -61,8 +60,7 @@ public class TwoFactorController {
 	public MeResponse verify(@AuthenticationPrincipal AuthUser principal, @Valid @RequestBody VerifyRequest body,
 			HttpServletRequest request, HttpServletResponse response) {
 		requireStage(request, TwoFactorStage.VERIFY);
-		User user = this.service.verifyLogin(principal.id(), body.code(), body.backupCode(), request.getRemoteAddr(),
-				request.getHeader(HttpHeaders.USER_AGENT));
+		User user = this.service.verifyLogin(principal.id(), body.code(), body.backupCode());
 		this.sessionLogin.start(user, request, response);
 		return MeResponse.from(user);
 	}
@@ -90,11 +88,9 @@ public class TwoFactorController {
 	public ConfirmResponse confirm(@AuthenticationPrincipal AuthUser principal, @Valid @RequestBody CodeRequest body,
 			HttpServletRequest request, HttpServletResponse response) {
 		TwoFactorStage stage = requireSetupAllowed(request);
-		String ip = request.getRemoteAddr();
-		String userAgent = request.getHeader(HttpHeaders.USER_AGENT);
-		List<String> codes = this.service.confirm(principal.id(), body.code(), ip, userAgent);
+		List<String> codes = this.service.confirm(principal.id(), body.code());
 		if (stage == TwoFactorStage.SETUP) {
-			User user = this.service.completeLogin(principal.id(), ip, userAgent);
+			User user = this.service.completeLogin(principal.id());
 			this.sessionLogin.start(user, request, response);
 			return new ConfirmResponse(codes, MeResponse.from(user));
 		}
@@ -107,8 +103,7 @@ public class TwoFactorController {
 	public BackupCodesResponse backupCodes(@AuthenticationPrincipal AuthUser principal,
 			@Valid @RequestBody CodeRequest body, HttpServletRequest request) {
 		requireFullLogin(request);
-		return new BackupCodesResponse(this.service.regenerateBackupCodes(principal.id(), body.code(),
-				request.getRemoteAddr(), request.getHeader(HttpHeaders.USER_AGENT)));
+		return new BackupCodesResponse(this.service.regenerateBackupCodes(principal.id(), body.code()));
 	}
 
 	@Operation(summary = "Turn my 2FA off", description = "Needs a code from the app. Not allowed while the "
@@ -118,8 +113,7 @@ public class TwoFactorController {
 	public ResponseEntity<Void> disable(@AuthenticationPrincipal AuthUser principal,
 			@Valid @RequestBody CodeRequest body, HttpServletRequest request) {
 		requireFullLogin(request);
-		this.service.disable(principal.id(), body.code(), request.getRemoteAddr(),
-				request.getHeader(HttpHeaders.USER_AGENT));
+		this.service.disable(principal.id(), body.code());
 		return ResponseEntity.noContent().build();
 	}
 

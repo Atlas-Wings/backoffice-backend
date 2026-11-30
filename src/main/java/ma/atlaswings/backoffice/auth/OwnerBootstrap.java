@@ -9,8 +9,11 @@ import java.nio.file.attribute.PosixFilePermission;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.security.SecureRandom;
 import java.time.Clock;
+import java.util.Map;
 import java.util.Set;
 
+import ma.atlaswings.backoffice.audit.AuditAction;
+import ma.atlaswings.backoffice.audit.AuditLog;
 import ma.atlaswings.backoffice.common.Emails;
 import ma.atlaswings.backoffice.config.AppProperties;
 import ma.atlaswings.backoffice.user.Role;
@@ -55,6 +58,8 @@ public class OwnerBootstrap implements ApplicationRunner {
 
 	private final TransactionTemplate transaction;
 
+	private final AuditLog auditLog;
+
 	private final Clock clock;
 
 	private final String ownerEmail;
@@ -62,8 +67,9 @@ public class OwnerBootstrap implements ApplicationRunner {
 	private final Path passwordFile;
 
 	public OwnerBootstrap(UserRepository users, PasswordEncoder passwordEncoder, TransactionTemplate transaction,
-			Clock clock, AppProperties properties) {
+			AuditLog auditLog, Clock clock, AppProperties properties) {
 		this.users = users;
+		this.auditLog = auditLog;
 		this.passwordEncoder = passwordEncoder;
 		this.transaction = transaction;
 		this.clock = clock;
@@ -102,9 +108,12 @@ public class OwnerBootstrap implements ApplicationRunner {
 			return;
 		}
 		try {
-			this.transaction.executeWithoutResult((status) -> this.users
-				.saveAndFlush(User.active(this.ownerEmail, this.passwordEncoder.encode(password), OWNER_DISPLAY_NAME,
-						Role.OWNER, null, this.clock.instant())));
+			this.transaction.executeWithoutResult((status) -> {
+				User owner = this.users.saveAndFlush(User.active(this.ownerEmail, this.passwordEncoder.encode(password),
+						OWNER_DISPLAY_NAME, Role.OWNER, null, this.clock.instant()));
+				this.auditLog.record(AuditAction.OWNER_CREATED, null, AuditLog.TARGET_USER, owner.getId(), null,
+						Map.of("email", owner.getEmail(), "role", Role.OWNER));
+			});
 		}
 		catch (RuntimeException ex) {
 			deletePasswordFile();

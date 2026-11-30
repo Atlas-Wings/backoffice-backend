@@ -2,9 +2,12 @@ package ma.atlaswings.backoffice.auth;
 
 import java.time.Clock;
 import java.time.Instant;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
+import ma.atlaswings.backoffice.audit.AuditAction;
+import ma.atlaswings.backoffice.audit.AuditLog;
 import ma.atlaswings.backoffice.common.ApiException;
 import ma.atlaswings.backoffice.common.Emails;
 import ma.atlaswings.backoffice.config.AppProperties;
@@ -45,7 +48,7 @@ public class AuthService {
 
 	private final AttemptLimiter forgotPasswordLimiter;
 
-	private final LoginEvents loginEvents;
+	private final AuditLog auditLog;
 
 	private final AppProperties.Auth settings;
 
@@ -57,7 +60,7 @@ public class AuthService {
 	public AuthService(UserRepository users, PasswordResetTokens tokens, InvitationTokens invitationTokens,
 			PasswordEncoder passwordEncoder,
 			PasswordPolicy passwordPolicy, AuthMails mails, UserSessions sessions, UnknownEmailLocks unknownEmailLocks,
-			LoginEvents loginEvents, AppProperties properties, Clock clock) {
+			AuditLog auditLog, AppProperties properties, Clock clock) {
 		this.users = users;
 		this.tokens = tokens;
 		this.invitationTokens = invitationTokens;
@@ -66,7 +69,7 @@ public class AuthService {
 		this.mails = mails;
 		this.sessions = sessions;
 		this.unknownEmailLocks = unknownEmailLocks;
-		this.loginEvents = loginEvents;
+		this.auditLog = auditLog;
 		this.settings = properties.auth();
 		this.clock = clock;
 		this.forgotPasswordLimiter = new AttemptLimiter(this.settings.forgotPasswordMaxRequests(),
@@ -83,7 +86,7 @@ public class AuthService {
 	 * @throws ApiException 401 {@code invalid_credentials} or 423 {@code locked}
 	 */
 	@Transactional(noRollbackFor = ApiException.class)
-	public User login(String email, String password, String ip, String userAgent) {
+	public User login(String email, String password) {
 		String normalized = Emails.normalize(email);
 		Instant now = this.clock.instant();
 		Optional<User> found = this.users.findByEmailForUpdate(normalized);
@@ -92,7 +95,7 @@ public class AuthService {
 		}
 		User user = found.get();
 		if (user.isLocked(now)) {
-			this.loginEvents.record(user.getId(), LoginEvent.LOGIN_BLOCKED, ip, userAgent);
+			this.auditLog.recordOwn(AuditAction.LOGIN_BLOCKED, user.getId(), null);
 			throw ApiException.locked(user.lockSecondsLeft(now));
 		}
 		// An invited user has no password yet: check against the dummy hash (same time, always wrong).
@@ -101,11 +104,11 @@ public class AuthService {
 		if (!passwordOk || !user.canLogIn()) {
 			boolean lockedNow = user.recordFailedLogin(this.settings.maxFailedAttempts(), this.settings.lockTime(),
 					now);
-			this.loginEvents.record(user.getId(), lockedNow ? LoginEvent.ACCOUNT_LOCKED : LoginEvent.LOGIN_FAILED,
-					ip, userAgent);
+			this.auditLog.recordOwn(lockedNow ? AuditAction.ACCOUNT_LOCKED : AuditAction.LOGIN_FAILED, user.getId(),
+					Map.of("reason", "wrong_password"));
 			throw lockedNow ? ApiException.locked(user.lockSecondsLeft(now)) : invalidCredentials();
 		}
-		finishOrWaitForSecondStep(user, now, ip, userAgent);
+		finishOrWaitForSecondStep(user, now);
 		return user;
 	}
 
@@ -113,10 +116,10 @@ public class AuthService {
 	 * Right password. Without 2FA the login is done. With 2FA the wrong-try counter is NOT
 	 * cleared yet (so wrong codes keep counting toward the lock); see TwoFactorService.
 	 */
-	private void finishOrWaitForSecondStep(User user, Instant now, String ip, String userAgent) {
+	private void finishOrWaitForSecondStep(User user, Instant now) {
 		if (TwoFactorStage.after(user) == null) {
 			user.recordLogin(now);
-			this.loginEvents.record(user.getId(), LoginEvent.LOGIN_SUCCESS, ip, userAgent);
+			this.auditLog.recordOwn(AuditAction.LOGIN_SUCCESS, user.getId(), null);
 		}
 	}
 
@@ -138,14 +141,14 @@ public class AuthService {
 	 * minutes per email and IP), nothing is sent.
 	 */
 	@Transactional
-	public void forgotPassword(String email, String ip, String userAgent) {
+	public void forgotPassword(String email, String ip) {
 		String normalized = Emails.normalize(email);
 		if (!this.forgotPasswordLimiter.tryAcquire(normalized + "|" + ip)) {
 			return;
 		}
 		this.users.findByEmail(normalized).filter(User::canLogIn).ifPresent((user) -> {
 			this.mails.sendPasswordReset(user.getEmail(), this.tokens.issue(user));
-			this.loginEvents.record(user.getId(), LoginEvent.PASSWORD_RESET_REQUESTED, ip, userAgent);
+			this.auditLog.recordOwn(AuditAction.PASSWORD_RESET_REQUESTED, user.getId(), null);
 		});
 	}
 
@@ -156,14 +159,14 @@ public class AuthService {
 	 * {@code weak_password} (the token still works then)
 	 */
 	@Transactional
-	public void resetPassword(String rawToken, String newPassword, String ip, String userAgent) {
+	public void resetPassword(String rawToken, String newPassword) {
 		PasswordResetToken token = this.tokens.findValid(rawToken).orElseThrow(AuthService::invalidToken);
 		User user = token.getUser();
 		this.passwordPolicy.check(newPassword, user.getEmail());
 		user.changePassword(this.passwordEncoder.encode(newPassword), this.clock.instant());
 		this.tokens.deleteAll(user);
 		this.sessions.invalidateAll(user.getId());
-		this.loginEvents.record(user.getId(), LoginEvent.PASSWORD_RESET, ip, userAgent);
+		this.auditLog.recordOwn(AuditAction.PASSWORD_RESET, user.getId(), null);
 	}
 
 	/**
@@ -182,13 +185,14 @@ public class AuthService {
 	 * @throws ApiException 400 {@code invalid_or_expired_token} or 422 {@code weak_password}
 	 */
 	@Transactional
-	public User acceptInvite(String rawToken, String password, String ip, String userAgent) {
+	public User acceptInvite(String rawToken, String password) {
 		User user = this.invitationTokens.findValid(rawToken).orElseThrow(AuthService::invalidToken).getUser();
 		this.passwordPolicy.check(password, user.getEmail());
 		Instant now = this.clock.instant();
 		user.activate(this.passwordEncoder.encode(password), now);
 		this.invitationTokens.deleteAll(user);
-		finishOrWaitForSecondStep(user, now, ip, userAgent);
+		this.auditLog.recordOwn(AuditAction.USER_ACTIVATED, user.getId(), null);
+		finishOrWaitForSecondStep(user, now);
 		return user;
 	}
 

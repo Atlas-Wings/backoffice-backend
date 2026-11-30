@@ -155,9 +155,11 @@ class AuthFlowIntegrationTests extends IntegrationTestBase {
 
 		loggedIn("owner@example.com");
 
-		assertThat(this.jdbc.queryForMap("SELECT ip, user_agent FROM login_events WHERE user_id = ?", owner.getId()))
+		assertThat(this.jdbc.queryForMap("SELECT client_ip, peer_ip, user_agent FROM audit_log WHERE actor_id = ?",
+				owner.getId()))
 			.containsEntry("user_agent", "test-browser")
-			.containsKey("ip");
+			.containsEntry("client_ip", "127.0.0.1")
+			.containsEntry("peer_ip", "127.0.0.1");
 	}
 
 }

@@ -3,12 +3,16 @@ package ma.atlaswings.backoffice.user;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.UUID;
 
 import jakarta.persistence.criteria.Predicate;
 
+import ma.atlaswings.backoffice.audit.AuditAction;
+import ma.atlaswings.backoffice.audit.AuditLog;
 import ma.atlaswings.backoffice.auth.InvitationTokens;
 import ma.atlaswings.backoffice.auth.UserSessions;
 import ma.atlaswings.backoffice.common.ApiException;
@@ -40,10 +44,13 @@ public class UserAdminService {
 
 	private final UserSessions sessions;
 
+	private final AuditLog auditLog;
+
 	private final Clock clock;
 
 	public UserAdminService(UserRepository users, InvitationTokens invitationTokens, AuthMails mails,
-			UserSessions sessions, Clock clock) {
+			UserSessions sessions, AuditLog auditLog, Clock clock) {
+		this.auditLog = auditLog;
 		this.users = users;
 		this.invitationTokens = invitationTokens;
 		this.mails = mails;
@@ -111,6 +118,8 @@ public class UserAdminService {
 			throw new ApiException(HttpStatus.CONFLICT, "email_taken", "A user with this email already exists");
 		}
 		User user = this.users.save(User.invite(normalized, displayName.trim(), role, fleetType, actor, now()));
+		this.auditLog.record(AuditAction.USER_INVITED, actor.getId(), AuditLog.TARGET_USER, user.getId(), null,
+				userValues(user));
 		this.mails.sendInvite(user.getEmail(), user.getDisplayName(), actor.getDisplayName(),
 				this.invitationTokens.issue(user));
 		return UserResponse.from(user);
@@ -123,6 +132,7 @@ public class UserAdminService {
 		User user = manageable(actor, id);
 		requirePending(user);
 		user.renewInvite(now());
+		this.auditLog.record(AuditAction.INVITE_RESENT, actor.getId(), AuditLog.TARGET_USER, user.getId(), null, null);
 		this.mails.sendInvite(user.getEmail(), user.getDisplayName(), actor.getDisplayName(),
 				this.invitationTokens.issue(user));
 	}
@@ -135,6 +145,8 @@ public class UserAdminService {
 	public void cancelInvite(UUID actorId, UUID id) {
 		User user = manageable(actor(actorId), id);
 		requirePending(user);
+		this.auditLog.record(AuditAction.INVITE_CANCELLED, actorId, AuditLog.TARGET_USER, user.getId(), userValues(user),
+				null);
 		this.invitationTokens.deleteAll(user);
 		this.users.delete(user);
 	}
@@ -145,6 +157,8 @@ public class UserAdminService {
 		User user = manageable(actor(actorId), id);
 		user.setEnabled(false, now());
 		this.sessions.invalidateAll(user.getId());
+		this.auditLog.record(AuditAction.USER_DISABLED, actorId, AuditLog.TARGET_USER, user.getId(),
+				Map.of("enabled", true), Map.of("enabled", false));
 		return UserResponse.from(user);
 	}
 
@@ -152,6 +166,8 @@ public class UserAdminService {
 	public UserResponse enable(UUID actorId, UUID id) {
 		User user = manageable(actor(actorId), id);
 		user.setEnabled(true, now());
+		this.auditLog.record(AuditAction.USER_ENABLED, actorId, AuditLog.TARGET_USER, user.getId(),
+				Map.of("enabled", false), Map.of("enabled", true));
 		return UserResponse.from(user);
 	}
 
@@ -167,9 +183,27 @@ public class UserAdminService {
 			throw forbidden();
 		}
 		checkFleetType(role, fleetType);
+		Map<String, Object> before = roleValues(user.getRole(), user.getFleetType());
 		user.changeRole(role, fleetType, now());
+		this.auditLog.record(AuditAction.ROLE_CHANGED, actorId, AuditLog.TARGET_USER, user.getId(), before,
+				roleValues(role, fleetType));
 		this.sessions.invalidateAll(user.getId());
 		return UserResponse.from(user);
+	}
+
+	private static Map<String, Object> userValues(User user) {
+		Map<String, Object> values = new LinkedHashMap<>();
+		values.put("email", user.getEmail());
+		values.put("displayName", user.getDisplayName());
+		values.putAll(roleValues(user.getRole(), user.getFleetType()));
+		return values;
+	}
+
+	private static Map<String, Object> roleValues(Role role, FleetType fleetType) {
+		Map<String, Object> values = new LinkedHashMap<>();
+		values.put("role", role);
+		values.put("fleetType", fleetType);
+		return values;
 	}
 
 	private User actor(UUID actorId) {

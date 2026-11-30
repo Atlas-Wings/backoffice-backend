@@ -6,11 +6,12 @@ import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.OptionalLong;
 import java.util.UUID;
 
-import ma.atlaswings.backoffice.auth.LoginEvent;
-import ma.atlaswings.backoffice.auth.LoginEvents;
+import ma.atlaswings.backoffice.audit.AuditAction;
+import ma.atlaswings.backoffice.audit.AuditLog;
 import ma.atlaswings.backoffice.auth.UserSessions;
 import ma.atlaswings.backoffice.common.ApiException;
 import ma.atlaswings.backoffice.config.AppProperties;
@@ -46,7 +47,7 @@ public class TwoFactorService {
 
 	private final UserSessions sessions;
 
-	private final LoginEvents loginEvents;
+	private final AuditLog auditLog;
 
 	private final AppProperties.Auth auth;
 
@@ -55,13 +56,13 @@ public class TwoFactorService {
 	private final Clock clock;
 
 	public TwoFactorService(UserRepository users, Totp totp, SecretCipher cipher, BackupCodes backupCodes,
-			UserSessions sessions, LoginEvents loginEvents, AppProperties properties, Clock clock) {
+			UserSessions sessions, AuditLog auditLog, AppProperties properties, Clock clock) {
 		this.users = users;
 		this.totp = totp;
 		this.cipher = cipher;
 		this.backupCodes = backupCodes;
 		this.sessions = sessions;
-		this.loginEvents = loginEvents;
+		this.auditLog = auditLog;
 		this.auth = properties.auth();
 		this.issuer = properties.twoFactor().issuer();
 		this.clock = clock;
@@ -94,17 +95,18 @@ public class TwoFactorService {
 	 * {@code locked}
 	 */
 	@Transactional(noRollbackFor = ApiException.class)
-	public List<String> confirm(UUID userId, String code, String ip, String userAgent) {
+	public List<String> confirm(UUID userId, String code) {
 		User user = lockedUser(userId);
 		if (user.getTotpPendingSecret() == null) {
 			throw new ApiException(HttpStatus.CONFLICT, "setup_missing", "Call POST /api/auth/2fa/setup first");
 		}
 		OptionalLong step = this.totp.verify(this.cipher.decrypt(user.getTotpPendingSecret()), code, null);
 		if (step.isEmpty()) {
-			throw wrongCode(user, ip, userAgent);
+			throw wrongCode(user);
 		}
 		user.enableTwoFactor(step.getAsLong(), now());
 		user.clearFailedLogins(now());
+		this.auditLog.recordOwn(AuditAction.TWO_FACTOR_ENABLED, user.getId(), null);
 		return this.backupCodes.regenerate(user.getId());
 	}
 
@@ -114,25 +116,25 @@ public class TwoFactorService {
 	 * {@code not_enabled}
 	 */
 	@Transactional(noRollbackFor = ApiException.class)
-	public User verifyLogin(UUID userId, String code, String backupCode, String ip, String userAgent) {
+	public User verifyLogin(UUID userId, String code, String backupCode) {
 		User user = lockedUser(userId);
 		if (!user.isTwoFactorEnabled()) {
 			throw new ApiException(HttpStatus.CONFLICT, "not_enabled", "Two-factor is not set up");
 		}
 		if (!checkCodeOrBackup(user, code, backupCode)) {
-			throw wrongCode(user, ip, userAgent);
+			throw wrongCode(user);
 		}
 		user.recordLogin(now());
-		this.loginEvents.record(user.getId(), LoginEvent.LOGIN_SUCCESS, ip, userAgent);
+		this.auditLog.recordOwn(AuditAction.LOGIN_SUCCESS, user.getId(), null);
 		return user;
 	}
 
 	/** After a confirm during a half-done login: the login is done. */
 	@Transactional
-	public User completeLogin(UUID userId, String ip, String userAgent) {
+	public User completeLogin(UUID userId) {
 		User user = user(userId);
 		user.recordLogin(now());
-		this.loginEvents.record(user.getId(), LoginEvent.LOGIN_SUCCESS, ip, userAgent);
+		this.auditLog.recordOwn(AuditAction.LOGIN_SUCCESS, user.getId(), null);
 		return user;
 	}
 
@@ -141,13 +143,14 @@ public class TwoFactorService {
 	 * @return the 10 new codes (shown once)
 	 */
 	@Transactional(noRollbackFor = ApiException.class)
-	public List<String> regenerateBackupCodes(UUID userId, String code, String ip, String userAgent) {
+	public List<String> regenerateBackupCodes(UUID userId, String code) {
 		User user = lockedUser(userId);
 		requireEnabled(user);
 		if (!checkTotp(user, code)) {
-			throw wrongCode(user, ip, userAgent);
+			throw wrongCode(user);
 		}
 		user.clearFailedLogins(now());
+		this.auditLog.recordOwn(AuditAction.BACKUP_CODES_REGENERATED, user.getId(), null);
 		return this.backupCodes.regenerate(user.getId());
 	}
 
@@ -156,7 +159,7 @@ public class TwoFactorService {
 	 * @throws ApiException 409 {@code two_factor_required}
 	 */
 	@Transactional(noRollbackFor = ApiException.class)
-	public void disable(UUID userId, String code, String ip, String userAgent) {
+	public void disable(UUID userId, String code) {
 		User user = lockedUser(userId);
 		requireEnabled(user);
 		if (user.isTwoFactorRequired()) {
@@ -164,11 +167,12 @@ public class TwoFactorService {
 					"Two-factor is required for your account");
 		}
 		if (!checkCodeOrBackup(user, code, null)) {
-			throw wrongCode(user, ip, userAgent);
+			throw wrongCode(user);
 		}
 		user.clearTwoFactor(now());
 		user.clearFailedLogins(now());
 		this.backupCodes.deleteAll(user.getId());
+		this.auditLog.recordOwn(AuditAction.TWO_FACTOR_DISABLED, user.getId(), null);
 	}
 
 	/** OWNER only (ACC-12): 2FA required on/off for one user, themself included. */
@@ -178,7 +182,12 @@ public class TwoFactorService {
 		User target = this.users.findById(id)
 			.filter((user) -> UserAccess.canSee(actor, user))
 			.orElseThrow(TwoFactorService::notFound);
+		boolean before = target.isTwoFactorRequired();
 		target.setTwoFactorRequired(required, now());
+		if (before != required) {
+			this.auditLog.record(AuditAction.TWO_FACTOR_REQUIRED_CHANGED, actorId, AuditLog.TARGET_USER, target.getId(),
+					Map.of("required", before), Map.of("required", required));
+		}
 		return UserResponse.from(target);
 	}
 
@@ -198,6 +207,7 @@ public class TwoFactorService {
 		target.clearTwoFactor(now());
 		this.backupCodes.deleteAll(target.getId());
 		this.sessions.invalidateAll(target.getId());
+		this.auditLog.record(AuditAction.TWO_FACTOR_RESET, actorId, AuditLog.TARGET_USER, target.getId(), null, null);
 		return UserResponse.from(target);
 	}
 
@@ -220,11 +230,11 @@ public class TwoFactorService {
 	}
 
 	/** Counts the wrong code. @return the error to throw (401, or 423 if this locked it) */
-	private ApiException wrongCode(User user, String ip, String userAgent) {
+	private ApiException wrongCode(User user) {
 		Instant now = now();
 		boolean lockedNow = user.recordFailedLogin(this.auth.maxFailedAttempts(), this.auth.lockTime(), now);
-		this.loginEvents.record(user.getId(), lockedNow ? LoginEvent.ACCOUNT_LOCKED : LoginEvent.LOGIN_FAILED, ip,
-				userAgent);
+		this.auditLog.recordOwn(lockedNow ? AuditAction.ACCOUNT_LOCKED : AuditAction.LOGIN_FAILED, user.getId(),
+				Map.of("reason", "wrong_code"));
 		return lockedNow ? ApiException.locked(user.lockSecondsLeft(now))
 				: new ApiException(HttpStatus.UNAUTHORIZED, "invalid_code", "Wrong code");
 	}

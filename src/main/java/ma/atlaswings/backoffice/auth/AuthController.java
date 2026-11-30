@@ -15,13 +15,15 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 
+import ma.atlaswings.backoffice.audit.AuditAction;
+import ma.atlaswings.backoffice.audit.AuditLog;
+import ma.atlaswings.backoffice.audit.ClientIp;
 import ma.atlaswings.backoffice.common.ApiError;
 import ma.atlaswings.backoffice.common.ApiException;
 import ma.atlaswings.backoffice.user.FleetType;
 import ma.atlaswings.backoffice.user.Role;
 import ma.atlaswings.backoffice.user.User;
 
-import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
@@ -50,7 +52,7 @@ public class AuthController {
 
 	private final UserSessions userSessions;
 
-	private final LoginEvents loginEvents;
+	private final AuditLog auditLog;
 
 	private final CsrfTokenRepository csrfTokenRepository;
 
@@ -58,11 +60,11 @@ public class AuthController {
 		.getContextHolderStrategy();
 
 	public AuthController(AuthService authService, SessionLogin sessionLogin, UserSessions userSessions,
-			LoginEvents loginEvents, CsrfTokenRepository csrfTokenRepository) {
+			AuditLog auditLog, CsrfTokenRepository csrfTokenRepository) {
 		this.authService = authService;
 		this.sessionLogin = sessionLogin;
 		this.userSessions = userSessions;
-		this.loginEvents = loginEvents;
+		this.auditLog = auditLog;
 		this.csrfTokenRepository = csrfTokenRepository;
 	}
 
@@ -87,8 +89,7 @@ public class AuthController {
 	@PostMapping("/login")
 	public Object login(@Valid @RequestBody LoginRequest body, HttpServletRequest request,
 			HttpServletResponse response) {
-		User loggedIn = this.authService.login(body.email(), body.password(), request.getRemoteAddr(),
-				request.getHeader(HttpHeaders.USER_AGENT));
+		User loggedIn = this.authService.login(body.email(), body.password());
 		return afterPassword(loggedIn, request, response);
 	}
 
@@ -98,7 +99,7 @@ public class AuthController {
 	public ResponseEntity<Void> logout(HttpServletRequest request, HttpServletResponse response) {
 		AuthUser user = currentUser();
 		if (user != null) {
-			this.loginEvents.record(user.id(), LoginEvent.LOGOUT, request);
+			this.auditLog.recordOwn(AuditAction.LOGOUT, user.id(), null);
 		}
 		endThisSession(request, response);
 		return ResponseEntity.noContent().build();
@@ -111,7 +112,7 @@ public class AuthController {
 	@PostMapping("/logout-all")
 	public ResponseEntity<Void> logoutAll(@AuthenticationPrincipal AuthUser principal, HttpServletRequest request,
 			HttpServletResponse response) {
-		this.loginEvents.record(principal.id(), LoginEvent.LOGOUT_ALL, request);
+		this.auditLog.recordOwn(AuditAction.LOGOUT_ALL, principal.id(), null);
 		endThisSession(request, response);
 		this.userSessions.invalidateAll(principal.id());
 		return ResponseEntity.noContent().build();
@@ -139,8 +140,7 @@ public class AuthController {
 	@PostMapping("/forgot-password")
 	@ResponseStatus(HttpStatus.ACCEPTED)
 	public void forgotPassword(@Valid @RequestBody ForgotPasswordRequest body, HttpServletRequest request) {
-		this.authService.forgotPassword(body.email(), request.getRemoteAddr(),
-				request.getHeader(HttpHeaders.USER_AGENT));
+		this.authService.forgotPassword(body.email(), ClientIp.of(request).client());
 	}
 
 	@Operation(summary = "Set a new password with a reset link",
@@ -155,8 +155,7 @@ public class AuthController {
 	@PostMapping("/reset-password")
 	public ResponseEntity<Void> resetPassword(@Valid @RequestBody ResetPasswordRequest body,
 			HttpServletRequest request) {
-		this.authService.resetPassword(body.token(), body.newPassword(), request.getRemoteAddr(),
-				request.getHeader(HttpHeaders.USER_AGENT));
+		this.authService.resetPassword(body.token(), body.newPassword());
 		return ResponseEntity.noContent().build();
 	}
 
@@ -180,8 +179,7 @@ public class AuthController {
 	@PostMapping("/accept-invite")
 	public Object acceptInvite(@Valid @RequestBody AcceptInviteRequest body, HttpServletRequest request,
 			HttpServletResponse response) {
-		User user = this.authService.acceptInvite(body.token(), body.password(), request.getRemoteAddr(),
-				request.getHeader(HttpHeaders.USER_AGENT));
+		User user = this.authService.acceptInvite(body.token(), body.password());
 		return afterPassword(user, request, response);
 	}
 
