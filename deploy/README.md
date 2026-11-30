@@ -20,7 +20,9 @@ Files here:
 
 | File | What it is |
 | --- | --- |
-| `compose.prod.yaml` | Postgres + API containers |
+| `compose.prod.yaml` | Postgres + API + nightly backup containers |
+| `backup.sh` | Nightly backup script (DB at 03:00 Morocco, keep 14 nights; encrypted copy to Cloudflare R2 when set) |
+| `RESTORE.md` | Where backups are and how to restore one night (from the VPS or from R2) |
 | `.env.example` | Template for the server `.env` file |
 
 ## Automatic deploy
@@ -30,7 +32,7 @@ One workflow, `.github/workflows/ci-cd.yml` ("CI/CD – Backend"), with 3 stages
 1. **Build & Test (Java 21 / Maven)** (every push and pull request to `main`): `./mvnw -B verify`.
 2. **Build & Push Docker image** (only on a push to `main`, after stage 1 passed):
    pushes to GHCR `ghcr.io/atlas-wings/backoffice-backend`, tags `latest` and the short git sha.
-3. **Deploy to VPS** (after stage 2): copies `compose.prod.yaml` to `/opt/backoffice`, pulls,
+3. **Deploy to VPS** (after stage 2): copies `compose.prod.yaml` and `backup.sh` to `/opt/backoffice`, pulls,
    starts and waits until the API is healthy. If not healthy, the job prints the API logs and fails.
 
 The server logs in to GHCR with the job's own short-lived token, pulls, and logs out.

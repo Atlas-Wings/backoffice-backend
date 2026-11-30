@@ -100,7 +100,7 @@ jobs:
       - name: Check out code
         uses: actions/checkout@v7
 
-      - name: Copy compose file to the server
+      - name: Copy compose file and backup script to the server
         uses: appleboy/scp-action@v1
         with:
           host: ${{ secrets.VPS_HOST }}
@@ -108,7 +108,7 @@ jobs:
           username: ${{ secrets.VPS_USER }}
           key: ${{ secrets.VPS_SSH_KEY }}
           fingerprint: ${{ secrets.VPS_HOST_FINGERPRINT }}
-          source: deploy/compose.prod.yaml
+          source: deploy/compose.prod.yaml,deploy/backup.sh
           target: ${{ env.APP_DIR }}
           strip_components: 1
 
