@@ -63,6 +63,12 @@ export_rclone_env() {
   export RCLONE_CONFIG_R2_REGION=auto
   # The R2 token may only see its own bucket, so do not try to create or list buckets.
   export RCLONE_CONFIG_R2_NO_CHECK_BUCKET=true
+  # After each upload rclone 1.60 checks the object with "HEAD ?versionId=...",
+  # which R2 does not support (501 Not Implemented). Skip that HEAD: the upload
+  # still sends Content-MD5, so R2 itself checks the data.
+  export RCLONE_CONFIG_R2_NO_HEAD=true
+  # No config file needed (everything is in the variables above).
+  export RCLONE_CONFIG=/dev/null
 }
 
 # Encrypt + upload one night's folder. Echoes a short status word for the log line.
