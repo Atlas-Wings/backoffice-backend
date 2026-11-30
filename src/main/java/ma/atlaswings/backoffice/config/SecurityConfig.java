@@ -16,6 +16,7 @@ import org.springframework.core.env.Environment;
 import org.springframework.core.env.Profiles;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
+import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.core.userdetails.UserDetailsService;
 import org.springframework.security.crypto.argon2.Argon2PasswordEncoder;
@@ -36,7 +37,9 @@ import org.springframework.session.web.http.DefaultCookieSerializer;
 
 /**
  * Deny by default. Public: ping, health, CSRF token, login, logout, forgot and reset
- * password. Everything else under {@code /api} needs a logged-in user. The API docs
+ * password, invite check and accept. FLEET users only reach {@code /api/auth/**},
+ * {@code /api/me} and {@code /api/fleet/**}; the rest of {@code /api} is for OWNER and
+ * MANAGER (finer rules with {@code @PreAuthorize} and in the services). The API docs
  * (Swagger) are public only when springdoc is on and the prod profile is not active.
  * <p>
  * Sessions are server-side (Spring Session JDBC, SESSION cookie): 12 hours idle, 7 days
@@ -44,6 +47,7 @@ import org.springframework.session.web.http.DefaultCookieSerializer;
  * cookie and sends it back in the X-XSRF-TOKEN header.
  */
 @Configuration(proxyBeanMethods = false)
+@EnableMethodSecurity
 public class SecurityConfig {
 
 	private static final String ARGON2 = "argon2@SpringSecurity_v5_8";
@@ -65,15 +69,22 @@ public class SecurityConfig {
 				.requestMatchers("/error")
 				.permitAll()
 				.requestMatchers(HttpMethod.GET, "/actuator/health", "/actuator/health/liveness",
-						"/actuator/health/readiness", "/api/ping", "/api/auth/csrf")
+						"/actuator/health/readiness", "/api/ping", "/api/auth/csrf", "/api/auth/invitation")
 				.permitAll()
 				.requestMatchers(HttpMethod.POST, "/api/auth/login", "/api/auth/logout", "/api/auth/forgot-password",
-						"/api/auth/reset-password")
+						"/api/auth/reset-password", "/api/auth/accept-invite")
 				.permitAll();
 			if (openApiDocs) {
 				requests.requestMatchers(HttpMethod.GET, API_DOCS_PATHS).permitAll();
 			}
-			requests.requestMatchers("/api/**").authenticated().anyRequest().denyAll();
+			// Every role (FLEET included): its own auth calls, profile and trips. Everything else under
+			// /api is for OWNER and MANAGER only (finer rules: @PreAuthorize and the services).
+			requests.requestMatchers("/api/auth/**", "/api/me", "/api/fleet/**")
+				.authenticated()
+				.requestMatchers("/api/**")
+				.hasAnyRole("OWNER", "MANAGER")
+				.anyRequest()
+				.denyAll();
 		});
 		http.addFilterBefore(new SessionMaxAgeFilter(properties.auth().sessionMaxAge(), clock),
 				SecurityContextHolderFilter.class);

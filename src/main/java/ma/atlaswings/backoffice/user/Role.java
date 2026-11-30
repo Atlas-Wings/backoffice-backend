@@ -1,6 +1,9 @@
 package ma.atlaswings.backoffice.user;
 
-/** User roles. Only OWNER is used for now; the others come with the user screens. */
+/**
+ * User roles, exactly one per user. OWNER: everything. MANAGER: the office, manages
+ * FLEET users. FLEET: drivers and cars, only their own trips.
+ */
 public enum Role {
 
 	OWNER, MANAGER, FLEET

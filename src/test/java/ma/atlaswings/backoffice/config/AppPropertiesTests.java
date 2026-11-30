@@ -30,7 +30,7 @@ class AppPropertiesTests {
 		try (ConfigurableApplicationContext context = app.run("--app.base-url=https://app.example.test",
 				"--app.mail.from=x@example.test", "--app.mail.resend-api-key=${MISSING_TEST_ENV_VAR}",
 				"--app.bootstrap.owner-email=a@example.test", "--app.bootstrap.password-file=target/x.txt",
-				"--app.auth.max-failed-attempts=5", "--app.auth.lock-time=15m", "--app.auth.reset-token-ttl=1h",
+				"--app.auth.max-failed-attempts=5", "--app.auth.lock-time=15m", "--app.auth.reset-token-ttl=1h", "--app.auth.invite-token-ttl=7d",
 				"--app.auth.session-max-age=7d", "--app.auth.forgot-password-max-requests=3",
 				"--app.auth.forgot-password-window=15m")) {
 			// should not get here

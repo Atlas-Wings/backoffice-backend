@@ -17,6 +17,7 @@ import jakarta.validation.constraints.Size;
 
 import ma.atlaswings.backoffice.common.ApiError;
 import ma.atlaswings.backoffice.common.ApiException;
+import ma.atlaswings.backoffice.user.FleetType;
 import ma.atlaswings.backoffice.user.Role;
 import ma.atlaswings.backoffice.user.User;
 
@@ -34,9 +35,10 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
-@Tag(name = "Auth", description = "Login, logout, current user, forgot and reset password. "
+@Tag(name = "Auth", description = "Login, logout, current user, forgot and reset password, accept an invite. "
 		+ "Every POST needs the X-XSRF-TOKEN header: the value of the XSRF-TOKEN cookie (from GET /api/auth/csrf).")
 @RestController
 @RequestMapping("/api/auth")
@@ -157,6 +159,32 @@ public class AuthController {
 		return ResponseEntity.noContent().build();
 	}
 
+	@Operation(summary = "Who an invite is for", description = "Used by the accept-invite page.")
+	@ApiResponse(responseCode = "200", description = "Invite is valid")
+	@ApiResponse(responseCode = "400", description = "invalid_or_expired_token",
+			content = @Content(schema = @Schema(implementation = ApiError.class)))
+	@GetMapping("/invitation")
+	public AuthService.InvitationInfo invitation(@RequestParam String token) {
+		return this.authService.invitation(token);
+	}
+
+	@Operation(summary = "Accept an invite",
+			description = "Sets the password (10 to 128 characters, not common, not the email), marks the email "
+					+ "verified, uses up the invite and logs in (SESSION cookie, new XSRF-TOKEN cookie).")
+	@ApiResponse(responseCode = "200", description = "Account active, logged in")
+	@ApiResponse(responseCode = "400", description = "invalid_or_expired_token",
+			content = @Content(schema = @Schema(implementation = ApiError.class)))
+	@ApiResponse(responseCode = "422", description = "weak_password",
+			content = @Content(schema = @Schema(implementation = ApiError.class)))
+	@PostMapping("/accept-invite")
+	public MeResponse acceptInvite(@Valid @RequestBody AcceptInviteRequest body, HttpServletRequest request,
+			HttpServletResponse response) {
+		User user = this.authService.acceptInvite(body.token(), body.password(), request.getRemoteAddr(),
+				request.getHeader(HttpHeaders.USER_AGENT));
+		this.sessionLogin.start(user, request, response);
+		return MeResponse.from(user);
+	}
+
 	private AuthUser currentUser() {
 		Authentication authentication = this.securityContextHolderStrategy.getContext().getAuthentication();
 		return (authentication != null && authentication.getPrincipal() instanceof AuthUser user) ? user : null;
@@ -177,13 +205,18 @@ public class AuthController {
 	public record ForgotPasswordRequest(@NotBlank @Size(max = 320) String email) {
 	}
 
+	public record AcceptInviteRequest(@NotBlank String token, @NotNull String password) {
+	}
+
 	public record ResetPasswordRequest(@NotBlank String token, @NotNull String newPassword) {
 	}
 
-	public record MeResponse(UUID id, String email, Role role) {
+	/** @param fleetType null unless the role is FLEET */
+	public record MeResponse(UUID id, String email, String displayName, Role role, FleetType fleetType) {
 
 		public static MeResponse from(User user) {
-			return new MeResponse(user.getId(), user.getEmail(), user.getRole());
+			return new MeResponse(user.getId(), user.getEmail(), user.getDisplayName(), user.getRole(),
+					user.getFleetType());
 		}
 
 	}

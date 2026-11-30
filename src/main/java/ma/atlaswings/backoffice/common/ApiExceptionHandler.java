@@ -7,6 +7,7 @@ import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 
 @RestControllerAdvice
 public class ApiExceptionHandler {
@@ -32,8 +33,8 @@ public class ApiExceptionHandler {
 		return ResponseEntity.badRequest().body(new ApiError("validation_error", message));
 	}
 
-	@ExceptionHandler(HttpMessageNotReadableException.class)
-	ResponseEntity<ApiError> handleBadRequest(HttpMessageNotReadableException ex) {
+	@ExceptionHandler({ HttpMessageNotReadableException.class, MethodArgumentTypeMismatchException.class })
+	ResponseEntity<ApiError> handleBadRequest(Exception ex) {
 		return ResponseEntity.status(HttpStatus.BAD_REQUEST)
 			.body(new ApiError("bad_request", "The request is not valid"));
 	}

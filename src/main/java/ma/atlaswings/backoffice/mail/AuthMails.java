@@ -12,7 +12,7 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 import org.springframework.web.util.HtmlUtils;
 
 /**
- * Builds and sends the password reset email.
+ * Builds and sends the password reset and invite emails.
  * <p>
  * Sent after the database transaction commits, so a rolled back change never sends an
  * email. A failed send is logged (without the link) and does not fail the request: the
@@ -29,10 +29,13 @@ public class AuthMails {
 
 	private final Duration resetTokenTtl;
 
+	private final Duration inviteTokenTtl;
+
 	public AuthMails(MailSender sender, AppProperties properties) {
 		this.sender = sender;
 		this.baseUrl = stripTrailingSlash(properties.baseUrl());
 		this.resetTokenTtl = properties.auth().resetTokenTtl();
+		this.inviteTokenTtl = properties.auth().inviteTokenTtl();
 	}
 
 	public void sendPasswordReset(String to, String rawToken) {
@@ -57,6 +60,35 @@ public class AuthMails {
 				<p>This link works once and expires in %s.</p>
 				<p>If you did not ask for this, you can ignore this email. Your password stays the same.</p>
 				""".formatted(safeLink, expires);
+		sendAfterCommit(new MailMessage(to, subject, html, text));
+	}
+
+	/**
+	 * @param displayName the invited person's name
+	 * @param inviterName who invited them
+	 */
+	public void sendInvite(String to, String displayName, String inviterName, String rawToken) {
+		String link = this.baseUrl + "/accept-invite?token=" + rawToken;
+		String expires = timeLeft(this.inviteTokenTtl);
+		String subject = "You're invited to the Atlas Wings back office";
+		String text = """
+				Hello %s,
+
+				%s invited you to the Atlas Wings back office.
+				Open this link to choose your password (it works once and expires in %s):
+
+				%s
+
+				If you did not expect this email, you can ignore it.
+				""".formatted(displayName, inviterName, expires, link);
+		String html = """
+				<p>Hello %s,</p>
+				<p>%s invited you to the Atlas Wings back office.</p>
+				<p><a href="%s">Choose your password</a></p>
+				<p>This link works once and expires in %s.</p>
+				<p>If you did not expect this email, you can ignore it.</p>
+				""".formatted(HtmlUtils.htmlEscape(displayName), HtmlUtils.htmlEscape(inviterName),
+				HtmlUtils.htmlEscape(link), expires);
 		sendAfterCommit(new MailMessage(to, subject, html, text));
 	}
 

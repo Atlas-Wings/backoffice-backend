@@ -40,6 +40,8 @@ public class OwnerBootstrap implements ApplicationRunner {
 
 	private static final Logger logger = LoggerFactory.getLogger(OwnerBootstrap.class);
 
+	private static final String OWNER_DISPLAY_NAME = "Owner";
+
 	private static final int PASSWORD_LENGTH = 32;
 
 	/** No look-alike characters (0/O, 1/l/I), easy to type. */
@@ -101,8 +103,8 @@ public class OwnerBootstrap implements ApplicationRunner {
 		}
 		try {
 			this.transaction.executeWithoutResult((status) -> this.users
-				.saveAndFlush(new User(this.ownerEmail, this.passwordEncoder.encode(password), Role.OWNER,
-						this.clock.instant())));
+				.saveAndFlush(User.active(this.ownerEmail, this.passwordEncoder.encode(password), OWNER_DISPLAY_NAME,
+						Role.OWNER, null, this.clock.instant())));
 		}
 		catch (RuntimeException ex) {
 			deletePasswordFile();

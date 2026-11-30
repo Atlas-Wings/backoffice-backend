@@ -31,6 +31,8 @@ public class AuthService {
 
 	private final PasswordResetTokens tokens;
 
+	private final InvitationTokens invitationTokens;
+
 	private final PasswordEncoder passwordEncoder;
 
 	private final PasswordPolicy passwordPolicy;
@@ -52,11 +54,13 @@ public class AuthService {
 	/** Checked when the email is unknown, so every failed login takes about the same time. */
 	private final String dummyHash;
 
-	public AuthService(UserRepository users, PasswordResetTokens tokens, PasswordEncoder passwordEncoder,
+	public AuthService(UserRepository users, PasswordResetTokens tokens, InvitationTokens invitationTokens,
+			PasswordEncoder passwordEncoder,
 			PasswordPolicy passwordPolicy, AuthMails mails, UserSessions sessions, UnknownEmailLocks unknownEmailLocks,
 			LoginEvents loginEvents, AppProperties properties, Clock clock) {
 		this.users = users;
 		this.tokens = tokens;
+		this.invitationTokens = invitationTokens;
 		this.passwordEncoder = passwordEncoder;
 		this.passwordPolicy = passwordPolicy;
 		this.mails = mails;
@@ -91,16 +95,17 @@ public class AuthService {
 			this.loginEvents.record(user.getId(), LoginEvent.LOGIN_BLOCKED, ip, userAgent);
 			throw ApiException.locked(user.lockSecondsLeft(now));
 		}
-		boolean passwordOk = !PasswordPolicy.isTooLong(password)
-				&& this.passwordEncoder.matches(password, user.getPasswordHash());
-		if (!passwordOk || !user.isEnabled()) {
+		// An invited user has no password yet: check against the dummy hash (same time, always wrong).
+		String hash = (user.getPasswordHash() != null) ? user.getPasswordHash() : this.dummyHash;
+		boolean passwordOk = !PasswordPolicy.isTooLong(password) && this.passwordEncoder.matches(password, hash);
+		if (!passwordOk || !user.canLogIn()) {
 			boolean lockedNow = user.recordFailedLogin(this.settings.maxFailedAttempts(), this.settings.lockTime(),
 					now);
 			this.loginEvents.record(user.getId(), lockedNow ? LoginEvent.ACCOUNT_LOCKED : LoginEvent.LOGIN_FAILED,
 					ip, userAgent);
 			throw lockedNow ? ApiException.locked(user.lockSecondsLeft(now)) : invalidCredentials();
 		}
-		user.recordSuccessfulLogin(now);
+		user.recordLogin(now);
 		this.loginEvents.record(user.getId(), LoginEvent.LOGIN_SUCCESS, ip, userAgent);
 		return user;
 	}
@@ -128,7 +133,7 @@ public class AuthService {
 		if (!this.forgotPasswordLimiter.tryAcquire(normalized + "|" + ip)) {
 			return;
 		}
-		this.users.findByEmail(normalized).filter(User::isEnabled).ifPresent((user) -> {
+		this.users.findByEmail(normalized).filter(User::canLogIn).ifPresent((user) -> {
 			this.mails.sendPasswordReset(user.getEmail(), this.tokens.issue(user));
 			this.loginEvents.record(user.getId(), LoginEvent.PASSWORD_RESET_REQUESTED, ip, userAgent);
 		});
@@ -142,9 +147,7 @@ public class AuthService {
 	 */
 	@Transactional
 	public void resetPassword(String rawToken, String newPassword, String ip, String userAgent) {
-		PasswordResetToken token = this.tokens.findValid(rawToken)
-			.orElseThrow(() -> new ApiException(HttpStatus.BAD_REQUEST, "invalid_or_expired_token",
-					"This link is invalid or has expired"));
+		PasswordResetToken token = this.tokens.findValid(rawToken).orElseThrow(AuthService::invalidToken);
 		User user = token.getUser();
 		this.passwordPolicy.check(newPassword, user.getEmail());
 		user.changePassword(this.passwordEncoder.encode(newPassword), this.clock.instant());
@@ -154,12 +157,39 @@ public class AuthService {
 	}
 
 	/**
+	 * Shows who an invite is for (the accept-invite page).
+	 * @throws ApiException 400 {@code invalid_or_expired_token}
+	 */
+	@Transactional(readOnly = true)
+	public InvitationInfo invitation(String rawToken) {
+		User user = this.invitationTokens.findValid(rawToken).orElseThrow(AuthService::invalidToken).getUser();
+		return new InvitationInfo(user.getEmail(), user.getDisplayName(), user.getRole(), user.getFleetType());
+	}
+
+	/**
+	 * Accepts an invite: sets the password (same rules as a reset), marks the email
+	 * verified, uses up the token. The caller then starts the session.
+	 * @throws ApiException 400 {@code invalid_or_expired_token} or 422 {@code weak_password}
+	 */
+	@Transactional
+	public User acceptInvite(String rawToken, String password, String ip, String userAgent) {
+		User user = this.invitationTokens.findValid(rawToken).orElseThrow(AuthService::invalidToken).getUser();
+		this.passwordPolicy.check(password, user.getEmail());
+		Instant now = this.clock.instant();
+		user.activate(this.passwordEncoder.encode(password), now);
+		this.invitationTokens.deleteAll(user);
+		user.recordLogin(now);
+		this.loginEvents.record(user.getId(), LoginEvent.LOGIN_SUCCESS, ip, userAgent);
+		return user;
+	}
+
+	/**
 	 * Loads the logged-in user again, so a session cannot outlive a disabled user.
 	 * @return empty if the user is gone or disabled
 	 */
 	@Transactional(readOnly = true)
 	public Optional<User> current(AuthUser principal) {
-		return this.users.findById(principal.id()).filter(User::isEnabled);
+		return this.users.findById(principal.id()).filter(User::canLogIn);
 	}
 
 	/** Forgets the in-memory counters (used by tests). */
@@ -168,8 +198,16 @@ public class AuthService {
 		this.unknownEmailLocks.clear();
 	}
 
+	private static ApiException invalidToken() {
+		return new ApiException(HttpStatus.BAD_REQUEST, "invalid_or_expired_token", "This link is invalid or has expired");
+	}
+
 	private static ApiException invalidCredentials() {
 		return new ApiException(HttpStatus.UNAUTHORIZED, "invalid_credentials", "Invalid email or password");
+	}
+
+	public record InvitationInfo(String email, String displayName, ma.atlaswings.backoffice.user.Role role,
+			ma.atlaswings.backoffice.user.FleetType fleetType) {
 	}
 
 }

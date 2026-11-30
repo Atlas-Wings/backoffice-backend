@@ -88,6 +88,7 @@ app:
     max-failed-attempts: 5
     lock-time: 15m
     reset-token-ttl: 1h
+    invite-token-ttl: 7d
     # Absolute session age: log in again after 7 days, even if active.
     session-max-age: 7d
     # Forgot password: at most this many emails per email + IP in the window.

@@ -31,6 +31,11 @@ public class ApiException extends RuntimeException {
 		this.reasons = reasons;
 	}
 
+	/** 401 {@code unauthorized}: the session user is gone. */
+	public static ApiException unauthorized() {
+		return new ApiException(HttpStatus.UNAUTHORIZED, "unauthorized", "Please log in");
+	}
+
 	/** 423 {@code locked}: wait this many seconds before the next try. */
 	public static ApiException locked(long retryAfterSeconds) {
 		return new ApiException(HttpStatus.LOCKED, "locked", "Too many wrong passwords. Try again later",

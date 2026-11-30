@@ -124,12 +124,16 @@ Auth (full details in Swagger):
 | Call | Answer |
 | --- | --- |
 | `GET /api/auth/csrf` | 204, sets the `XSRF-TOKEN` cookie |
-| `POST /api/auth/login` `{email,password}` | 200 `{id,email,role}` + `SESSION` cookie · 401 `invalid_credentials` · 423 `locked` + `retryAfterSeconds` |
+| `POST /api/auth/login` `{email,password}` | 200 me + `SESSION` cookie · 401 `invalid_credentials` · 423 `locked` + `retryAfterSeconds` |
 | `POST /api/auth/logout` | 204 |
 | `POST /api/auth/logout-all` | 204 (every session of the user) · 401 |
-| `GET /api/auth/me` | 200 `{id,email,role}` · 401 `unauthorized` |
+| `GET /api/auth/me` (also `GET /api/me`) | 200 me · 401 `unauthorized` |
 | `POST /api/auth/forgot-password` `{email}` | 202 always |
 | `POST /api/auth/reset-password` `{token,newPassword}` | 204 · 400 `invalid_or_expired_token` · 422 `weak_password` + `reasons` |
+| `GET /api/auth/invitation?token=` | 200 `{email,displayName,role,fleetType}` · 400 `invalid_or_expired_token` |
+| `POST /api/auth/accept-invite` `{token,password}` | 200 me + `SESSION` cookie (logged in) · 400 `invalid_or_expired_token` · 422 `weak_password` |
+
+"me" = `{id,email,displayName,role,fleetType}` (`fleetType` is null unless FLEET).
 
 Errors are JSON: `{"error":"code","message":"..."}`.
 
@@ -143,7 +147,28 @@ Errors are JSON: `{"error":"code","message":"..."}`.
   `reasons`: `too_short`, `too_long`, `too_common`, `same_as_email`.
 - **Reset link:** works once, expires after 1 hour. A reset logs the user out of every session.
 
-Everything else under `/api` needs a logged-in user (401). Other paths are denied.
+Users (OWNER and MANAGER only; a MANAGER only sees and manages FLEET users, others answer 404):
+
+| Call | Answer |
+| --- | --- |
+| `GET /api/users?role=&status=&q=&page=0&size=20` | 200 `{items,page,size,totalItems,totalPages}` (status: `INVITED`, `ACTIVE`, `DISABLED`) |
+| `GET /api/users/{id}` | 200 user · 404 `user_not_found` |
+| `POST /api/users/invitations` `{email,displayName,role,fleetType?}` | 201 user · 400 `invalid_fleet_type` · 403 `forbidden` · 409 `email_taken` |
+| `POST /api/users/{id}/invitation/resend` | 204 (old link dies) · 409 `not_pending` |
+| `DELETE /api/users/{id}/invitation` | 204 (pending user removed) · 409 `not_pending` |
+| `POST /api/users/{id}/disable` | 200 user (all their sessions end) · 403 `forbidden` |
+| `POST /api/users/{id}/enable` | 200 user |
+| `PUT /api/users/{id}/role` `{role,fleetType?}` | 200 user (their sessions end) · 403 `forbidden` · OWNER only |
+
+user = `{id,email,displayName,role,fleetType,status,enabled,invitedBy:{id,displayName},invitedAt,activatedAt,lastLoginAt,createdAt}`.
+
+- **Roles:** OWNER, MANAGER, FLEET (FLEET has `fleetType` DRIVER or CAR). No public sign-up.
+- **Invites:** OWNER invites MANAGER or FLEET; MANAGER invites FLEET; nobody invites OWNER. The email link
+  `<APP_BASE_URL>/accept-invite?token=...` works once, for 7 days.
+- **Disable, never delete.** The OWNER can never be disabled or demoted; nobody becomes OWNER.
+- **FLEET** only reaches `/api/auth/*`, `/api/me` and `/api/fleet/trips` (empty list for now). Everything else: 403.
+
+Other `/api` calls need a logged-in OWNER or MANAGER (401 not logged in, 403 FLEET). Other paths are denied.
 
 ## Database migrations
 

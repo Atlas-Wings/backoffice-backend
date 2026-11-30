@@ -18,6 +18,7 @@ import java.util.regex.Pattern;
 import ma.atlaswings.backoffice.auth.AuthService;
 import ma.atlaswings.backoffice.mail.MailMessage;
 import ma.atlaswings.backoffice.mail.MailSender;
+import ma.atlaswings.backoffice.user.FleetType;
 import ma.atlaswings.backoffice.user.Role;
 import ma.atlaswings.backoffice.user.User;
 import ma.atlaswings.backoffice.user.UserRepository;
@@ -50,6 +51,8 @@ public abstract class IntegrationTestBase {
 
 	private static final Pattern TOKEN_IN_LINK = Pattern.compile("/reset-password\\?token=([A-Za-z0-9_-]+)");
 
+	private static final Pattern INVITE_LINK = Pattern.compile("/accept-invite\\?token=([A-Za-z0-9_-]+)");
+
 	@LocalServerPort
 	protected int port;
 
@@ -76,6 +79,7 @@ public abstract class IntegrationTestBase {
 		this.jdbc.update("DELETE FROM spring_session");
 		this.jdbc.update("DELETE FROM login_events");
 		this.jdbc.update("DELETE FROM password_reset_tokens");
+		this.jdbc.update("DELETE FROM invitation_tokens");
 		this.jdbc.update("DELETE FROM users");
 		Files.deleteIfExists(BOOTSTRAP_FILE);
 		this.authService.clearLimits();
@@ -83,8 +87,10 @@ public abstract class IntegrationTestBase {
 		this.mails.clear();
 	}
 
+	/** An active user with {@link #PASSWORD}. FLEET users are DRIVERs. */
 	protected User user(String email, Role role) {
-		return this.users.saveAndFlush(new User(email, this.passwordEncoder.encode(PASSWORD), role, this.clock.instant()));
+		return this.users.saveAndFlush(User.active(email, this.passwordEncoder.encode(PASSWORD), email.split("@")[0], role,
+				(role == Role.FLEET) ? FleetType.DRIVER : null, this.clock.instant()));
 	}
 
 	protected Client client() {
@@ -108,6 +114,19 @@ public abstract class IntegrationTestBase {
 	protected List<String> events(User user) {
 		return this.jdbc.queryForList("SELECT event FROM login_events WHERE user_id = ? ORDER BY created_at, event",
 				String.class, user.getId());
+	}
+
+	/** Token from the invite link in the last email sent to this address. */
+	protected String inviteTokenFromLastMailTo(String email) {
+		List<MailMessage> sent = this.mails.to(email);
+		if (sent.isEmpty()) {
+			throw new AssertionError("No email sent to " + email);
+		}
+		Matcher matcher = INVITE_LINK.matcher(sent.get(sent.size() - 1).text());
+		if (!matcher.find()) {
+			throw new AssertionError("No invite link in email to " + email);
+		}
+		return matcher.group(1);
 	}
 
 	/** Token from the link in the last email sent to this address. */
@@ -160,6 +179,25 @@ public abstract class IntegrationTestBase {
 				get("/api/auth/csrf");
 			}
 			return postWithoutCsrf(path, json, cookie("XSRF-TOKEN"));
+		}
+
+		public HttpResponse<String> put(String path, String json) throws Exception {
+			return withCsrf(path, json, "PUT");
+		}
+
+		public HttpResponse<String> delete(String path) throws Exception {
+			return withCsrf(path, null, "DELETE");
+		}
+
+		private HttpResponse<String> withCsrf(String path, String json, String method) throws Exception {
+			if (cookie("XSRF-TOKEN") == null) {
+				get("/api/auth/csrf");
+			}
+			return send(HttpRequest.newBuilder(uri(path))
+				.header("Content-Type", "application/json")
+				.header("X-XSRF-TOKEN", cookie("XSRF-TOKEN"))
+				.method(method, (json != null) ? HttpRequest.BodyPublishers.ofString(json)
+						: HttpRequest.BodyPublishers.noBody()));
 		}
 
 		public HttpResponse<String> postWithoutCsrf(String path, String json) throws Exception {

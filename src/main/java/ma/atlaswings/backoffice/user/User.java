@@ -8,10 +8,16 @@ import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
+import jakarta.persistence.FetchType;
 import jakarta.persistence.Id;
+import jakarta.persistence.JoinColumn;
+import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
 
-/** A back office user. The email is stored lowercased. */
+/**
+ * A back office user. The email is stored lowercased. Users are never deleted, only
+ * disabled (a pending invite can be cancelled, which removes the never-used row).
+ */
 @Entity
 @Table(name = "users")
 public class User {
@@ -22,12 +28,21 @@ public class User {
 	@Column(nullable = false, unique = true, length = 320)
 	private String email;
 
-	@Column(name = "password_hash", nullable = false)
+	@Column(name = "display_name", nullable = false, length = 100)
+	private String displayName;
+
+	/** Null until the invite is accepted. */
+	@Column(name = "password_hash")
 	private String passwordHash;
 
 	@Enumerated(EnumType.STRING)
 	@Column(nullable = false, length = 20)
 	private Role role;
+
+	/** Only for FLEET users. */
+	@Enumerated(EnumType.STRING)
+	@Column(name = "fleet_type", length = 10)
+	private FleetType fleetType;
 
 	@Column(nullable = false)
 	private boolean enabled;
@@ -38,27 +53,78 @@ public class User {
 	@Column(name = "locked_until")
 	private Instant lockedUntil;
 
+	@ManyToOne(fetch = FetchType.LAZY)
+	@JoinColumn(name = "invited_by")
+	private User invitedBy;
+
+	@Column(name = "invited_at")
+	private Instant invitedAt;
+
+	@Column(name = "activated_at")
+	private Instant activatedAt;
+
+	@Column(name = "email_verified_at")
+	private Instant emailVerifiedAt;
+
+	@Column(name = "last_login_at")
+	private Instant lastLoginAt;
+
 	@Column(name = "created_at", nullable = false)
 	private Instant createdAt;
 
 	@Column(name = "updated_at", nullable = false)
 	private Instant updatedAt;
 
-	@Column(name = "password_changed_at", nullable = false)
+	@Column(name = "password_changed_at")
 	private Instant passwordChangedAt;
 
 	protected User() {
 	}
 
-	public User(String email, String passwordHash, Role role, Instant now) {
+	private User(String email, String displayName, Role role, FleetType fleetType, Instant now) {
 		this.id = UUID.randomUUID();
 		this.email = email;
-		this.passwordHash = passwordHash;
+		this.displayName = displayName;
 		this.role = role;
+		this.fleetType = fleetType;
 		this.enabled = true;
 		this.createdAt = now;
 		this.updatedAt = now;
-		this.passwordChangedAt = now;
+	}
+
+	/** An active user with a password (the bootstrap OWNER, tests). */
+	public static User active(String email, String passwordHash, String displayName, Role role, FleetType fleetType,
+			Instant now) {
+		User user = new User(email, displayName, role, fleetType, now);
+		user.passwordHash = passwordHash;
+		user.passwordChangedAt = now;
+		user.activatedAt = now;
+		return user;
+	}
+
+	/** An invited user: no password until the invite is accepted. */
+	public static User invite(String email, String displayName, Role role, FleetType fleetType, User invitedBy,
+			Instant now) {
+		User user = new User(email, displayName, role, fleetType, now);
+		user.invitedBy = invitedBy;
+		user.invitedAt = now;
+		return user;
+	}
+
+	public UserStatus status() {
+		if (!this.enabled) {
+			return UserStatus.DISABLED;
+		}
+		return (this.activatedAt != null) ? UserStatus.ACTIVE : UserStatus.INVITED;
+	}
+
+	public boolean isPendingInvite() {
+		return this.activatedAt == null;
+	}
+
+	/** Enabled, invite accepted, has a password. */
+	public boolean canLogIn() {
+		return this.enabled && this.activatedAt != null && this.passwordHash != null;
 	}
 
 	/** True while the lock time is not over. */
@@ -72,9 +138,9 @@ public class User {
 	}
 
 	/**
-	 * Counts one wrong password. At {@code maxFailedAttempts} in a row the account is
-	 * locked for {@code lockTime} and the counter starts again from 0.
-	 * @return true if this wrong password locked the account
+	 * Counts one wrong password (or 2FA code). At {@code maxFailedAttempts} in a row the
+	 * account is locked for {@code lockTime} and the counter starts again from 0.
+	 * @return true if this failure locked the account
 	 */
 	public boolean recordFailedLogin(int maxFailedAttempts, Duration lockTime, Instant now) {
 		this.failedAttempts++;
@@ -87,12 +153,20 @@ public class User {
 		return false;
 	}
 
-	public void recordSuccessfulLogin(Instant now) {
+	/** Right password (and code): clears the counter. */
+	public void clearFailedLogins(Instant now) {
 		if (this.failedAttempts != 0 || this.lockedUntil != null) {
 			this.failedAttempts = 0;
 			this.lockedUntil = null;
 			this.updatedAt = now;
 		}
+	}
+
+	/** Fully logged in (after 2FA if needed). */
+	public void recordLogin(Instant now) {
+		clearFailedLogins(now);
+		this.lastLoginAt = now;
+		this.updatedAt = now;
 	}
 
 	/** New password: also clears the lock (the owner of the email proved who they are). */
@@ -104,12 +178,39 @@ public class User {
 		this.updatedAt = now;
 	}
 
+	/** Invite accepted: sets the password, the email is verified (the link came by email). */
+	public void activate(String passwordHash, Instant now) {
+		changePassword(passwordHash, now);
+		this.activatedAt = now;
+		this.emailVerifiedAt = now;
+	}
+
+	public void setEnabled(boolean enabled, Instant now) {
+		this.enabled = enabled;
+		this.updatedAt = now;
+	}
+
+	public void changeRole(Role role, FleetType fleetType, Instant now) {
+		this.role = role;
+		this.fleetType = fleetType;
+		this.updatedAt = now;
+	}
+
+	public void renewInvite(Instant now) {
+		this.invitedAt = now;
+		this.updatedAt = now;
+	}
+
 	public UUID getId() {
 		return this.id;
 	}
 
 	public String getEmail() {
 		return this.email;
+	}
+
+	public String getDisplayName() {
+		return this.displayName;
 	}
 
 	public String getPasswordHash() {
@@ -120,13 +221,12 @@ public class User {
 		return this.role;
 	}
 
-	public boolean isEnabled() {
-		return this.enabled;
+	public FleetType getFleetType() {
+		return this.fleetType;
 	}
 
-	public void setEnabled(boolean enabled, Instant now) {
-		this.enabled = enabled;
-		this.updatedAt = now;
+	public boolean isEnabled() {
+		return this.enabled;
 	}
 
 	public int getFailedAttempts() {
@@ -135,6 +235,26 @@ public class User {
 
 	public Instant getLockedUntil() {
 		return this.lockedUntil;
+	}
+
+	public User getInvitedBy() {
+		return this.invitedBy;
+	}
+
+	public Instant getInvitedAt() {
+		return this.invitedAt;
+	}
+
+	public Instant getActivatedAt() {
+		return this.activatedAt;
+	}
+
+	public Instant getEmailVerifiedAt() {
+		return this.emailVerifiedAt;
+	}
+
+	public Instant getLastLoginAt() {
+		return this.lastLoginAt;
 	}
 
 	public Instant getCreatedAt() {
