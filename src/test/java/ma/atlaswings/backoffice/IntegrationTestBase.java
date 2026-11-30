@@ -1,0 +1,244 @@
+package ma.atlaswings.backoffice;
+
+import java.io.IOException;
+import java.net.CookieManager;
+import java.net.HttpCookie;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+import ma.atlaswings.backoffice.auth.AuthService;
+import ma.atlaswings.backoffice.mail.MailMessage;
+import ma.atlaswings.backoffice.mail.MailSender;
+import ma.atlaswings.backoffice.user.Role;
+import ma.atlaswings.backoffice.user.User;
+import ma.atlaswings.backoffice.user.UserRepository;
+import org.junit.jupiter.api.BeforeEach;
+
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.SpringBootTest.WebEnvironment;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Import;
+import org.springframework.context.annotation.Primary;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.crypto.password.PasswordEncoder;
+
+/**
+ * Full app on a random port + real Postgres (Testcontainers, needs Docker). Emails are
+ * captured instead of sent, the clock can be moved. Each test starts with no users, no
+ * sessions and no counters.
+ */
+@SpringBootTest(webEnvironment = WebEnvironment.RANDOM_PORT,
+		properties = "app.bootstrap.password-file=target/test-bootstrap/owner-password.txt")
+@Import({ TestcontainersConfiguration.class, IntegrationTestBase.TestBeans.class })
+public abstract class IntegrationTestBase {
+
+	protected static final String PASSWORD = "correct-horse-battery";
+
+	protected static final Path BOOTSTRAP_FILE = Path.of("target/test-bootstrap/owner-password.txt");
+
+	private static final Pattern TOKEN_IN_LINK = Pattern.compile("/reset-password\\?token=([A-Za-z0-9_-]+)");
+
+	@LocalServerPort
+	protected int port;
+
+	@Autowired
+	protected JdbcTemplate jdbc;
+
+	@Autowired
+	protected UserRepository users;
+
+	@Autowired
+	protected PasswordEncoder passwordEncoder;
+
+	@Autowired
+	protected MutableClock clock;
+
+	@Autowired
+	protected CapturingMailSender mails;
+
+	@Autowired
+	private AuthService authService;
+
+	@BeforeEach
+	void cleanState() throws IOException {
+		this.jdbc.update("DELETE FROM spring_session");
+		this.jdbc.update("DELETE FROM login_events");
+		this.jdbc.update("DELETE FROM password_reset_tokens");
+		this.jdbc.update("DELETE FROM users");
+		Files.deleteIfExists(BOOTSTRAP_FILE);
+		this.authService.clearLimits();
+		this.clock.reset();
+		this.mails.clear();
+	}
+
+	protected User user(String email, Role role) {
+		return this.users.saveAndFlush(new User(email, this.passwordEncoder.encode(PASSWORD), role, this.clock.instant()));
+	}
+
+	protected Client client() {
+		return new Client(this.port);
+	}
+
+	protected Client loggedIn(String email) throws Exception {
+		Client client = client();
+		HttpResponse<String> response = client.login(email, PASSWORD);
+		if (response.statusCode() != 200) {
+			throw new AssertionError("Login failed for " + email + ": " + response.statusCode() + " " + response.body());
+		}
+		return client;
+	}
+
+	protected int sessionCount(User user) {
+		return this.jdbc.queryForObject("SELECT count(*) FROM spring_session WHERE principal_name = ?", Integer.class,
+				user.getId().toString());
+	}
+
+	protected List<String> events(User user) {
+		return this.jdbc.queryForList("SELECT event FROM login_events WHERE user_id = ? ORDER BY created_at, event",
+				String.class, user.getId());
+	}
+
+	/** Token from the link in the last email sent to this address. */
+	protected String tokenFromLastMailTo(String email) {
+		List<MailMessage> sent = this.mails.to(email);
+		if (sent.isEmpty()) {
+			throw new AssertionError("No email sent to " + email);
+		}
+		Matcher matcher = TOKEN_IN_LINK.matcher(sent.get(sent.size() - 1).text());
+		if (!matcher.find()) {
+			throw new AssertionError("No reset link in email to " + email);
+		}
+		return matcher.group(1);
+	}
+
+	protected static String json(String... keysAndValues) {
+		StringBuilder json = new StringBuilder("{");
+		for (int i = 0; i < keysAndValues.length; i += 2) {
+			if (i > 0) {
+				json.append(',');
+			}
+			json.append('"').append(keysAndValues[i]).append("\":\"").append(keysAndValues[i + 1]).append('"');
+		}
+		return json.append('}').toString();
+	}
+
+	/**
+	 * A browser-like client: keeps cookies and sends the XSRF-TOKEN cookie back as the
+	 * X-XSRF-TOKEN header on POST, like the frontend does.
+	 */
+	public static final class Client {
+
+		private final int port;
+
+		private final CookieManager cookies = new CookieManager();
+
+		private final HttpClient http;
+
+		Client(int port) {
+			this.port = port;
+			this.http = HttpClient.newBuilder().cookieHandler(this.cookies).build();
+		}
+
+		public HttpResponse<String> get(String path) throws Exception {
+			return send(HttpRequest.newBuilder(uri(path)).GET());
+		}
+
+		public HttpResponse<String> post(String path, String json) throws Exception {
+			if (cookie("XSRF-TOKEN") == null) {
+				get("/api/auth/csrf");
+			}
+			return postWithoutCsrf(path, json, cookie("XSRF-TOKEN"));
+		}
+
+		public HttpResponse<String> postWithoutCsrf(String path, String json) throws Exception {
+			return postWithoutCsrf(path, json, null);
+		}
+
+		private HttpResponse<String> postWithoutCsrf(String path, String json, String csrf) throws Exception {
+			HttpRequest.Builder request = HttpRequest.newBuilder(uri(path))
+				.header("Content-Type", "application/json")
+				.POST((json != null) ? HttpRequest.BodyPublishers.ofString(json) : HttpRequest.BodyPublishers.noBody());
+			if (csrf != null) {
+				request.header("X-XSRF-TOKEN", csrf);
+			}
+			return send(request);
+		}
+
+		public HttpResponse<String> login(String email, String password) throws Exception {
+			return post("/api/auth/login", json("email", email, "password", password));
+		}
+
+		public String cookie(String name) {
+			return this.cookies.getCookieStore()
+				.getCookies()
+				.stream()
+				.filter((cookie) -> cookie.getName().equals(name))
+				.map(HttpCookie::getValue)
+				.findFirst()
+				.orElse(null);
+		}
+
+		private HttpResponse<String> send(HttpRequest.Builder request) throws Exception {
+			return this.http.send(request.header("User-Agent", "test-browser").build(),
+					HttpResponse.BodyHandlers.ofString());
+		}
+
+		private URI uri(String path) {
+			return URI.create("http://localhost:" + this.port + path);
+		}
+
+	}
+
+	public static final class CapturingMailSender implements MailSender {
+
+		private final List<MailMessage> sent = Collections.synchronizedList(new ArrayList<>());
+
+		@Override
+		public void send(MailMessage message) {
+			this.sent.add(message);
+		}
+
+		public List<MailMessage> to(String email) {
+			return List.copyOf(this.sent).stream().filter((message) -> message.to().equals(email)).toList();
+		}
+
+		public int count() {
+			return this.sent.size();
+		}
+
+		public void clear() {
+			this.sent.clear();
+		}
+
+	}
+
+	@TestConfiguration(proxyBeanMethods = false)
+	static class TestBeans {
+
+		@Bean
+		@Primary
+		CapturingMailSender capturingMailSender() {
+			return new CapturingMailSender();
+		}
+
+		@Bean
+		@Primary
+		MutableClock mutableClock() {
+			return new MutableClock();
+		}
+
+	}
+
+}

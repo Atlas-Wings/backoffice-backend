@@ -3,7 +3,7 @@
 Backend API for the Atlas Wings back office (bookings, clients, payments).
 Built with Spring Boot 4 and Java 21, with PostgreSQL 18 as the database.
 
-Status: setup only. No business features yet. Login, roles and 2FA come with Module 1.
+Status: login and sessions are done (Module 1, part 1). 2FA, roles screens and the action log come next.
 
 ## Requirements
 
@@ -27,6 +27,15 @@ Check that it works:
 curl http://localhost:8080/actuator/health
 curl http://localhost:8080/api/ping
 ```
+
+### First login (local)
+
+On the first start, the app creates the OWNER `admin@atlaswings.ma` with a random password and
+writes it once to `./bootstrap/owner-password.txt` (git-ignored). Log in with it, then delete the file.
+The password is never printed in the logs.
+
+Forgot password locally: with no `RESEND_API_KEY`, no email is sent; the reset link is printed in the
+log (DEBUG level, `LoggingMailSender`).
 
 ## API docs (Swagger, local only)
 
@@ -56,17 +65,21 @@ docker run --rm -v "$PWD":/workspace -w /workspace \
 docker build -t backoffice-backend .
 ```
 
-The image uses the `prod` profile, so you must pass the database variables:
+The image uses the `prod` profile, so you must pass the database variables, `APP_BASE_URL` and `RESEND_API_KEY`:
 
 ```bash
 docker run -p 8080:8080 \
   -e SPRING_DATASOURCE_URL=jdbc:postgresql://host:5432/backoffice \
   -e SPRING_DATASOURCE_USERNAME=... \
   -e SPRING_DATASOURCE_PASSWORD=... \
+  -e APP_BASE_URL=https://hub.atlaswings.ma \
+  -e RESEND_API_KEY=... \
+  -v "$PWD/bootstrap":/app/bootstrap \
   backoffice-backend
 ```
 
-The image runs as a non-root user and has a Docker `HEALTHCHECK` on the readiness probe.
+The image runs as a non-root user (uid 10001) and has a Docker `HEALTHCHECK` on the readiness probe.
+The folder mounted at `/app/bootstrap` must be writable by uid 10001.
 
 ## Deploy
 
@@ -84,8 +97,14 @@ See `.env.example`. Never commit real secrets.
 | `SPRING_DATASOURCE_PASSWORD` | Database password | `backoffice` (local only) |
 | `SERVER_PORT` | HTTP port | `8080` |
 | `APP_TIME_ZONE` | Business time zone (JVM default; API and database stay in UTC) | `Africa/Casablanca` |
+| `APP_BASE_URL` | Frontend address, used in reset links (`<APP_BASE_URL>/reset-password?token=...`) | `http://localhost:3000` |
+| `RESEND_API_KEY` | Resend API key for reset emails. Empty = link logged at DEBUG (local only) | (empty) |
+| `APP_MAIL_FROM` | Email sender | `Atlas Wings <no-reply@atlaswings.ma>` |
+| `APP_BOOTSTRAP_OWNER_EMAIL` | First OWNER, created when there is no OWNER | `admin@atlaswings.ma` |
+| `APP_BOOTSTRAP_PASSWORD_FILE` | Where its one-time password is written | `./bootstrap/owner-password.txt` (prod: `/app/bootstrap/owner-password.txt`) |
 
-In the `prod` profile the database variables have no defaults: the app will not start if one is missing.
+In the `prod` profile the database variables, `APP_BASE_URL` and `RESEND_API_KEY` have no defaults:
+the app will not start if one is missing.
 
 ## Times
 
@@ -100,7 +119,31 @@ Public (no login):
 - `GET /actuator/health/liveness` - liveness probe
 - `GET /actuator/health/readiness` - readiness probe
 
-Everything else is denied (403) until Module 1 adds login.
+Auth (full details in Swagger):
+
+| Call | Answer |
+| --- | --- |
+| `GET /api/auth/csrf` | 204, sets the `XSRF-TOKEN` cookie |
+| `POST /api/auth/login` `{email,password}` | 200 `{id,email,role}` + `SESSION` cookie · 401 `invalid_credentials` · 423 `locked` + `retryAfterSeconds` |
+| `POST /api/auth/logout` | 204 |
+| `POST /api/auth/logout-all` | 204 (every session of the user) · 401 |
+| `GET /api/auth/me` | 200 `{id,email,role}` · 401 `unauthorized` |
+| `POST /api/auth/forgot-password` `{email}` | 202 always |
+| `POST /api/auth/reset-password` `{token,newPassword}` | 204 · 400 `invalid_or_expired_token` · 422 `weak_password` + `reasons` |
+
+Errors are JSON: `{"error":"code","message":"..."}`.
+
+- **CSRF:** call `GET /api/auth/csrf` once. Then send the value of the `XSRF-TOKEN` cookie in the
+  `X-XSRF-TOKEN` header on every POST (login too). Login and logout send a new `XSRF-TOKEN` cookie:
+  always read the current cookie value.
+- **Session:** `SESSION` cookie (HttpOnly, SameSite=Lax, path `/`, Secure in prod). Ends after 12 hours
+  without a request, and after 7 days in any case.
+- **Lock:** 5 wrong passwords in a row lock the account for 15 minutes. The 5th wrong one already answers 423.
+- **Password rules:** 10 to 128 characters, not a common password (`common-passwords.txt`), not the email.
+  `reasons`: `too_short`, `too_long`, `too_common`, `same_as_email`.
+- **Reset link:** works once, expires after 1 hour. A reset logs the user out of every session.
+
+Everything else under `/api` needs a logged-in user (401). Other paths are denied.
 
 ## Database migrations
 

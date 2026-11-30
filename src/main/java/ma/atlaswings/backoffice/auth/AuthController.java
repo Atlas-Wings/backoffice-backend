@@ -1,0 +1,191 @@
+package ma.atlaswings.backoffice.auth;
+
+import java.util.UUID;
+
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import jakarta.servlet.http.HttpSession;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
+
+import ma.atlaswings.backoffice.common.ApiError;
+import ma.atlaswings.backoffice.common.ApiException;
+import ma.atlaswings.backoffice.user.Role;
+import ma.atlaswings.backoffice.user.User;
+
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.core.context.SecurityContextHolderStrategy;
+import org.springframework.security.web.csrf.CsrfToken;
+import org.springframework.security.web.csrf.CsrfTokenRepository;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.ResponseStatus;
+import org.springframework.web.bind.annotation.RestController;
+
+@Tag(name = "Auth", description = "Login, logout, current user, forgot and reset password. "
+		+ "Every POST needs the X-XSRF-TOKEN header: the value of the XSRF-TOKEN cookie (from GET /api/auth/csrf).")
+@RestController
+@RequestMapping("/api/auth")
+public class AuthController {
+
+	private final AuthService authService;
+
+	private final SessionLogin sessionLogin;
+
+	private final UserSessions userSessions;
+
+	private final LoginEvents loginEvents;
+
+	private final CsrfTokenRepository csrfTokenRepository;
+
+	private final SecurityContextHolderStrategy securityContextHolderStrategy = SecurityContextHolder
+		.getContextHolderStrategy();
+
+	public AuthController(AuthService authService, SessionLogin sessionLogin, UserSessions userSessions,
+			LoginEvents loginEvents, CsrfTokenRepository csrfTokenRepository) {
+		this.authService = authService;
+		this.sessionLogin = sessionLogin;
+		this.userSessions = userSessions;
+		this.loginEvents = loginEvents;
+		this.csrfTokenRepository = csrfTokenRepository;
+	}
+
+	@Operation(summary = "Get a CSRF token", description = "Sets the XSRF-TOKEN cookie. Call it once before the first POST.")
+	@ApiResponse(responseCode = "204", description = "Cookie set")
+	@GetMapping("/csrf")
+	public ResponseEntity<Void> csrf(CsrfToken csrfToken) {
+		// Reading the token makes Spring Security write the XSRF-TOKEN cookie.
+		csrfToken.getToken();
+		return ResponseEntity.noContent().build();
+	}
+
+	@Operation(summary = "Log in", description = "Starts a session (SESSION cookie) and sends a new XSRF-TOKEN cookie. "
+			+ "5 wrong passwords in a row lock the account for 15 minutes (the 5th already answers 423).")
+	@ApiResponse(responseCode = "200", description = "Logged in")
+	@ApiResponse(responseCode = "401", description = "invalid_credentials (unknown email or wrong password)",
+			content = @Content(schema = @Schema(implementation = ApiError.class)))
+	@ApiResponse(responseCode = "423", description = "locked, with retryAfterSeconds (also in the Retry-After header)",
+			content = @Content(schema = @Schema(implementation = ApiError.class)))
+	@PostMapping("/login")
+	public MeResponse login(@Valid @RequestBody LoginRequest body, HttpServletRequest request,
+			HttpServletResponse response) {
+		User loggedIn = this.authService.login(body.email(), body.password(), request.getRemoteAddr(),
+				request.getHeader(HttpHeaders.USER_AGENT));
+		this.sessionLogin.start(loggedIn, request, response);
+		return MeResponse.from(loggedIn);
+	}
+
+	@Operation(summary = "Log out", description = "Ends this session. Works even if not logged in.")
+	@ApiResponse(responseCode = "204", description = "Logged out")
+	@PostMapping("/logout")
+	public ResponseEntity<Void> logout(HttpServletRequest request, HttpServletResponse response) {
+		AuthUser user = currentUser();
+		if (user != null) {
+			this.loginEvents.record(user.id(), LoginEvent.LOGOUT, request);
+		}
+		endThisSession(request, response);
+		return ResponseEntity.noContent().build();
+	}
+
+	@Operation(summary = "Log out from all devices", description = "Ends this session and every other session of the user.")
+	@ApiResponse(responseCode = "204", description = "Logged out everywhere")
+	@ApiResponse(responseCode = "401", description = "unauthorized",
+			content = @Content(schema = @Schema(implementation = ApiError.class)))
+	@PostMapping("/logout-all")
+	public ResponseEntity<Void> logoutAll(@AuthenticationPrincipal AuthUser principal, HttpServletRequest request,
+			HttpServletResponse response) {
+		this.loginEvents.record(principal.id(), LoginEvent.LOGOUT_ALL, request);
+		endThisSession(request, response);
+		this.userSessions.invalidateAll(principal.id());
+		return ResponseEntity.noContent().build();
+	}
+
+	@Operation(summary = "Current user")
+	@ApiResponse(responseCode = "200", description = "Logged in")
+	@ApiResponse(responseCode = "401", description = "unauthorized",
+			content = @Content(schema = @Schema(implementation = ApiError.class)))
+	@GetMapping("/me")
+	public MeResponse me(@AuthenticationPrincipal AuthUser principal, HttpServletRequest request) {
+		return this.authService.current(principal).map(MeResponse::from).orElseThrow(() -> {
+			HttpSession session = request.getSession(false);
+			if (session != null) {
+				session.invalidate();
+			}
+			return new ApiException(HttpStatus.UNAUTHORIZED, "unauthorized", "Please log in");
+		});
+	}
+
+	@Operation(summary = "Ask for a password reset link",
+			description = "Always 202, whether the email exists or not. Enabled users get an email with a link "
+					+ "that works once and expires in 1 hour.")
+	@ApiResponse(responseCode = "202", description = "Accepted")
+	@PostMapping("/forgot-password")
+	@ResponseStatus(HttpStatus.ACCEPTED)
+	public void forgotPassword(@Valid @RequestBody ForgotPasswordRequest body, HttpServletRequest request) {
+		this.authService.forgotPassword(body.email(), request.getRemoteAddr(),
+				request.getHeader(HttpHeaders.USER_AGENT));
+	}
+
+	@Operation(summary = "Set a new password with a reset link",
+			description = "Uses up the token, unlocks the account and logs the user out of every session. Does not log in. "
+					+ "Rules: 10 to 128 characters, not a common password, not the email.")
+	@ApiResponse(responseCode = "204", description = "Password changed")
+	@ApiResponse(responseCode = "400", description = "invalid_or_expired_token",
+			content = @Content(schema = @Schema(implementation = ApiError.class)))
+	@ApiResponse(responseCode = "422",
+			description = "weak_password, reasons: too_short, too_long, too_common, same_as_email",
+			content = @Content(schema = @Schema(implementation = ApiError.class)))
+	@PostMapping("/reset-password")
+	public ResponseEntity<Void> resetPassword(@Valid @RequestBody ResetPasswordRequest body,
+			HttpServletRequest request) {
+		this.authService.resetPassword(body.token(), body.newPassword(), request.getRemoteAddr(),
+				request.getHeader(HttpHeaders.USER_AGENT));
+		return ResponseEntity.noContent().build();
+	}
+
+	private AuthUser currentUser() {
+		Authentication authentication = this.securityContextHolderStrategy.getContext().getAuthentication();
+		return (authentication != null && authentication.getPrincipal() instanceof AuthUser user) ? user : null;
+	}
+
+	private void endThisSession(HttpServletRequest request, HttpServletResponse response) {
+		HttpSession session = request.getSession(false);
+		if (session != null) {
+			session.invalidate();
+		}
+		this.securityContextHolderStrategy.clearContext();
+		this.csrfTokenRepository.saveToken(null, request, response);
+	}
+
+	public record LoginRequest(@NotBlank @Size(max = 320) String email, @NotNull String password) {
+	}
+
+	public record ForgotPasswordRequest(@NotBlank @Size(max = 320) String email) {
+	}
+
+	public record ResetPasswordRequest(@NotBlank String token, @NotNull String newPassword) {
+	}
+
+	public record MeResponse(UUID id, String email, Role role) {
+
+		public static MeResponse from(User user) {
+			return new MeResponse(user.getId(), user.getEmail(), user.getRole());
+		}
+
+	}
+
+}

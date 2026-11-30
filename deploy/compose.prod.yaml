@@ -49,6 +49,14 @@ services:
       SPRING_DATASOURCE_USERNAME: ${SPRING_DATASOURCE_USERNAME:?set SPRING_DATASOURCE_USERNAME in .env}
       SPRING_DATASOURCE_PASSWORD: ${SPRING_DATASOURCE_PASSWORD:?set SPRING_DATASOURCE_PASSWORD in .env}
       APP_TIME_ZONE: ${APP_TIME_ZONE:-Africa/Casablanca}
+      # Frontend address, used in password reset links.
+      APP_BASE_URL: ${APP_BASE_URL:?set APP_BASE_URL in .env}
+      # Resend API key for the reset emails. Required: the app does not start without it.
+      RESEND_API_KEY: ${RESEND_API_KEY:?set RESEND_API_KEY in .env}
+    volumes:
+      # First OWNER password, written once at the first start (file mode 600).
+      # Host folder must belong to uid 10001 (the app user); the deploy job creates it.
+      - ./bootstrap:/app/bootstrap
     networks:
       internal: {}
       edge:

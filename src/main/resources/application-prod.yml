@@ -20,3 +20,22 @@ server:
   # The API runs behind Caddy (HTTPS). Use its X-Forwarded-* headers for the real
   # scheme, host and client IP. Safe because the API port is not published: only Caddy reaches it.
   forward-headers-strategy: framework
+  servlet:
+    session:
+      cookie:
+        # The browser reaches the API over https (through the Vercel proxy).
+        secure: true
+
+app:
+  base-url: ${APP_BASE_URL}
+  mail:
+    resend-api-key: ${RESEND_API_KEY}
+    # Fail at startup instead of silently not sending reset emails.
+    require-resend: true
+  bootstrap:
+    # Volume /opt/backoffice/bootstrap on the server (see deploy/compose.prod.yaml).
+    password-file: /app/bootstrap/owner-password.txt
+
+logging:
+  level:
+    ma.atlaswings.backoffice.mail.LoggingMailSender: INFO

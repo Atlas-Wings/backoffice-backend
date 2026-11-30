@@ -66,6 +66,25 @@ curl -s https://api.atlaswings.ma/actuator/health
 curl -s https://api.atlaswings.ma/api/ping
 ```
 
+## First OWNER login
+
+On its first start with an empty database, the API creates the OWNER `admin@atlaswings.ma`
+with a random 32-character password and writes it **once** to
+`/opt/backoffice/bootstrap/owner-password.txt` (mode 600). The password is never logged.
+
+```bash
+cat /opt/backoffice/bootstrap/owner-password.txt   # as root
+# log in at https://hub.atlaswings.ma, then:
+rm /opt/backoffice/bootstrap/owner-password.txt
+```
+
+- The folder `/opt/backoffice/bootstrap` must belong to uid 10001 (the app user in the image),
+  mode 700. The deploy job creates it: `install -d -m 700 -o 10001 -g 10001 bootstrap`
+  (so `VPS_USER` must be root, or able to chown).
+- If an OWNER exists, or the file is still there, the app does nothing.
+- Lost the password before the first login? Use "forgot password", or (empty database only)
+  delete the user row and the file, then restart the API.
+
 ## Daily use
 
 ```bash
@@ -83,4 +102,4 @@ IMAGE_TAG=abc1234 docker compose -f compose.prod.yaml up -d --wait
 
 ## Backups
 
-Not set up yet. Database backups are a later phase.
+See `backup.sh` and `RESTORE.md`.

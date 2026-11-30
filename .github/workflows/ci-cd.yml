@@ -132,6 +132,10 @@ jobs:
             cd "$APP_DIR"
             export IMAGE_TAG
 
+            # Folder for the first OWNER password (written once by the app, uid 10001).
+            # Only the app user and root can read it.
+            install -d -m 700 -o 10001 -g 10001 bootstrap
+
             # Short-lived login with this run's token, so the server needs no
             # stored GHCR password. Log out right after the pull.
             echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USER" --password-stdin

@@ -1,0 +1,105 @@
+package ma.atlaswings.backoffice.mail;
+
+import java.time.Duration;
+
+import ma.atlaswings.backoffice.config.AppProperties;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Component;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.web.util.HtmlUtils;
+
+/**
+ * Builds and sends the password reset email.
+ * <p>
+ * Sent after the database transaction commits, so a rolled back change never sends an
+ * email. A failed send is logged (without the link) and does not fail the request: the
+ * user can ask for a new link.
+ */
+@Component
+public class AuthMails {
+
+	private static final Logger logger = LoggerFactory.getLogger(AuthMails.class);
+
+	private final MailSender sender;
+
+	private final String baseUrl;
+
+	private final Duration resetTokenTtl;
+
+	public AuthMails(MailSender sender, AppProperties properties) {
+		this.sender = sender;
+		this.baseUrl = stripTrailingSlash(properties.baseUrl());
+		this.resetTokenTtl = properties.auth().resetTokenTtl();
+	}
+
+	public void sendPasswordReset(String to, String rawToken) {
+		String link = resetLink(rawToken);
+		String expires = timeLeft(this.resetTokenTtl);
+		String subject = "Reset your Atlas Wings password";
+		String text = """
+				Hello,
+
+				Someone asked to reset the password of your Atlas Wings back office account.
+				Open this link to choose a new password (it works once and expires in %s):
+
+				%s
+
+				If you did not ask for this, you can ignore this email. Your password stays the same.
+				""".formatted(expires, link);
+		String safeLink = HtmlUtils.htmlEscape(link);
+		String html = """
+				<p>Hello,</p>
+				<p>Someone asked to reset the password of your Atlas Wings back office account.</p>
+				<p><a href="%s">Choose a new password</a></p>
+				<p>This link works once and expires in %s.</p>
+				<p>If you did not ask for this, you can ignore this email. Your password stays the same.</p>
+				""".formatted(safeLink, expires);
+		sendAfterCommit(new MailMessage(to, subject, html, text));
+	}
+
+	String resetLink(String rawToken) {
+		return this.baseUrl + "/reset-password?token=" + rawToken;
+	}
+
+	private void sendAfterCommit(MailMessage message) {
+		if (TransactionSynchronizationManager.isSynchronizationActive()) {
+			TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+				@Override
+				public void afterCommit() {
+					sendNow(message);
+				}
+			});
+		}
+		else {
+			sendNow(message);
+		}
+	}
+
+	private void sendNow(MailMessage message) {
+		try {
+			this.sender.send(message);
+		}
+		catch (RuntimeException ex) {
+			// Do not log the message body: it holds the token.
+			logger.error("Could not send email '{}' to {}: {}", message.subject(), message.to(), ex.getMessage());
+		}
+	}
+
+	/** "1 hour", "12 hours", "3 days". */
+	static String timeLeft(Duration ttl) {
+		long hours = Math.max(1, ttl.toHours());
+		if (hours % 24 == 0) {
+			long days = hours / 24;
+			return days + ((days == 1) ? " day" : " days");
+		}
+		return hours + ((hours == 1) ? " hour" : " hours");
+	}
+
+	private static String stripTrailingSlash(String url) {
+		return url.endsWith("/") ? url.substring(0, url.length() - 1) : url;
+	}
+
+}

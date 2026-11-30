@@ -1,0 +1,62 @@
+package ma.atlaswings.backoffice.common;
+
+import java.util.List;
+
+import org.springframework.http.HttpStatus;
+
+/**
+ * An error the API returns as {@code {"error":"code","message":"..."}}, plus
+ * {@code retryAfterSeconds} or {@code reasons} when set.
+ */
+public class ApiException extends RuntimeException {
+
+	private final HttpStatus status;
+
+	private final String code;
+
+	private final Long retryAfterSeconds;
+
+	private final List<String> reasons;
+
+	public ApiException(HttpStatus status, String code, String message) {
+		this(status, code, message, null, null);
+	}
+
+	private ApiException(HttpStatus status, String code, String message, Long retryAfterSeconds,
+			List<String> reasons) {
+		super(message);
+		this.status = status;
+		this.code = code;
+		this.retryAfterSeconds = retryAfterSeconds;
+		this.reasons = reasons;
+	}
+
+	/** 423 {@code locked}: wait this many seconds before the next try. */
+	public static ApiException locked(long retryAfterSeconds) {
+		return new ApiException(HttpStatus.LOCKED, "locked", "Too many wrong passwords. Try again later",
+				Math.max(1, retryAfterSeconds), null);
+	}
+
+	/** 422 {@code weak_password} with the broken rules. */
+	public static ApiException weakPassword(List<String> reasons) {
+		return new ApiException(HttpStatus.UNPROCESSABLE_CONTENT, "weak_password",
+				"The password does not follow the rules", null, List.copyOf(reasons));
+	}
+
+	public HttpStatus getStatus() {
+		return this.status;
+	}
+
+	public String getCode() {
+		return this.code;
+	}
+
+	public Long getRetryAfterSeconds() {
+		return this.retryAfterSeconds;
+	}
+
+	public List<String> getReasons() {
+		return this.reasons;
+	}
+
+}

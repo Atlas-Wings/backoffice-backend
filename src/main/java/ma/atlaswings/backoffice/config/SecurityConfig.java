@@ -1,59 +1,156 @@
 package ma.atlaswings.backoffice.config;
 
+import java.io.IOException;
+import java.time.Clock;
+import java.util.Map;
+
+import jakarta.servlet.DispatcherType;
+import jakarta.servlet.http.HttpServletResponse;
+
+import ma.atlaswings.backoffice.auth.SessionMaxAgeFilter;
+
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.Environment;
 import org.springframework.core.env.Profiles;
 import org.springframework.http.HttpMethod;
-import org.springframework.security.config.Customizer;
+import org.springframework.http.MediaType;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
-import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.core.userdetails.UserDetailsService;
+import org.springframework.security.crypto.argon2.Argon2PasswordEncoder;
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+import org.springframework.security.crypto.password.DelegatingPasswordEncoder;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.provisioning.InMemoryUserDetailsManager;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.context.HttpSessionSecurityContextRepository;
+import org.springframework.security.web.context.SecurityContextHolderFilter;
+import org.springframework.security.web.context.SecurityContextRepository;
+import org.springframework.security.web.csrf.CookieCsrfTokenRepository;
+import org.springframework.security.web.csrf.CsrfException;
+import org.springframework.security.web.csrf.CsrfTokenRepository;
+import org.springframework.security.web.savedrequest.NullRequestCache;
+import org.springframework.session.web.http.CookieSerializer;
+import org.springframework.session.web.http.DefaultCookieSerializer;
 
 /**
- * Baseline security (setup only). Health checks and GET /api/ping are public. The API docs
+ * Deny by default. Public: ping, health, CSRF token, login, logout, forgot and reset
+ * password. Everything else under {@code /api} needs a logged-in user. The API docs
  * (Swagger) are public only when springdoc is on and the prod profile is not active.
- * Everything else is denied. Real login, roles and 2FA come with Module 1.
+ * <p>
+ * Sessions are server-side (Spring Session JDBC, SESSION cookie): 12 hours idle, 7 days
+ * max. CSRF is on for every POST/PUT/PATCH/DELETE: the client reads the XSRF-TOKEN
+ * cookie and sends it back in the X-XSRF-TOKEN header.
  */
 @Configuration(proxyBeanMethods = false)
 public class SecurityConfig {
+
+	private static final String ARGON2 = "argon2@SpringSecurity_v5_8";
 
 	private static final String[] API_DOCS_PATHS = { "/v3/api-docs", "/v3/api-docs/**", "/swagger-ui.html",
 			"/swagger-ui/**" };
 
 	@Bean
 	SecurityFilterChain securityFilterChain(HttpSecurity http, Environment environment,
+			CsrfTokenRepository csrfTokenRepository, SecurityContextRepository securityContextRepository,
+			AppProperties properties, Clock clock,
 			@Value("${springdoc.api-docs.enabled:true}") boolean apiDocsEnabled,
 			@Value("${springdoc.swagger-ui.enabled:true}") boolean swaggerUiEnabled) throws Exception {
 		// Belt and braces: even if someone turns springdoc on by mistake, prod never opens these paths.
 		boolean openApiDocs = (apiDocsEnabled || swaggerUiEnabled) && !environment.acceptsProfiles(Profiles.of("prod"));
 		http.authorizeHttpRequests((requests) -> {
-			requests
-				.requestMatchers(HttpMethod.GET, "/actuator/health", "/actuator/health/liveness",
-						"/actuator/health/readiness", "/api/ping")
+			requests.dispatcherTypeMatchers(DispatcherType.ERROR, DispatcherType.FORWARD)
 				.permitAll()
 				.requestMatchers("/error")
+				.permitAll()
+				.requestMatchers(HttpMethod.GET, "/actuator/health", "/actuator/health/liveness",
+						"/actuator/health/readiness", "/api/ping", "/api/auth/csrf")
+				.permitAll()
+				.requestMatchers(HttpMethod.POST, "/api/auth/login", "/api/auth/logout", "/api/auth/forgot-password",
+						"/api/auth/reset-password")
 				.permitAll();
 			if (openApiDocs) {
 				requests.requestMatchers(HttpMethod.GET, API_DOCS_PATHS).permitAll();
 			}
-			requests.anyRequest().denyAll();
-		})
-			.sessionManagement((session) -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
-			.csrf(Customizer.withDefaults())
-			.httpBasic((basic) -> basic.disable())
-			.formLogin((form) -> form.disable())
-			.logout((logout) -> logout.disable());
+			requests.requestMatchers("/api/**").authenticated().anyRequest().denyAll();
+		});
+		http.addFilterBefore(new SessionMaxAgeFilter(properties.auth().sessionMaxAge(), clock),
+				SecurityContextHolderFilter.class);
+		http.csrf((csrf) -> csrf.spa().csrfTokenRepository(csrfTokenRepository));
+		http.securityContext((context) -> context.securityContextRepository(securityContextRepository));
+		http.requestCache((cache) -> cache.requestCache(new NullRequestCache()));
+		// Login and logout are our own JSON endpoints (AuthController).
+		http.formLogin((form) -> form.disable());
+		http.httpBasic((basic) -> basic.disable());
+		http.logout((logout) -> logout.disable());
+		http.exceptionHandling((exceptions) -> exceptions
+			.authenticationEntryPoint((request, response, ex) -> writeError(response,
+					HttpServletResponse.SC_UNAUTHORIZED, "unauthorized", "Please log in"))
+			.accessDeniedHandler((request, response, ex) -> {
+				if (ex instanceof CsrfException) {
+					writeError(response, HttpServletResponse.SC_FORBIDDEN, "csrf_invalid",
+							"Missing or invalid CSRF token");
+				}
+				else {
+					writeError(response, HttpServletResponse.SC_FORBIDDEN, "forbidden", "You cannot do this");
+				}
+			}));
 		return http.build();
 	}
 
-	/** No users yet (Module 1). This stops Spring Boot from making a default user and password. */
+	/** XSRF-TOKEN cookie: readable by JavaScript, SameSite=Lax, path /, Secure in prod. */
+	@Bean
+	CsrfTokenRepository csrfTokenRepository(@Value("${server.servlet.session.cookie.secure:false}") boolean secure) {
+		CookieCsrfTokenRepository repository = CookieCsrfTokenRepository.withHttpOnlyFalse();
+		repository.setCookiePath("/");
+		repository.setCookieCustomizer((cookie) -> cookie.secure(secure).sameSite("Lax"));
+		return repository;
+	}
+
+	/**
+	 * SESSION cookie: HttpOnly, SameSite=Lax, path /, Secure in prod. Set here on purpose,
+	 * so these flags can never be missing.
+	 */
+	@Bean
+	CookieSerializer cookieSerializer(@Value("${server.servlet.session.cookie.secure:false}") boolean secure) {
+		DefaultCookieSerializer serializer = new DefaultCookieSerializer();
+		serializer.setCookieName("SESSION");
+		serializer.setCookiePath("/");
+		serializer.setUseHttpOnlyCookie(true);
+		serializer.setSameSite("Lax");
+		serializer.setUseSecureCookie(secure);
+		return serializer;
+	}
+
+	@Bean
+	SecurityContextRepository securityContextRepository() {
+		return new HttpSessionSecurityContextRepository();
+	}
+
+	/**
+	 * Argon2id for new passwords (same as Spine). No 72-byte limit like BCrypt, so all 128
+	 * characters count. BCrypt hashes are still accepted, should we ever import some.
+	 */
+	@Bean
+	PasswordEncoder passwordEncoder() {
+		return new DelegatingPasswordEncoder(ARGON2, Map.of(ARGON2,
+				Argon2PasswordEncoder.defaultsForSpringSecurity_v5_8(), "bcrypt", new BCryptPasswordEncoder()));
+	}
+
+	/** Users are in our own table (AuthService). This stops Spring Boot from making a default user. */
 	@Bean
 	UserDetailsService userDetailsService() {
 		return new InMemoryUserDetailsManager();
+	}
+
+	private static void writeError(HttpServletResponse response, int status, String code, String message)
+			throws IOException {
+		response.setStatus(status);
+		response.setContentType(MediaType.APPLICATION_JSON_VALUE);
+		response.setCharacterEncoding("UTF-8");
+		// code and message are fixed strings without quotes, so no JSON escaping is needed.
+		response.getWriter().write("{\"error\":\"" + code + "\",\"message\":\"" + message + "\"}");
 	}
 
 }

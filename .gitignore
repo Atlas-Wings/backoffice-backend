@@ -41,3 +41,6 @@ build/
 .DS_Store
 Thumbs.db
 *.log
+
+### Local owner bootstrap password (never commit) ###
+/bootstrap/

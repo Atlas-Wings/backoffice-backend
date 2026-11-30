@@ -1,0 +1,175 @@
+package ma.atlaswings.backoffice.auth;
+
+import java.time.Clock;
+import java.time.Instant;
+import java.util.Optional;
+import java.util.UUID;
+
+import ma.atlaswings.backoffice.common.ApiException;
+import ma.atlaswings.backoffice.common.Emails;
+import ma.atlaswings.backoffice.config.AppProperties;
+import ma.atlaswings.backoffice.mail.AuthMails;
+import ma.atlaswings.backoffice.user.User;
+import ma.atlaswings.backoffice.user.UserRepository;
+
+import org.springframework.http.HttpStatus;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+/**
+ * Login with account lock, forgot password and reset password.
+ * <p>
+ * Unknown email and wrong password give the same 401 {@code invalid_credentials}, and
+ * an unknown email is locked the same way as an account (see {@link UnknownEmailLocks}),
+ * so nobody can find out which emails have an account.
+ */
+@Service
+public class AuthService {
+
+	private final UserRepository users;
+
+	private final PasswordResetTokens tokens;
+
+	private final PasswordEncoder passwordEncoder;
+
+	private final PasswordPolicy passwordPolicy;
+
+	private final AuthMails mails;
+
+	private final UserSessions sessions;
+
+	private final UnknownEmailLocks unknownEmailLocks;
+
+	private final AttemptLimiter forgotPasswordLimiter;
+
+	private final LoginEvents loginEvents;
+
+	private final AppProperties.Auth settings;
+
+	private final Clock clock;
+
+	/** Checked when the email is unknown, so every failed login takes about the same time. */
+	private final String dummyHash;
+
+	public AuthService(UserRepository users, PasswordResetTokens tokens, PasswordEncoder passwordEncoder,
+			PasswordPolicy passwordPolicy, AuthMails mails, UserSessions sessions, UnknownEmailLocks unknownEmailLocks,
+			LoginEvents loginEvents, AppProperties properties, Clock clock) {
+		this.users = users;
+		this.tokens = tokens;
+		this.passwordEncoder = passwordEncoder;
+		this.passwordPolicy = passwordPolicy;
+		this.mails = mails;
+		this.sessions = sessions;
+		this.unknownEmailLocks = unknownEmailLocks;
+		this.loginEvents = loginEvents;
+		this.settings = properties.auth();
+		this.clock = clock;
+		this.forgotPasswordLimiter = new AttemptLimiter(this.settings.forgotPasswordMaxRequests(),
+				this.settings.forgotPasswordWindow(), clock);
+		this.dummyHash = passwordEncoder.encode(UUID.randomUUID().toString());
+	}
+
+	/**
+	 * Checks email and password. 5 wrong passwords in a row lock the account for 15
+	 * minutes; the 5th wrong one already answers 423. While locked, even the right
+	 * password gets 423. The transaction is not rolled back by the error, so the counter
+	 * and the login history stay saved.
+	 * @return the logged-in user
+	 * @throws ApiException 401 {@code invalid_credentials} or 423 {@code locked}
+	 */
+	@Transactional(noRollbackFor = ApiException.class)
+	public User login(String email, String password, String ip, String userAgent) {
+		String normalized = Emails.normalize(email);
+		Instant now = this.clock.instant();
+		Optional<User> found = this.users.findByEmailForUpdate(normalized);
+		if (found.isEmpty()) {
+			return failUnknownEmail(normalized, password);
+		}
+		User user = found.get();
+		if (user.isLocked(now)) {
+			this.loginEvents.record(user.getId(), LoginEvent.LOGIN_BLOCKED, ip, userAgent);
+			throw ApiException.locked(user.lockSecondsLeft(now));
+		}
+		boolean passwordOk = !PasswordPolicy.isTooLong(password)
+				&& this.passwordEncoder.matches(password, user.getPasswordHash());
+		if (!passwordOk || !user.isEnabled()) {
+			boolean lockedNow = user.recordFailedLogin(this.settings.maxFailedAttempts(), this.settings.lockTime(),
+					now);
+			this.loginEvents.record(user.getId(), lockedNow ? LoginEvent.ACCOUNT_LOCKED : LoginEvent.LOGIN_FAILED,
+					ip, userAgent);
+			throw lockedNow ? ApiException.locked(user.lockSecondsLeft(now)) : invalidCredentials();
+		}
+		user.recordSuccessfulLogin(now);
+		this.loginEvents.record(user.getId(), LoginEvent.LOGIN_SUCCESS, ip, userAgent);
+		return user;
+	}
+
+	private User failUnknownEmail(String email, String password) {
+		long lockLeft = this.unknownEmailLocks.lockSecondsLeft(email);
+		if (lockLeft > 0) {
+			throw ApiException.locked(lockLeft);
+		}
+		// Same work as a real check, so the answer time does not tell the email is unknown.
+		this.passwordEncoder.matches(PasswordPolicy.isTooLong(password) ? "" : password, this.dummyHash);
+		this.unknownEmailLocks.recordFailure(email);
+		lockLeft = this.unknownEmailLocks.lockSecondsLeft(email);
+		throw (lockLeft > 0) ? ApiException.locked(lockLeft) : invalidCredentials();
+	}
+
+	/**
+	 * Emails a reset link if the email belongs to an enabled user. Always returns quietly,
+	 * so the caller cannot tell whether the email exists. Over the limit (3 per 15
+	 * minutes per email and IP), nothing is sent.
+	 */
+	@Transactional
+	public void forgotPassword(String email, String ip, String userAgent) {
+		String normalized = Emails.normalize(email);
+		if (!this.forgotPasswordLimiter.tryAcquire(normalized + "|" + ip)) {
+			return;
+		}
+		this.users.findByEmail(normalized).filter(User::isEnabled).ifPresent((user) -> {
+			this.mails.sendPasswordReset(user.getEmail(), this.tokens.issue(user));
+			this.loginEvents.record(user.getId(), LoginEvent.PASSWORD_RESET_REQUESTED, ip, userAgent);
+		});
+	}
+
+	/**
+	 * Sets a new password with a reset token, uses up the token, clears the lock and logs
+	 * the user out of every session. Does not log in.
+	 * @throws ApiException 400 {@code invalid_or_expired_token} or 422
+	 * {@code weak_password} (the token still works then)
+	 */
+	@Transactional
+	public void resetPassword(String rawToken, String newPassword, String ip, String userAgent) {
+		PasswordResetToken token = this.tokens.findValid(rawToken)
+			.orElseThrow(() -> new ApiException(HttpStatus.BAD_REQUEST, "invalid_or_expired_token",
+					"This link is invalid or has expired"));
+		User user = token.getUser();
+		this.passwordPolicy.check(newPassword, user.getEmail());
+		user.changePassword(this.passwordEncoder.encode(newPassword), this.clock.instant());
+		this.tokens.deleteAll(user);
+		this.sessions.invalidateAll(user.getId());
+		this.loginEvents.record(user.getId(), LoginEvent.PASSWORD_RESET, ip, userAgent);
+	}
+
+	/**
+	 * Loads the logged-in user again, so a session cannot outlive a disabled user.
+	 * @return empty if the user is gone or disabled
+	 */
+	@Transactional(readOnly = true)
+	public Optional<User> current(AuthUser principal) {
+		return this.users.findById(principal.id()).filter(User::isEnabled);
+	}
+
+	/** Forgets the in-memory counters (used by tests). */
+	public void clearLimits() {
+		this.forgotPasswordLimiter.clear();
+		this.unknownEmailLocks.clear();
+	}
+
+	private static ApiException invalidCredentials() {
+		return new ApiException(HttpStatus.UNAUTHORIZED, "invalid_credentials", "Invalid email or password");
+	}
+
+}

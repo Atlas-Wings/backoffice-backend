@@ -23,8 +23,14 @@ WORKDIR /application
 RUN apt-get update \
  && apt-get install -y --no-install-recommends curl \
  && rm -rf /var/lib/apt/lists/* \
- && groupadd --system spring \
- && useradd --system --gid spring --no-create-home --shell /usr/sbin/nologin spring
+ && groupadd --system --gid 10001 spring \
+ && useradd --system --uid 10001 --gid spring --no-create-home --shell /usr/sbin/nologin spring \
+ && mkdir -p /app/bootstrap \
+ && chown spring:spring /app/bootstrap \
+ && chmod 700 /app/bootstrap
+
+# Fixed uid/gid 10001: the host folder mounted at /app/bootstrap (first OWNER password)
+# must belong to this uid. See deploy/README.md.
 
 # Copy layers from least to most frequently changed for better caching.
 COPY --from=build /workspace/extracted/dependencies/ ./

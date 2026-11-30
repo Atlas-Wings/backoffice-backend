@@ -27,11 +27,22 @@ spring:
     compose:
       # Local runs: ./mvnw spring-boot:run starts the Postgres in compose.yaml if Docker is up.
       lifecycle-management: start-only
+  session:
+    # Sessions live in Postgres. Flyway creates the tables (V3), so never let Spring do it.
+    jdbc:
+      initialize-schema: never
 
 server:
   port: ${SERVER_PORT:8080}
   # Clean stop: finish running requests before the app shuts down.
   shutdown: graceful
+  servlet:
+    session:
+      # Log out after 12 hours without any request (the 7-day max is app.auth.session-max-age).
+      timeout: 12h
+      cookie:
+        # Local runs on plain http. The prod profile sets this to true.
+        secure: false
 
 management:
   endpoints:
@@ -52,8 +63,38 @@ springdoc:
     enabled: true
   swagger-ui:
     enabled: true
+    # "Try it out" sends the XSRF-TOKEN cookie back as the X-XSRF-TOKEN header.
+    csrf:
+      enabled: true
 
 app:
   # Business time zone: JVM default, for business rules like "today" or opening hours.
   # It does not change the API (UTC) or the database (UTC).
   time-zone: ${APP_TIME_ZONE:Africa/Casablanca}
+  # Frontend address. Password reset links point to <base-url>/reset-password?token=...
+  base-url: ${APP_BASE_URL:http://localhost:3000}
+  mail:
+    from: ${APP_MAIL_FROM:Atlas Wings <no-reply@atlaswings.ma>}
+    # Empty = emails are not sent; the reset link is logged at DEBUG (local dev only).
+    resend-api-key: ${RESEND_API_KEY:}
+    require-resend: false
+  bootstrap:
+    # On startup, if there is no OWNER: create this OWNER with a random password,
+    # written once to password-file (git-ignored folder locally).
+    owner-email: ${APP_BOOTSTRAP_OWNER_EMAIL:admin@atlaswings.ma}
+    password-file: ${APP_BOOTSTRAP_PASSWORD_FILE:./bootstrap/owner-password.txt}
+  auth:
+    # 5 wrong passwords in a row = account locked for 15 minutes.
+    max-failed-attempts: 5
+    lock-time: 15m
+    reset-token-ttl: 1h
+    # Absolute session age: log in again after 7 days, even if active.
+    session-max-age: 7d
+    # Forgot password: at most this many emails per email + IP in the window.
+    forgot-password-max-requests: 3
+    forgot-password-window: 15m
+
+logging:
+  level:
+    # Local dev: shows the reset link when RESEND_API_KEY is empty (never used in prod).
+    ma.atlaswings.backoffice.mail.LoggingMailSender: DEBUG
