@@ -187,6 +187,12 @@ public abstract class IntegrationTestBase {
 			return withCsrf(path, json, "PUT");
 		}
 
+		public HttpResponse<String> putWithoutCsrf(String path, String json) throws Exception {
+			return send(HttpRequest.newBuilder(uri(path))
+				.header("Content-Type", "application/json")
+				.PUT(HttpRequest.BodyPublishers.ofString(json)));
+		}
+
 		public HttpResponse<String> delete(String path) throws Exception {
 			return withCsrf(path, null, "DELETE");
 		}

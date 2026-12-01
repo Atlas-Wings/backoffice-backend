@@ -20,6 +20,7 @@ import ma.atlaswings.backoffice.audit.AuditLog;
 import ma.atlaswings.backoffice.audit.ClientIp;
 import ma.atlaswings.backoffice.common.ApiError;
 import ma.atlaswings.backoffice.common.ApiException;
+import ma.atlaswings.backoffice.user.AppearancePreferences;
 import ma.atlaswings.backoffice.user.FleetType;
 import ma.atlaswings.backoffice.user.Role;
 import ma.atlaswings.backoffice.user.User;
@@ -231,11 +232,11 @@ public class AuthController {
 	}
 
 	public record MeResponse(UUID id, String email, String displayName, Role role, FleetType fleetType,
-			boolean twoFactorRequired, boolean twoFactorEnabled) {
+			boolean twoFactorRequired, boolean twoFactorEnabled, AppearancePreferences preferences) {
 
 		public static MeResponse from(User user) {
 			return new MeResponse(user.getId(), user.getEmail(), user.getDisplayName(), user.getRole(),
-					user.getFleetType(), user.isTwoFactorRequired(), user.isTwoFactorEnabled());
+					user.getFleetType(), user.isTwoFactorRequired(), user.isTwoFactorEnabled(), user.getPreferences());
 		}
 
 	}

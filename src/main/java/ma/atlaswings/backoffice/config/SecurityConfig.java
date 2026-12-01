@@ -39,7 +39,7 @@ import org.springframework.session.web.http.DefaultCookieSerializer;
 /**
  * Deny by default. Public: ping, health, CSRF token, login, logout, forgot and reset
  * password, invite check and accept. FLEET users only reach {@code /api/auth/**},
- * {@code /api/me} and {@code /api/fleet/**}; the rest of {@code /api} is for OWNER and
+ * {@code /api/me}, {@code /api/me/**} and {@code /api/fleet/**}; the rest of {@code /api} is for OWNER and
  * MANAGER (finer rules with {@code @PreAuthorize} and in the services). The API docs
  * (Swagger) are public only when springdoc is on and the prod profile is not active.
  * <p>
@@ -85,7 +85,7 @@ public class SecurityConfig {
 				.hasAnyAuthority(SessionLogin.TWO_FACTOR_PENDING, "ROLE_OWNER", "ROLE_MANAGER", "ROLE_FLEET");
 			// Every role (FLEET included): its own auth calls, profile and trips. Everything else under
 			// /api is for OWNER and MANAGER only (finer rules: @PreAuthorize and the services).
-			requests.requestMatchers("/api/auth/**", "/api/me", "/api/fleet/**")
+			requests.requestMatchers("/api/auth/**", "/api/me", "/api/me/**", "/api/fleet/**")
 				.hasAnyRole("OWNER", "MANAGER", "FLEET")
 				.requestMatchers("/api/**")
 				.hasAnyRole("OWNER", "MANAGER")

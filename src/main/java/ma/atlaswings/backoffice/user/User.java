@@ -14,6 +14,8 @@ import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
 
+import org.hibernate.annotations.ColumnTransformer;
+
 /**
  * A back office user. The email is stored lowercased. Users are never deleted, only
  * disabled (a pending invite can be cancelled, which removes the never-used row).
@@ -77,6 +79,11 @@ public class User {
 
 	@Column(name = "password_changed_at")
 	private Instant passwordChangedAt;
+
+	/** Appearance settings as JSON (only known keys, see {@link AppearancePreferences}). */
+	@Column(nullable = false, columnDefinition = "jsonb")
+	@ColumnTransformer(write = "?::jsonb")
+	private String preferences = "{}";
 
 	@Column(name = "two_factor_required", nullable = false)
 	private boolean twoFactorRequired;
@@ -340,6 +347,15 @@ public class User {
 
 	public Instant getPasswordChangedAt() {
 		return this.passwordChangedAt;
+	}
+
+	public AppearancePreferences getPreferences() {
+		return AppearancePreferences.fromStored(this.preferences);
+	}
+
+	public void changePreferences(AppearancePreferences preferences, Instant now) {
+		this.preferences = preferences.toJson();
+		this.updatedAt = now;
 	}
 
 }

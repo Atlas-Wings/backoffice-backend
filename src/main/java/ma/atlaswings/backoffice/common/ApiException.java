@@ -42,6 +42,11 @@ public class ApiException extends RuntimeException {
 				Math.max(1, retryAfterSeconds), null);
 	}
 
+	/** 400 with this code and one reason per problem. */
+	public static ApiException badRequest(String code, String message, List<String> reasons) {
+		return new ApiException(HttpStatus.BAD_REQUEST, code, message, null, List.copyOf(reasons));
+	}
+
 	/** 422 {@code weak_password} with the broken rules. */
 	public static ApiException weakPassword(List<String> reasons) {
 		return new ApiException(HttpStatus.UNPROCESSABLE_CONTENT, "weak_password",
