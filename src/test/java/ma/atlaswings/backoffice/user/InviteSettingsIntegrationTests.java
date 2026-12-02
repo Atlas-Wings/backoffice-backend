@@ -57,10 +57,10 @@ class InviteSettingsIntegrationTests extends IntegrationTestBase {
 		assertThat(accepted.statusCode()).isEqualTo(200);
 		assertThat(accepted.body()).isEqualTo("{\"status\":\"2fa_setup_required\"}");
 
-		// And "forgot password" sends nothing to this account.
+		// And "forgot password" sends nothing to this account (and says so).
 		this.mails.clear();
 		assertThat(client().post("/api/auth/forgot-password", json("email", "karim@example.com")).statusCode())
-			.isEqualTo(202);
+			.isEqualTo(403);
 		assertThat(this.mails.to("karim@example.com")).isEmpty();
 	}
 

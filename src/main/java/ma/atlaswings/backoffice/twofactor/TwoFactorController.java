@@ -68,7 +68,8 @@ public class TwoFactorController {
 
 	@Operation(summary = "Start setting up the authenticator app",
 			description = "Returns the secret, the otpauth:// link and a QR code (SVG data URL). Nothing is on "
-					+ "until /confirm.")
+					+ "until /confirm. Only when the OWNER requires 2FA for you (the forced setup at login), or for "
+					+ "the OWNER: else 403 two_factor_managed_by_owner.")
 	@ApiResponse(responseCode = "409", description = "already_enabled",
 			content = @Content(schema = @Schema(implementation = ApiError.class)))
 	@PostMapping("/setup")
@@ -115,14 +116,19 @@ public class TwoFactorController {
 				this.service.regenerateBackupCodes(principal.id(), body.password(), body.code()));
 	}
 
-	@Operation(summary = "Turn my 2FA off", description = "Needs a code from the app. Not allowed while the "
-			+ "OWNER requires 2FA for you (409 two_factor_required).")
+	@Operation(summary = "Turn my 2FA off (OWNER only)",
+			description = "Needs the current password and a code from the app. Other users can't: only the OWNER "
+					+ "turns 2FA on or off for them (403 two_factor_managed_by_owner).")
 	@ApiResponse(responseCode = "204", description = "Off")
+	@ApiResponse(responseCode = "403", description = "two_factor_managed_by_owner or invalid_password",
+			content = @Content(schema = @Schema(implementation = ApiError.class)))
+	@ApiResponse(responseCode = "401", description = "invalid_code",
+			content = @Content(schema = @Schema(implementation = ApiError.class)))
 	@PostMapping("/disable")
 	public ResponseEntity<Void> disable(@AuthenticationPrincipal AuthUser principal,
-			@Valid @RequestBody CodeRequest body, HttpServletRequest request) {
+			@Valid @RequestBody BackupCodesRequest body, HttpServletRequest request) {
 		requireFullLogin(request);
-		this.service.disable(principal.id(), body.code());
+		this.service.disable(principal.id(), body.password(), body.code());
 		return ResponseEntity.noContent().build();
 	}
 

@@ -37,8 +37,12 @@ class PasswordResetAllowedIntegrationTests extends IntegrationTestBase {
 
 		HttpResponse<String> blocked = client().post(FORGOT, json("email", "driver@example.com"));
 		HttpResponse<String> unknown = client().post(FORGOT, json("email", "nobody@example.com"));
-		assertThat(blocked.statusCode()).isEqualTo(unknown.statusCode()).isEqualTo(202);
-		assertThat(blocked.body()).isEqualTo(unknown.body());
+		// Owner decision: the user is told clearly (this shows that the account exists).
+		assertThat(blocked.statusCode()).isEqualTo(403);
+		assertThat(blocked.body()).contains("\"error\":\"password_reset_disabled\"");
+		// Unknown emails keep the neutral answer.
+		assertThat(unknown.statusCode()).isEqualTo(202);
+		assertThat(events(driver)).contains("PASSWORD_RESET_BLOCKED").doesNotContain("PASSWORD_RESET_REQUESTED");
 		assertThat(this.mails.to("driver@example.com")).isEmpty();
 		assertThat(this.jdbc.queryForObject("SELECT count(*) FROM password_reset_tokens", Integer.class)).isZero();
 

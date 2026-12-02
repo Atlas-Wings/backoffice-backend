@@ -168,7 +168,8 @@ public class UserController {
 	}
 
 	@Operation(summary = "Require 2FA for a user (OWNER only)",
-			description = "On: the user must set up 2FA at the next login. Works for the OWNER too.")
+			description = "On: the user must set up 2FA at the next login. Off: their 2FA is removed too (app, "
+					+ "backup codes), so they log in with the password only. Works for the OWNER too.")
 	@PutMapping("/{id}/two-factor")
 	@PreAuthorize("hasRole('OWNER')")
 	public UserResponse twoFactorRequired(@AuthenticationPrincipal AuthUser actor, @PathVariable UUID id,

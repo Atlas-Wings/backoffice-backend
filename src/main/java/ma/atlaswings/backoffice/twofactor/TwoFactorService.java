@@ -16,6 +16,7 @@ import ma.atlaswings.backoffice.audit.AuditLog;
 import ma.atlaswings.backoffice.auth.UserSessions;
 import ma.atlaswings.backoffice.common.ApiException;
 import ma.atlaswings.backoffice.config.AppProperties;
+import ma.atlaswings.backoffice.user.Role;
 import ma.atlaswings.backoffice.user.User;
 import ma.atlaswings.backoffice.user.UserAccess;
 import ma.atlaswings.backoffice.user.UserRepository;
@@ -85,6 +86,7 @@ public class TwoFactorService {
 	@Transactional
 	public SetupResponse setup(UUID userId) {
 		User user = user(userId);
+		requireSetUpAllowed(user);
 		if (user.isTwoFactorEnabled()) {
 			throw new ApiException(HttpStatus.CONFLICT, "already_enabled", "Two-factor is already set up");
 		}
@@ -107,6 +109,7 @@ public class TwoFactorService {
 	@Transactional(noRollbackFor = ApiException.class)
 	public List<String> confirm(UUID userId, String code) {
 		User user = lockedUser(userId);
+		requireSetUpAllowed(user);
 		if (user.getTotpPendingSecret() == null) {
 			throw new ApiException(HttpStatus.CONFLICT, "setup_missing", "Call POST /api/auth/2fa/setup first");
 		}
@@ -178,19 +181,30 @@ public class TwoFactorService {
 	}
 
 	/**
-	 * Turns off the user's own 2FA. Not allowed while the OWNER requires it.
-	 * @throws ApiException 409 {@code two_factor_required}
+	 * The OWNER turns off their own 2FA, with the current password and a code from the app
+	 * (option B: other users can't, only the OWNER turns it on or off for them). Also turns
+	 * "required" off for themself.
+	 * @throws ApiException 403 {@code two_factor_managed_by_owner} (not the OWNER), 403
+	 * {@code invalid_password}, 401 {@code invalid_code}, 423 {@code locked}, 409
+	 * {@code not_enabled}
 	 */
 	@Transactional(noRollbackFor = ApiException.class)
-	public void disable(UUID userId, String code) {
+	public void disable(UUID userId, String password, String code) {
 		User user = lockedUser(userId);
-		requireEnabled(user);
-		if (user.isTwoFactorRequired()) {
-			throw new ApiException(HttpStatus.CONFLICT, "two_factor_required",
-					"Two-factor is required for your account");
+		if (user.getRole() != Role.OWNER) {
+			throw managedByOwner();
 		}
-		if (!checkCodeOrBackup(user, code, null)) {
+		requireEnabled(user);
+		if (password == null || user.getPasswordHash() == null
+				|| !this.passwordEncoder.matches(password, user.getPasswordHash())) {
+			throw wrongPassword(user);
+		}
+		if (!checkTotp(user, code)) {
 			throw wrongCode(user);
+		}
+		if (user.isTwoFactorRequired()) {
+			user.setTwoFactorRequired(false, now());
+			this.auditLog.recordOwn(AuditAction.TWO_FACTOR_REQUIRED_CHANGED, user.getId(), Map.of("required", false));
 		}
 		user.clearTwoFactor(now());
 		user.clearFailedLogins(now());
@@ -198,7 +212,13 @@ public class TwoFactorService {
 		this.auditLog.recordOwn(AuditAction.TWO_FACTOR_DISABLED, user.getId(), null);
 	}
 
-	/** OWNER only (ACC-12): 2FA required on/off for one user, themself included. */
+	/**
+	 * OWNER only (ACC-12): the OWNER decides two-factor ON or OFF for one user, themself
+	 * included. ON: the user must set it up at the next login. OFF: their two-factor is also
+	 * removed in the same transaction (app secret, pending setup, backup codes), so they log
+	 * in with the password only. Logged as TWO_FACTOR_REQUIRED_CHANGED, then TWO_FACTOR_RESET
+	 * ({@code reason: two_factor_turned_off}) when something was removed.
+	 */
 	@Transactional
 	public UserResponse setRequired(UUID actorId, UUID id, boolean required) {
 		User actor = user(actorId);
@@ -207,9 +227,19 @@ public class TwoFactorService {
 			.orElseThrow(TwoFactorService::notFound);
 		boolean before = target.isTwoFactorRequired();
 		target.setTwoFactorRequired(required, now());
+		// ON for another user: end all their sessions now; the next login asks for the setup only.
+		if (required && !before && !target.getId().equals(actorId)) {
+			this.sessions.invalidateAll(target.getId());
+		}
 		if (before != required) {
 			this.auditLog.record(AuditAction.TWO_FACTOR_REQUIRED_CHANGED, actorId, AuditLog.TARGET_USER, target.getId(),
 					Map.of("required", before), Map.of("required", required));
+		}
+		if (!required && (target.isTwoFactorEnabled() || target.getTotpPendingSecret() != null)) {
+			target.clearTwoFactor(now());
+			this.backupCodes.deleteAll(target.getId());
+			this.auditLog.record(AuditAction.TWO_FACTOR_RESET, actorId, AuditLog.TARGET_USER, target.getId(), null,
+					Map.of("reason", "two_factor_turned_off"));
 		}
 		return UserResponse.from(target, now());
 	}
@@ -279,6 +309,21 @@ public class TwoFactorService {
 			throw ApiException.locked(user.lockSecondsLeft(now()));
 		}
 		return user;
+	}
+
+	/**
+	 * Option B: a user sets up 2FA only when the OWNER requires it (the forced setup at login).
+	 * The OWNER may always set up their own.
+	 */
+	private static void requireSetUpAllowed(User user) {
+		if (user.getRole() != Role.OWNER && !user.isTwoFactorRequired()) {
+			throw managedByOwner();
+		}
+	}
+
+	private static ApiException managedByOwner() {
+		return new ApiException(HttpStatus.FORBIDDEN, "two_factor_managed_by_owner",
+				"Only the owner turns two-factor on or off for your account");
 	}
 
 	private static void requireEnabled(User user) {

@@ -135,9 +135,12 @@ public class AuthController {
 	}
 
 	@Operation(summary = "Ask for a password reset link",
-			description = "Always 202, whether the email exists or not. Enabled users get an email with a link "
-					+ "that works once and expires in 1 hour.")
+			description = "202 whether the email exists or not. Enabled users get an email with a link "
+					+ "that works once and expires in 1 hour. Only exception (owner decision): 403 "
+					+ "password_reset_disabled when the OWNER turned forgot password off for that account.")
 	@ApiResponse(responseCode = "202", description = "Accepted")
+	@ApiResponse(responseCode = "403", description = "password_reset_disabled",
+			content = @Content(schema = @Schema(implementation = ApiError.class)))
 	@PostMapping("/forgot-password")
 	@ResponseStatus(HttpStatus.ACCEPTED)
 	public void forgotPassword(@Valid @RequestBody ForgotPasswordRequest body, HttpServletRequest request) {

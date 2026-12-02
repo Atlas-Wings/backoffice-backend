@@ -136,24 +136,33 @@ public class AuthService {
 	}
 
 	/**
-	 * Emails a reset link if the email belongs to an enabled user. Always returns quietly,
-	 * so the caller cannot tell whether the email exists. Over the limit (3 per 15
-	 * minutes per email and IP), nothing is sent. Nothing is sent either when the OWNER
-	 * turned "forgot password" off for this user (same answer).
+	 * Emails a reset link if the email belongs to an enabled user, and returns quietly for an
+	 * unknown or disabled email, so the caller cannot tell whether it exists. Over the limit
+	 * (3 per 15 minutes per email and IP), nothing is sent and the answer is the same.
+	 * <p>
+	 * Owner decision: when the OWNER turned "forgot password" off for this account, the user is
+	 * told so (403 {@code password_reset_disabled}, logged as {@code PASSWORD_RESET_BLOCKED}).
+	 * This tells the caller that the account exists; the owner accepts that.
+	 * @throws ApiException 403 {@code password_reset_disabled}
 	 */
-	@Transactional
+	@Transactional(noRollbackFor = ApiException.class)
 	public void forgotPassword(String email, String ip) {
 		String normalized = Emails.normalize(email);
 		if (!this.forgotPasswordLimiter.tryAcquire(normalized + "|" + ip)) {
 			return;
 		}
-		this.users.findByEmail(normalized)
-			.filter(User::canLogIn)
-			.filter(User::isPasswordResetAllowed)
-			.ifPresent((user) -> {
-				this.mails.sendPasswordReset(user.getEmail(), this.tokens.issue(user));
-				this.auditLog.recordOwn(AuditAction.PASSWORD_RESET_REQUESTED, user.getId(), null);
-			});
+		Optional<User> found = this.users.findByEmail(normalized).filter(User::canLogIn);
+		if (found.isEmpty()) {
+			return;
+		}
+		User user = found.get();
+		if (!user.isPasswordResetAllowed()) {
+			this.auditLog.recordOwn(AuditAction.PASSWORD_RESET_BLOCKED, user.getId(), null);
+			throw new ApiException(HttpStatus.FORBIDDEN, "password_reset_disabled",
+					"Password reset is turned off for this account. Ask the owner for help.");
+		}
+		this.mails.sendPasswordReset(user.getEmail(), this.tokens.issue(user));
+		this.auditLog.recordOwn(AuditAction.PASSWORD_RESET_REQUESTED, user.getId(), null);
 	}
 
 	/**

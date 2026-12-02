@@ -27,13 +27,13 @@ class TwoFactorIntegrationTests extends IntegrationTestBase {
 	private SecretCipher cipher;
 
 	@Test
-	void userTurnsOn2faAndThenNeedsACodeToLogIn() throws Exception {
-		User manager = user("manager@example.com", Role.MANAGER);
-		Client client = loggedIn("manager@example.com");
+	void ownerTurnsOn2faAndThenNeedsACodeToLogIn() throws Exception {
+		User manager = user("owner@example.com", Role.OWNER);
+		Client client = loggedIn("owner@example.com");
 
 		HttpResponse<String> setup = client.post("/api/auth/2fa/setup", null);
 		assertThat(setup.statusCode()).isEqualTo(200);
-		assertThat(setup.body()).contains("otpauth://totp/Atlas%20Wings:manager%40example.com?secret=")
+		assertThat(setup.body()).contains("otpauth://totp/Atlas%20Wings:owner%40example.com?secret=")
 			.contains("issuer=Atlas%20Wings")
 			.contains("\"qrCode\":\"data:image/svg+xml;base64,");
 		String secret = secret(setup);
@@ -52,7 +52,7 @@ class TwoFactorIntegrationTests extends IntegrationTestBase {
 		assertThat(Totp.base32(this.cipher.decrypt(stored))).isEqualTo(secret);
 
 		Client phone = client();
-		HttpResponse<String> login = phone.login("manager@example.com", PASSWORD);
+		HttpResponse<String> login = phone.login("owner@example.com", PASSWORD);
 		assertThat(login.statusCode()).isEqualTo(200);
 		assertThat(login.body()).isEqualTo("{\"status\":\"2fa_required\"}");
 
@@ -67,7 +67,7 @@ class TwoFactorIntegrationTests extends IntegrationTestBase {
 		this.clock.advance(Duration.ofSeconds(30));
 		HttpResponse<String> verified = phone.post("/api/auth/2fa/verify", code(secret));
 		assertThat(verified.statusCode()).isEqualTo(200);
-		assertThat(verified.body()).contains("\"email\":\"manager@example.com\"");
+		assertThat(verified.body()).contains("\"email\":\"owner@example.com\"");
 		assertThat(phone.get("/api/auth/me").statusCode()).isEqualTo(200);
 		assertThat(phone.get("/api/users").statusCode()).isEqualTo(200);
 	}
@@ -259,22 +259,127 @@ class TwoFactorIntegrationTests extends IntegrationTestBase {
 	}
 
 	@Test
-	void userTurnsOwn2faOffOnlyWhenNotRequired() throws Exception {
+	void usersCannotTurnTheirOwn2faOnOrOff() throws Exception {
 		user("owner@example.com", Role.OWNER);
+		user("manager@example.com", Role.MANAGER);
+		Enrolled enrolled = enroll("manager@example.com");
+
+		HttpResponse<String> off = enrolled.client().post("/api/auth/2fa/disable",
+				withPassword(code(enrolled.secret()), PASSWORD));
+		assertThat(off.statusCode()).isEqualTo(403);
+		assertThat(off.body()).contains("\"error\":\"two_factor_managed_by_owner\"");
+		assertThat(this.jdbc.queryForObject("SELECT two_factor_enabled_at IS NOT NULL FROM users WHERE email = ?",
+				Boolean.class, "manager@example.com"))
+			.isTrue();
+
+		// Not required by the owner: no setup either.
+		user("driver@example.com", Role.FLEET);
+		Client driver = loggedIn("driver@example.com");
+		HttpResponse<String> setup = driver.post("/api/auth/2fa/setup", null);
+		assertThat(setup.statusCode()).isEqualTo(403);
+		assertThat(setup.body()).contains("\"error\":\"two_factor_managed_by_owner\"");
+		assertThat(driver.post("/api/auth/2fa/confirm", json("code", "123456")).body())
+			.contains("\"error\":\"two_factor_managed_by_owner\"");
+		// New backup codes still work for an enrolled user (password + code).
+		assertThat(enrolled.client()
+			.post("/api/auth/2fa/backup-codes", withPassword(code(enrolled.secret()), PASSWORD))
+			.statusCode()).isEqualTo(200);
+	}
+
+	@Test
+	void ownerTurningTwoFactorOnEndsTheUsersSessionsAndForcesSetup() throws Exception {
+		User owner = user("owner@example.com", Role.OWNER);
+		User manager = user("manager@example.com", Role.MANAGER);
+		Client managerLaptop = loggedIn("manager@example.com");
+		Client managerPhone = loggedIn("manager@example.com");
+		Client ownerClient = loggedIn("owner@example.com");
+
+		assertThat(ownerClient.put("/api/users/" + manager.getId() + "/two-factor", "{\"required\":true}").statusCode())
+			.isEqualTo(200);
+
+		assertThat(managerLaptop.get("/api/auth/me").statusCode()).isEqualTo(401);
+		assertThat(managerPhone.get("/api/me").statusCode()).isEqualTo(401);
+		assertThat(sessionCount(manager)).isZero();
+
+		// The next login: only the forced setup works.
+		Client login = client();
+		assertThat(login.login("manager@example.com", PASSWORD).body()).isEqualTo("{\"status\":\"2fa_setup_required\"}");
+		for (String path : List.of("/api/auth/me", "/api/me", "/api/me/preferences", "/api/me/sessions",
+				"/api/me/sign-ins?from=2026-01-01&to=2026-12-31", "/api/users", "/api/audit",
+				"/api/fleet/trips", "/api/config/categories")) {
+			assertThat(login.get(path).statusCode()).as(path).isEqualTo(403);
+		}
+		assertThat(login.post("/api/auth/2fa/backup-codes", withPassword(json("code", "123456"), PASSWORD))
+			.statusCode()).isEqualTo(403);
+		assertThat(login.post("/api/me/sessions/sign-out-others", null).statusCode()).isEqualTo(403);
+		String secret = secret(login.post("/api/auth/2fa/setup", null));
+		HttpResponse<String> confirm = login.post("/api/auth/2fa/confirm", code(secret));
+		assertThat(confirm.statusCode()).isEqualTo(200);
+		assertThat(login.get("/api/auth/me").statusCode()).isEqualTo(200);
+
+		// The owner turning it on for themself keeps their own session.
+		assertThat(ownerClient.put("/api/users/" + owner.getId() + "/two-factor", "{\"required\":true}").statusCode())
+			.isEqualTo(200);
+		assertThat(ownerClient.get("/api/auth/me").statusCode()).isEqualTo(200);
+	}
+
+	@Test
+	void ownerTurnsOwn2faOffWithPasswordAndCode() throws Exception {
+		User owner = user("owner@example.com", Role.OWNER);
+		Enrolled enrolled = enroll("owner@example.com");
+		Client client = enrolled.client();
+		String path = "/api/auth/2fa/disable";
+
+		HttpResponse<String> wrongPassword = client.post(path, withPassword(code(enrolled.secret()), "wrong-pass-1"));
+		assertThat(wrongPassword.statusCode()).isEqualTo(403);
+		assertThat(wrongPassword.body()).contains("\"error\":\"invalid_password\"");
+		HttpResponse<String> wrongCode = client.post(path, withPassword(json("code", "000000"), PASSWORD));
+		assertThat(wrongCode.statusCode()).isEqualTo(401);
+		assertThat(wrongCode.body()).contains("\"error\":\"invalid_code\"");
+		assertThat(client.post(path, code(enrolled.secret())).statusCode()).isEqualTo(400);
+
+		this.clock.advance(Duration.ofSeconds(30));
+		assertThat(client.post(path, withPassword(code(enrolled.secret()), PASSWORD)).statusCode()).isEqualTo(204);
+		assertThat(client().login("owner@example.com", PASSWORD).body()).contains("\"email\":\"owner@example.com\"");
+		assertThat(events(owner)).contains("TWO_FACTOR_DISABLED");
+	}
+
+	@Test
+	void ownerTurningTwoFactorOffRemovesIt() throws Exception {
+		User owner = user("owner@example.com", Role.OWNER);
 		User manager = user("manager@example.com", Role.MANAGER);
 		Enrolled enrolled = enroll("manager@example.com");
-		this.clock.advance(Duration.ofSeconds(30));
+		Client ownerClient = loggedIn("owner@example.com");
+		ownerClient.put("/api/users/" + manager.getId() + "/two-factor", "{\"required\":true}");
+		assertThat(client().login("manager@example.com", PASSWORD).body()).isEqualTo("{\"status\":\"2fa_required\"}");
 
-		loggedIn("owner@example.com").put("/api/users/" + manager.getId() + "/two-factor", "{\"required\":true}");
-		HttpResponse<String> refused = enrolled.client().post("/api/auth/2fa/disable", code(enrolled.secret()));
-		assertThat(refused.statusCode()).isEqualTo(409);
-		assertThat(refused.body()).contains("two_factor_required");
+		HttpResponse<String> off = ownerClient.put("/api/users/" + manager.getId() + "/two-factor",
+				"{\"required\":false}");
 
-		loggedIn("owner@example.com").put("/api/users/" + manager.getId() + "/two-factor", "{\"required\":false}");
-		this.clock.advance(Duration.ofSeconds(30));
-		assertThat(enrolled.client().post("/api/auth/2fa/disable", code(enrolled.secret())).statusCode())
-			.isEqualTo(204);
-		assertThat(client().login("manager@example.com", PASSWORD).body()).contains("\"email\":\"manager@example.com\"");
+		assertThat(off.statusCode()).isEqualTo(200);
+		// OFF does not end the sessions they already have.
+		assertThat(enrolled.client().get("/api/auth/me").statusCode()).isEqualTo(200);
+		assertThat(off.body()).contains("\"twoFactorRequired\":false").contains("\"twoFactorEnabled\":false");
+		// Password only now: a full login, no code asked.
+		HttpResponse<String> login = client().login("manager@example.com", PASSWORD);
+		assertThat(login.statusCode()).isEqualTo(200);
+		assertThat(login.body()).contains("\"email\":\"manager@example.com\"").doesNotContain("2fa_");
+		assertThat(this.jdbc.queryForObject("SELECT count(*) FROM backup_codes WHERE user_id = ?", Integer.class,
+				manager.getId())).isZero();
+		assertThat(this.jdbc.queryForObject("SELECT totp_secret IS NULL AND totp_pending_secret IS NULL "
+				+ "AND two_factor_enabled_at IS NULL FROM users WHERE id = ?", Boolean.class, manager.getId()))
+			.isTrue();
+		assertThat(client().post("/api/auth/2fa/verify", json("backupCode", enrolled.backupCodes().get(0))).statusCode())
+			.isNotEqualTo(200);
+		assertThat(events(manager)).containsSubsequence("TWO_FACTOR_REQUIRED_CHANGED", "TWO_FACTOR_RESET");
+		assertThat(this.jdbc.queryForObject("""
+				SELECT actor_id::text || ' ' || new_value::text FROM audit_log
+				WHERE action = 'TWO_FACTOR_RESET' AND target_id = ?""", String.class, manager.getId().toString()))
+			.isEqualTo(owner.getId() + " {\"reason\": \"two_factor_turned_off\"}");
+
+		// Turning it OFF again when nothing is set up changes nothing more.
+		ownerClient.put("/api/users/" + manager.getId() + "/two-factor", "{\"required\":false}");
+		assertThat(events(manager).stream().filter("TWO_FACTOR_RESET"::equals).count()).isEqualTo(1);
 	}
 
 	@Test
@@ -291,8 +396,8 @@ class TwoFactorIntegrationTests extends IntegrationTestBase {
 
 	@Test
 	void setupSecretExpiresAfter10Minutes() throws Exception {
-		User manager = user("manager@example.com", Role.MANAGER);
-		Client client = loggedIn("manager@example.com");
+		User manager = user("owner@example.com", Role.OWNER);
+		Client client = loggedIn("owner@example.com");
 
 		String oldSecret = secret(client.post("/api/auth/2fa/setup", null));
 		this.clock.advance(Duration.ofMinutes(10));
@@ -311,7 +416,12 @@ class TwoFactorIntegrationTests extends IntegrationTestBase {
 		assertThat(client.post("/api/auth/2fa/confirm", code(newSecret)).statusCode()).isEqualTo(200);
 	}
 
+	/**
+	 * Sets up 2FA for this user. Option B: a user sets it up only when the owner requires it
+	 * (the forced setup at login); the OWNER may always.
+	 */
 	private Enrolled enroll(String email) throws Exception {
+		this.jdbc.update("UPDATE users SET two_factor_required = true WHERE email = ? AND role <> 'OWNER'", email);
 		Client client = loggedIn(email);
 		String secret = secret(client.post("/api/auth/2fa/setup", null));
 		List<String> codes = backupCodes(client.post("/api/auth/2fa/confirm", code(secret)));
