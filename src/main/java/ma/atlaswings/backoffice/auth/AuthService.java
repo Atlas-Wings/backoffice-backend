@@ -138,7 +138,8 @@ public class AuthService {
 	/**
 	 * Emails a reset link if the email belongs to an enabled user. Always returns quietly,
 	 * so the caller cannot tell whether the email exists. Over the limit (3 per 15
-	 * minutes per email and IP), nothing is sent.
+	 * minutes per email and IP), nothing is sent. Nothing is sent either when the OWNER
+	 * turned "forgot password" off for this user (same answer).
 	 */
 	@Transactional
 	public void forgotPassword(String email, String ip) {
@@ -146,10 +147,13 @@ public class AuthService {
 		if (!this.forgotPasswordLimiter.tryAcquire(normalized + "|" + ip)) {
 			return;
 		}
-		this.users.findByEmail(normalized).filter(User::canLogIn).ifPresent((user) -> {
-			this.mails.sendPasswordReset(user.getEmail(), this.tokens.issue(user));
-			this.auditLog.recordOwn(AuditAction.PASSWORD_RESET_REQUESTED, user.getId(), null);
-		});
+		this.users.findByEmail(normalized)
+			.filter(User::canLogIn)
+			.filter(User::isPasswordResetAllowed)
+			.ifPresent((user) -> {
+				this.mails.sendPasswordReset(user.getEmail(), this.tokens.issue(user));
+				this.auditLog.recordOwn(AuditAction.PASSWORD_RESET_REQUESTED, user.getId(), null);
+			});
 	}
 
 	/**

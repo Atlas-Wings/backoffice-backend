@@ -171,7 +171,7 @@ Errors are JSON: `{"error":"code","message":"..."}`.
   `X-XSRF-TOKEN` header on every POST (login too). Login and logout send a new `XSRF-TOKEN` cookie:
   always read the current cookie value.
 - **Session:** `SESSION` cookie (HttpOnly, SameSite=Lax, path `/`, Secure in prod). Ends after 12 hours
-  without a request, and after 7 days in any case.
+  without a request, and 12 hours after login in any case.
 - **Lock:** 5 wrong passwords in a row lock the account for 15 minutes. The 5th wrong one already answers 423.
 - **Password rules:** 10 to 128 characters, not a common password (`common-passwords.txt`), not the email.
   `reasons`: `too_short`, `too_long`, `too_common`, `same_as_email`.

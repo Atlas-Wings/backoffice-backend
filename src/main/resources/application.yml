@@ -38,7 +38,7 @@ server:
   shutdown: graceful
   servlet:
     session:
-      # Log out after 12 hours without any request (the 7-day max is app.auth.session-max-age).
+      # Log out after 12 hours without any request (the absolute max, also 12 hours, is app.auth.session-max-age).
       timeout: 12h
       cookie:
         # Local runs on plain http. The prod profile sets this to true.
@@ -89,8 +89,8 @@ app:
     lock-time: 15m
     reset-token-ttl: 1h
     invite-token-ttl: 7d
-    # Absolute session age: log in again after 7 days, even if active.
-    session-max-age: 7d
+    # Absolute session age: log in again 12 hours after logging in, even if active.
+    session-max-age: 12h
     # Forgot password: at most this many emails per email + IP in the window.
     forgot-password-max-requests: 3
     forgot-password-window: 15m

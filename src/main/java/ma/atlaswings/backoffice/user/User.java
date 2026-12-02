@@ -80,6 +80,14 @@ public class User {
 	@Column(name = "password_changed_at")
 	private Instant passwordChangedAt;
 
+	/** When the current invite link stops working (null if never invited). */
+	@Column(name = "invite_expires_at")
+	private Instant inviteExpiresAt;
+
+	/** How many times the invite was sent (first send + resends). */
+	@Column(name = "invite_sent_count", nullable = false)
+	private int inviteSentCount;
+
 	/** Appearance settings as JSON (only known keys, see {@link AppearancePreferences}). */
 	@Column(nullable = false, columnDefinition = "jsonb")
 	@ColumnTransformer(write = "?::jsonb")
@@ -88,6 +96,14 @@ public class User {
 	@Column(name = "two_factor_required", nullable = false)
 	private boolean twoFactorRequired;
 
+	/** Set by the OWNER: false = "forgot password" sends nothing to this user. */
+	@Column(name = "password_reset_allowed", nullable = false)
+	private boolean passwordResetAllowed = true;
+
+	/** Optional, normalised (see {@link ma.atlaswings.backoffice.common.Phones}). */
+	@Column(length = 16)
+	private String phone;
+
 	/** Encrypted TOTP secret. Null = 2FA not set up. */
 	@Column(name = "totp_secret")
 	private String totpSecret;
@@ -95,6 +111,10 @@ public class User {
 	/** Encrypted secret from "setup", waiting for "confirm". */
 	@Column(name = "totp_pending_secret")
 	private String totpPendingSecret;
+
+	/** When {@link #totpPendingSecret} was made (it expires, see TwoFactorService). */
+	@Column(name = "totp_pending_at")
+	private Instant totpPendingAt;
 
 	@Column(name = "two_factor_enabled_at")
 	private Instant twoFactorEnabledAt;
@@ -135,11 +155,19 @@ public class User {
 		return user;
 	}
 
-	public UserStatus status() {
+	public UserStatus status(Instant now) {
 		if (!this.enabled) {
 			return UserStatus.DISABLED;
 		}
-		return (this.activatedAt != null) ? UserStatus.ACTIVE : UserStatus.INVITED;
+		if (this.activatedAt != null) {
+			return UserStatus.ACTIVE;
+		}
+		return isInviteExpired(now) ? UserStatus.INVITE_EXPIRED : UserStatus.INVITED;
+	}
+
+	/** A pending invite whose link is too old. */
+	public boolean isInviteExpired(Instant now) {
+		return isPendingInvite() && this.inviteExpiresAt != null && !now.isBefore(this.inviteExpiresAt);
 	}
 
 	public boolean isPendingInvite() {
@@ -220,8 +248,11 @@ public class User {
 		this.updatedAt = now;
 	}
 
-	public void renewInvite(Instant now) {
+	/** An invite link was sent (first send or resend): new expiry, one more send. */
+	public void inviteSent(Instant now, Instant expiresAt) {
 		this.invitedAt = now;
+		this.inviteExpiresAt = expiresAt;
+		this.inviteSentCount++;
 		this.updatedAt = now;
 	}
 
@@ -237,12 +268,14 @@ public class User {
 
 	public void startTwoFactorSetup(String encryptedSecret, Instant now) {
 		this.totpPendingSecret = encryptedSecret;
+		this.totpPendingAt = now;
 		this.updatedAt = now;
 	}
 
 	public void enableTwoFactor(long usedStep, Instant now) {
 		this.totpSecret = this.totpPendingSecret;
 		this.totpPendingSecret = null;
+		this.totpPendingAt = null;
 		this.twoFactorEnabledAt = now;
 		this.totpLastStep = usedStep;
 		this.updatedAt = now;
@@ -252,6 +285,7 @@ public class User {
 	public void clearTwoFactor(Instant now) {
 		this.totpSecret = null;
 		this.totpPendingSecret = null;
+		this.totpPendingAt = null;
 		this.twoFactorEnabledAt = null;
 		this.totpLastStep = null;
 		this.updatedAt = now;
@@ -271,6 +305,18 @@ public class User {
 
 	public String getTotpPendingSecret() {
 		return this.totpPendingSecret;
+	}
+
+	/** The setup secret is too old (or has no time): it must not be used. */
+	public boolean isTwoFactorSetupExpired(Duration timeout, Instant now) {
+		return this.totpPendingAt == null || !now.isBefore(this.totpPendingAt.plus(timeout));
+	}
+
+	/** Drops an expired setup secret. */
+	public void cancelTwoFactorSetup(Instant now) {
+		this.totpPendingSecret = null;
+		this.totpPendingAt = null;
+		this.updatedAt = now;
 	}
 
 	public Instant getTwoFactorEnabledAt() {
@@ -347,6 +393,33 @@ public class User {
 
 	public Instant getPasswordChangedAt() {
 		return this.passwordChangedAt;
+	}
+
+	public String getPhone() {
+		return this.phone;
+	}
+
+	/** @param phone already normalised, or null */
+	public void setPhone(String phone, Instant now) {
+		this.phone = phone;
+		this.updatedAt = now;
+	}
+
+	public boolean isPasswordResetAllowed() {
+		return this.passwordResetAllowed;
+	}
+
+	public void setPasswordResetAllowed(boolean allowed, Instant now) {
+		this.passwordResetAllowed = allowed;
+		this.updatedAt = now;
+	}
+
+	public Instant getInviteExpiresAt() {
+		return this.inviteExpiresAt;
+	}
+
+	public int getInviteSentCount() {
+		return this.inviteSentCount;
 	}
 
 	public AppearancePreferences getPreferences() {

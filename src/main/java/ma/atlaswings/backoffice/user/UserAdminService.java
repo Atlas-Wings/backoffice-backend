@@ -3,6 +3,9 @@ package ma.atlaswings.backoffice.user;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.EnumMap;
+import java.util.EnumSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -18,10 +21,10 @@ import ma.atlaswings.backoffice.auth.UserSessions;
 import ma.atlaswings.backoffice.common.ApiException;
 import ma.atlaswings.backoffice.common.Emails;
 import ma.atlaswings.backoffice.common.PageResponse;
+import ma.atlaswings.backoffice.common.Phones;
 import ma.atlaswings.backoffice.mail.AuthMails;
 
 import org.springframework.data.domain.PageRequest;
-import org.springframework.data.domain.Sort;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -59,27 +62,45 @@ public class UserAdminService {
 	}
 
 	/**
-	 * Owner: every user. Manager: FLEET users only (a role filter cannot widen this).
-	 * Sorted by display name, then email.
+	 * The Users table: users and invites together. Owner: every user. Manager: FLEET users
+	 * only (a role filter cannot widen this).
+	 * @param statuses any of these (empty = all)
+	 * @param sort name (default), role, status, lastLogin or joined
+	 * @param descending false = A to Z, oldest first, etc.
+	 * @return the page, and the counts per status for the same search and role (the
+	 * status filter is not applied to the counts)
 	 */
 	@Transactional(readOnly = true)
-	public PageResponse<UserResponse> list(UUID actorId, Role role, UserStatus status, String query, int page,
-			int size) {
+	public UserListResponse list(UUID actorId, Role role, Collection<UserStatus> statuses, String query,
+			UserSort sort, boolean descending, int page, int size) {
 		User actor = actor(actorId);
-		Specification<User> filter = (root, cq, cb) -> {
+		if (actor.getRole() == Role.FLEET) {
+			throw forbidden();
+		}
+		Instant now = now();
+		Specification<User> scope = scope(actor, role, query);
+		Specification<User> filter = scope.and(anyStatus(statuses, now))
+			.and(UserListOrder.of((sort != null) ? sort : UserSort.NAME, descending, now));
+		PageRequest request = PageRequest.of(Math.max(0, page), Math.clamp(size, 1, MAX_PAGE_SIZE));
+		PageResponse<UserResponse> result = PageResponse.of(this.users.findAll(filter, request),
+				(user) -> UserResponse.from(user, now));
+		Map<UserStatus, Long> counts = new EnumMap<>(UserStatus.class);
+		for (UserStatus status : UserStatus.values()) {
+			counts.put(status, this.users.count(scope.and(anyStatus(List.of(status), now))));
+		}
+		return new UserListResponse(result.items(), result.page(), result.size(), result.totalItems(),
+				result.totalPages(), counts);
+	}
+
+	/** Who the actor may see, the role filter and the search on name or email. */
+	private static Specification<User> scope(User actor, Role role, String query) {
+		return (root, cq, cb) -> {
 			List<Predicate> where = new ArrayList<>();
 			if (actor.getRole() == Role.MANAGER) {
 				where.add(cb.equal(root.get("role"), Role.FLEET));
 			}
 			if (role != null) {
 				where.add(cb.equal(root.get("role"), role));
-			}
-			if (status != null) {
-				where.add(switch (status) {
-					case DISABLED -> cb.isFalse(root.get("enabled"));
-					case INVITED -> cb.and(cb.isTrue(root.get("enabled")), cb.isNull(root.get("activatedAt")));
-					case ACTIVE -> cb.and(cb.isTrue(root.get("enabled")), cb.isNotNull(root.get("activatedAt")));
-				});
 			}
 			if (query != null && !query.isBlank()) {
 				String like = "%" + query.trim().toLowerCase(Locale.ROOT).replace("\\", "\\\\").replace("%", "\\%")
@@ -89,40 +110,74 @@ public class UserAdminService {
 			}
 			return cb.and(where.toArray(Predicate[]::new));
 		};
-		PageRequest request = PageRequest.of(Math.max(0, page), Math.clamp(size, 1, MAX_PAGE_SIZE),
-				Sort.by(Sort.Order.asc("displayName").ignoreCase(), Sort.Order.asc("email")));
-		if (actor.getRole() == Role.FLEET) {
-			throw forbidden();
-		}
-		return PageResponse.of(this.users.findAll(filter, request), UserResponse::from);
+	}
+
+	/** Same rules as {@link User#status(Instant)}. */
+	private static Specification<User> anyStatus(Collection<UserStatus> statuses, Instant now) {
+		return (root, cq, cb) -> {
+			if (statuses == null || statuses.isEmpty()) {
+				return cb.conjunction();
+			}
+			List<Predicate> any = new ArrayList<>();
+			for (UserStatus status : EnumSet.copyOf(statuses)) {
+				Predicate enabled = cb.isTrue(root.get("enabled"));
+				Predicate pending = cb.isNull(root.get("activatedAt"));
+				Predicate expired = cb.lessThanOrEqualTo(root.get("inviteExpiresAt"), now);
+				any.add(switch (status) {
+					case DISABLED -> cb.isFalse(root.get("enabled"));
+					case ACTIVE -> cb.and(enabled, cb.isNotNull(root.get("activatedAt")));
+					case INVITED -> cb.and(enabled, pending,
+							cb.or(cb.isNull(root.get("inviteExpiresAt")), cb.greaterThan(root.get("inviteExpiresAt"), now)));
+					case INVITE_EXPIRED -> cb.and(enabled, pending, expired);
+				});
+			}
+			return cb.or(any.toArray(Predicate[]::new));
+		};
 	}
 
 	@Transactional(readOnly = true)
 	public UserResponse get(UUID actorId, UUID id) {
-		return UserResponse.from(visible(actor(actorId), id));
+		return UserResponse.from(visible(actor(actorId), id), now());
 	}
 
 	/**
-	 * @throws ApiException 403 {@code forbidden} (role not allowed), 409
-	 * {@code email_taken}, 400 {@code invalid_fleet_type}
+	 * @param twoFactorRequired OWNER only, null = false
+	 * @param passwordResetAllowed OWNER only, null = true
+	 * @param phone optional, normalised (see {@link Phones}); 400 {@code invalid_phone}
+	 * @throws ApiException 403 {@code forbidden} (role not allowed, or a MANAGER changed an
+	 * OWNER-only setting), 409 {@code email_taken}, 400 {@code invalid_fleet_type}
 	 */
 	@Transactional
-	public UserResponse invite(UUID actorId, String email, String displayName, Role role, FleetType fleetType) {
+	public UserResponse invite(UUID actorId, String email, String displayName, Role role, FleetType fleetType,
+			Boolean twoFactorRequired, Boolean passwordResetAllowed, String phone) {
 		User actor = actor(actorId);
 		if (!UserAccess.canInvite(actor, role)) {
 			throw forbidden();
 		}
+		boolean requireTwoFactor = Boolean.TRUE.equals(twoFactorRequired);
+		boolean allowPasswordReset = !Boolean.FALSE.equals(passwordResetAllowed);
+		// Only the OWNER may change these from their defaults.
+		if (actor.getRole() != Role.OWNER && (requireTwoFactor || !allowPasswordReset)) {
+			throw forbidden();
+		}
 		checkFleetType(role, fleetType);
 		String normalized = Emails.normalize(email);
+		String normalizedPhone = Phones.normalize(phone);
 		if (this.users.existsByEmail(normalized)) {
 			throw new ApiException(HttpStatus.CONFLICT, "email_taken", "A user with this email already exists");
 		}
-		User user = this.users.save(User.invite(normalized, displayName.trim(), role, fleetType, actor, now()));
-		this.auditLog.record(AuditAction.USER_INVITED, actor.getId(), AuditLog.TARGET_USER, user.getId(), null,
-				userValues(user));
+		User invited = User.invite(normalized, displayName.trim(), role, fleetType, actor, now());
+		invited.setTwoFactorRequired(requireTwoFactor, now());
+		invited.setPasswordResetAllowed(allowPasswordReset, now());
+		invited.setPhone(normalizedPhone, now());
+		User user = this.users.save(invited);
+		Map<String, Object> values = userValues(user);
+		values.put("twoFactorRequired", requireTwoFactor);
+		values.put("passwordResetAllowed", allowPasswordReset);
+		this.auditLog.record(AuditAction.USER_INVITED, actor.getId(), AuditLog.TARGET_USER, user.getId(), null, values);
 		this.mails.sendInvite(user.getEmail(), user.getDisplayName(), actor.getDisplayName(),
 				this.invitationTokens.issue(user));
-		return UserResponse.from(user);
+		return UserResponse.from(user, now());
 	}
 
 	/** New link by email; the old link stops working. @throws ApiException 409 {@code not_pending} */
@@ -131,7 +186,6 @@ public class UserAdminService {
 		User actor = actor(actorId);
 		User user = manageable(actor, id);
 		requirePending(user);
-		user.renewInvite(now());
 		this.auditLog.record(AuditAction.INVITE_RESENT, actor.getId(), AuditLog.TARGET_USER, user.getId(), null, null);
 		this.mails.sendInvite(user.getEmail(), user.getDisplayName(), actor.getDisplayName(),
 				this.invitationTokens.issue(user));
@@ -159,7 +213,7 @@ public class UserAdminService {
 		this.sessions.invalidateAll(user.getId());
 		this.auditLog.record(AuditAction.USER_DISABLED, actorId, AuditLog.TARGET_USER, user.getId(),
 				Map.of("enabled", true), Map.of("enabled", false));
-		return UserResponse.from(user);
+		return UserResponse.from(user, now());
 	}
 
 	@Transactional
@@ -168,7 +222,7 @@ public class UserAdminService {
 		user.setEnabled(true, now());
 		this.auditLog.record(AuditAction.USER_ENABLED, actorId, AuditLog.TARGET_USER, user.getId(),
 				Map.of("enabled", false), Map.of("enabled", true));
-		return UserResponse.from(user);
+		return UserResponse.from(user, now());
 	}
 
 	/**
@@ -188,13 +242,35 @@ public class UserAdminService {
 		this.auditLog.record(AuditAction.ROLE_CHANGED, actorId, AuditLog.TARGET_USER, user.getId(), before,
 				roleValues(role, fleetType));
 		this.sessions.invalidateAll(user.getId());
-		return UserResponse.from(user);
+		return UserResponse.from(user, now());
+	}
+
+	/**
+	 * Owner only (the controller checks the role): turns "forgot password" on or off for
+	 * a user. Not on the actor's own account, so the OWNER cannot lock themself out of
+	 * recovery. @throws ApiException 403 {@code forbidden}
+	 */
+	@Transactional
+	public UserResponse setPasswordResetAllowed(UUID actorId, UUID id, boolean allowed) {
+		User actor = actor(actorId);
+		User user = visible(actor, id);
+		if (actor.getRole() != Role.OWNER || actor.getId().equals(user.getId())) {
+			throw forbidden();
+		}
+		boolean before = user.isPasswordResetAllowed();
+		if (before != allowed) {
+			user.setPasswordResetAllowed(allowed, now());
+			this.auditLog.record(AuditAction.PASSWORD_RESET_ALLOWED_CHANGED, actorId, AuditLog.TARGET_USER,
+					user.getId(), Map.of("allowed", before), Map.of("allowed", allowed));
+		}
+		return UserResponse.from(user, now());
 	}
 
 	private static Map<String, Object> userValues(User user) {
 		Map<String, Object> values = new LinkedHashMap<>();
 		values.put("email", user.getEmail());
 		values.put("displayName", user.getDisplayName());
+		values.put("phone", user.getPhone());
 		values.putAll(roleValues(user.getRole(), user.getFleetType()));
 		return values;
 	}

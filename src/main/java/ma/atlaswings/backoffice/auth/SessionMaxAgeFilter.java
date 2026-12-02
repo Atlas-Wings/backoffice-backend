@@ -14,7 +14,7 @@ import jakarta.servlet.http.HttpSession;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 /**
- * Absolute session ages. A full session older than {@code maxAge} (7 days) since its
+ * Absolute session ages. A full session older than {@code maxAge} (12 hours) since its
  * login is deleted, even if it was used all the time. A half-done 2FA login older than
  * {@code pendingTimeout} (10 minutes) is deleted too. The idle limit (12 hours) is done by
  * Spring Session itself. Runs before the security context is loaded, so the request

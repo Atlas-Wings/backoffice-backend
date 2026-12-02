@@ -43,8 +43,8 @@ import org.springframework.session.web.http.DefaultCookieSerializer;
  * MANAGER (finer rules with {@code @PreAuthorize} and in the services). The API docs
  * (Swagger) are public only when springdoc is on and the prod profile is not active.
  * <p>
- * Sessions are server-side (Spring Session JDBC, SESSION cookie): 12 hours idle, 7 days
- * max. CSRF is on for every POST/PUT/PATCH/DELETE: the client reads the XSRF-TOKEN
+ * Sessions are server-side (Spring Session JDBC, SESSION cookie): 12 hours idle, 12 hours
+ * max since login. CSRF is on for every POST/PUT/PATCH/DELETE: the client reads the XSRF-TOKEN
  * cookie and sends it back in the X-XSRF-TOKEN header.
  */
 @Configuration(proxyBeanMethods = false)

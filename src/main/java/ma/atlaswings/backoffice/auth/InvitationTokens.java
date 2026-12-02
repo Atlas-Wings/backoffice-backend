@@ -30,13 +30,18 @@ public class InvitationTokens {
 		this.clock = clock;
 	}
 
-	/** @return the raw token, to put in the email link (it is not stored) */
+	/**
+	 * Also marks the invite as sent on the user (new expiry, one more send).
+	 * @return the raw token, to put in the email link (it is not stored)
+	 */
 	@Transactional
 	public String issue(User user) {
 		this.tokens.deleteAllByUserId(user.getId());
 		String rawToken = OneTimeTokens.newRawToken();
 		Instant now = this.clock.instant();
-		this.tokens.save(new InvitationToken(user, OneTimeTokens.hash(rawToken), now.plus(this.ttl), now));
+		Instant expiresAt = now.plus(this.ttl);
+		this.tokens.save(new InvitationToken(user, OneTimeTokens.hash(rawToken), expiresAt, now));
+		user.inviteSent(now, expiresAt);
 		return rawToken;
 	}
 

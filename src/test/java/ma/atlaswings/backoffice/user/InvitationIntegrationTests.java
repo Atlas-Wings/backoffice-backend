@@ -58,7 +58,7 @@ class InvitationIntegrationTests extends IntegrationTestBase {
 		assertThat(karim.get("/api/auth/me").statusCode()).isEqualTo(200);
 
 		User saved = this.users.findByEmail("karim@example.com").orElseThrow();
-		assertThat(saved.status()).isEqualTo(UserStatus.ACTIVE);
+		assertThat(saved.status(this.clock.instant())).isEqualTo(UserStatus.ACTIVE);
 		assertThat(saved.getEmailVerifiedAt()).isNotNull();
 		assertThat(saved.getActivatedAt()).isNotNull();
 		assertThat(saved.getLastLoginAt()).isNotNull();

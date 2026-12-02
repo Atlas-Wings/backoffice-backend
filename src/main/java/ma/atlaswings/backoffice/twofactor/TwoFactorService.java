@@ -4,6 +4,7 @@ import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -21,6 +22,7 @@ import ma.atlaswings.backoffice.user.UserRepository;
 import ma.atlaswings.backoffice.user.UserResponse;
 
 import org.springframework.http.HttpStatus;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -53,11 +55,17 @@ public class TwoFactorService {
 
 	private final String issuer;
 
+	private final Duration setupTimeout;
+
+	private final PasswordEncoder passwordEncoder;
+
 	private final Clock clock;
 
 	public TwoFactorService(UserRepository users, Totp totp, SecretCipher cipher, BackupCodes backupCodes,
-			UserSessions sessions, AuditLog auditLog, AppProperties properties, Clock clock) {
+			UserSessions sessions, AuditLog auditLog, AppProperties properties, PasswordEncoder passwordEncoder,
+			Clock clock) {
 		this.users = users;
+		this.passwordEncoder = passwordEncoder;
 		this.totp = totp;
 		this.cipher = cipher;
 		this.backupCodes = backupCodes;
@@ -65,11 +73,13 @@ public class TwoFactorService {
 		this.auditLog = auditLog;
 		this.auth = properties.auth();
 		this.issuer = properties.twoFactor().issuer();
+		this.setupTimeout = properties.twoFactor().pendingTimeout();
 		this.clock = clock;
 	}
 
 	/**
-	 * Makes a new secret (kept until {@link #confirm}). Calling it again replaces it.
+	 * Makes a new secret (kept until {@link #confirm}, for app.two-factor.pending-timeout:
+	 * 10 minutes). Calling it again replaces it and starts the time again.
 	 * @throws ApiException 409 {@code already_enabled}
 	 */
 	@Transactional
@@ -91,14 +101,19 @@ public class TwoFactorService {
 	/**
 	 * Turns 2FA on with the first good code from the app.
 	 * @return the 10 backup codes (shown once)
-	 * @throws ApiException 409 {@code setup_missing}, 401 {@code invalid_code}, 423
-	 * {@code locked}
+	 * @throws ApiException 409 {@code setup_missing} or {@code setup_expired} (older than
+	 * the pending timeout: call setup again), 401 {@code invalid_code}, 423 {@code locked}
 	 */
 	@Transactional(noRollbackFor = ApiException.class)
 	public List<String> confirm(UUID userId, String code) {
 		User user = lockedUser(userId);
 		if (user.getTotpPendingSecret() == null) {
 			throw new ApiException(HttpStatus.CONFLICT, "setup_missing", "Call POST /api/auth/2fa/setup first");
+		}
+		if (user.isTwoFactorSetupExpired(this.setupTimeout, now())) {
+			user.cancelTwoFactorSetup(now());
+			throw new ApiException(HttpStatus.CONFLICT, "setup_expired",
+					"The setup is too old: call POST /api/auth/2fa/setup again");
 		}
 		OptionalLong step = this.totp.verify(this.cipher.decrypt(user.getTotpPendingSecret()), code, null);
 		if (step.isEmpty()) {
@@ -139,18 +154,26 @@ public class TwoFactorService {
 	}
 
 	/**
-	 * New set of backup codes; the old ones stop working. Needs a good code from the app.
+	 * New set of backup codes; the old ones stop working. Needs the current password and a
+	 * good code from the app. Wrong ones count like wrong logins (5 in a row = 15 min lock).
 	 * @return the 10 new codes (shown once)
+	 * @throws ApiException 403 {@code invalid_password}, 401 {@code invalid_code}, 423
+	 * {@code locked}, 409 {@code not_enabled}
 	 */
 	@Transactional(noRollbackFor = ApiException.class)
-	public List<String> regenerateBackupCodes(UUID userId, String code) {
+	public List<String> regenerateBackupCodes(UUID userId, String password, String code) {
 		User user = lockedUser(userId);
 		requireEnabled(user);
+		if (password == null || user.getPasswordHash() == null
+				|| !this.passwordEncoder.matches(password, user.getPasswordHash())) {
+			throw wrongPassword(user);
+		}
 		if (!checkTotp(user, code)) {
 			throw wrongCode(user);
 		}
 		user.clearFailedLogins(now());
-		this.auditLog.recordOwn(AuditAction.BACKUP_CODES_REGENERATED, user.getId(), null);
+		this.auditLog.recordOwn(AuditAction.BACKUP_CODES_REGENERATED, user.getId(),
+				Map.of("confirmedWith", "password_and_code"));
 		return this.backupCodes.regenerate(user.getId());
 	}
 
@@ -188,7 +211,7 @@ public class TwoFactorService {
 			this.auditLog.record(AuditAction.TWO_FACTOR_REQUIRED_CHANGED, actorId, AuditLog.TARGET_USER, target.getId(),
 					Map.of("required", before), Map.of("required", required));
 		}
-		return UserResponse.from(target);
+		return UserResponse.from(target, now());
 	}
 
 	/**
@@ -208,7 +231,7 @@ public class TwoFactorService {
 		this.backupCodes.deleteAll(target.getId());
 		this.sessions.invalidateAll(target.getId());
 		this.auditLog.record(AuditAction.TWO_FACTOR_RESET, actorId, AuditLog.TARGET_USER, target.getId(), null, null);
-		return UserResponse.from(target);
+		return UserResponse.from(target, now());
 	}
 
 	@Transactional(readOnly = true)
@@ -227,6 +250,16 @@ public class TwoFactorService {
 		OptionalLong step = this.totp.verify(this.cipher.decrypt(user.getTotpSecret()), code, user.getTotpLastStep());
 		step.ifPresent(user::useTotpStep);
 		return step.isPresent();
+	}
+
+	/** Counts the wrong password. @return the error to throw (403, or 423 if this locked it) */
+	private ApiException wrongPassword(User user) {
+		Instant now = now();
+		boolean lockedNow = user.recordFailedLogin(this.auth.maxFailedAttempts(), this.auth.lockTime(), now);
+		this.auditLog.recordOwn(lockedNow ? AuditAction.ACCOUNT_LOCKED : AuditAction.LOGIN_FAILED, user.getId(),
+				Map.of("reason", "wrong_password"));
+		return lockedNow ? ApiException.locked(user.lockSecondsLeft(now))
+				: new ApiException(HttpStatus.FORBIDDEN, "invalid_password", "Wrong password");
 	}
 
 	/** Counts the wrong code. @return the error to throw (401, or 423 if this locked it) */

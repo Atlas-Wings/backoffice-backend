@@ -16,6 +16,10 @@ public enum AuditAction {
 	LOGIN_BLOCKED(AuditCategory.ACCESS),
 	LOGOUT(AuditCategory.ACCESS),
 	LOGOUT_ALL(AuditCategory.ACCESS),
+	/** The user signed out all their other sessions in one go ({@code newValue.count}). */
+	LOGOUT_OTHERS(AuditCategory.ACCESS),
+	/** The user signed out one of their other sessions (active sessions list). */
+	SESSION_REVOKED(AuditCategory.ACCESS),
 	PASSWORD_RESET_REQUESTED(AuditCategory.ACCESS),
 	PASSWORD_RESET(AuditCategory.ACCESS),
 	/** The user set up the authenticator app (2FA on). */
@@ -37,6 +41,8 @@ public enum AuditAction {
 	TWO_FACTOR_REQUIRED_CHANGED(AuditCategory.USERS),
 	/** The OWNER removed a user's 2FA. */
 	TWO_FACTOR_RESET(AuditCategory.USERS),
+	/** The OWNER turned "forgot password allowed" on or off for a user. */
+	PASSWORD_RESET_ALLOWED_CHANGED(AuditCategory.USERS),
 	/** First OWNER created at startup (actor SYSTEM). */
 	OWNER_CREATED(AuditCategory.USERS);
 

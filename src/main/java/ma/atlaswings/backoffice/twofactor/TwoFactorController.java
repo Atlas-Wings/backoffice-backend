@@ -11,6 +11,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 
 import ma.atlaswings.backoffice.auth.AuthController.MeResponse;
@@ -97,13 +98,21 @@ public class TwoFactorController {
 		return new ConfirmResponse(codes, null);
 	}
 
-	@Operation(summary = "New backup codes", description = "Needs a code from the app. The old codes stop working. "
-			+ "Returns the 10 new codes ONCE.")
+	@Operation(summary = "New backup codes", description = "Needs the current password and a code from the app. "
+			+ "The old codes stop working. Returns the 10 new codes ONCE. Wrong password or code counts like a "
+			+ "wrong login (5 in a row = 15 min lock).")
+	@ApiResponse(responseCode = "403", description = "invalid_password",
+			content = @Content(schema = @Schema(implementation = ApiError.class)))
+	@ApiResponse(responseCode = "401", description = "invalid_code",
+			content = @Content(schema = @Schema(implementation = ApiError.class)))
+	@ApiResponse(responseCode = "423", description = "locked, with retryAfterSeconds",
+			content = @Content(schema = @Schema(implementation = ApiError.class)))
 	@PostMapping("/backup-codes")
 	public BackupCodesResponse backupCodes(@AuthenticationPrincipal AuthUser principal,
-			@Valid @RequestBody CodeRequest body, HttpServletRequest request) {
+			@Valid @RequestBody BackupCodesRequest body, HttpServletRequest request) {
 		requireFullLogin(request);
-		return new BackupCodesResponse(this.service.regenerateBackupCodes(principal.id(), body.code()));
+		return new BackupCodesResponse(
+				this.service.regenerateBackupCodes(principal.id(), body.password(), body.code()));
 	}
 
 	@Operation(summary = "Turn my 2FA off", description = "Needs a code from the app. Not allowed while the "
@@ -147,6 +156,10 @@ public class TwoFactorController {
 	}
 
 	public record CodeRequest(@NotBlank @Size(max = 20) String code) {
+	}
+
+	public record BackupCodesRequest(@NotNull @Size(max = 1000) String password,
+			@NotBlank @Size(max = 20) String code) {
 	}
 
 	/** @param user me when this completed a login, else null */

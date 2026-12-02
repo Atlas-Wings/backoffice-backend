@@ -232,11 +232,12 @@ public class AuthController {
 	}
 
 	public record MeResponse(UUID id, String email, String displayName, Role role, FleetType fleetType,
-			boolean twoFactorRequired, boolean twoFactorEnabled, AppearancePreferences preferences) {
+			boolean twoFactorRequired, boolean twoFactorEnabled, AppearancePreferences preferences, String phone) {
 
 		public static MeResponse from(User user) {
 			return new MeResponse(user.getId(), user.getEmail(), user.getDisplayName(), user.getRole(),
-					user.getFleetType(), user.isTwoFactorRequired(), user.isTwoFactorEnabled(), user.getPreferences());
+					user.getFleetType(), user.isTwoFactorRequired(), user.isTwoFactorEnabled(), user.getPreferences(),
+					user.getPhone());
 		}
 
 	}

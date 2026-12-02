@@ -58,7 +58,7 @@ class SecretCipherTests {
 		return new AppProperties("http://localhost:3000", new AppProperties.Mail("x@example.test", "", false),
 				new AppProperties.Bootstrap("a@example.test", Path.of("target/x.txt")),
 				new AppProperties.Auth(5, Duration.ofMinutes(15), Duration.ofHours(1), Duration.ofDays(7),
-						Duration.ofDays(7), 3, Duration.ofMinutes(15)),
+						Duration.ofHours(12), 3, Duration.ofMinutes(15)),
 				new AppProperties.TwoFactor(key, required, "Atlas Wings", Duration.ofMinutes(10)));
 	}
 

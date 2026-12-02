@@ -1,5 +1,6 @@
 package ma.atlaswings.backoffice.user;
 
+import java.util.List;
 import java.util.UUID;
 
 import io.swagger.v3.oas.annotations.Operation;
@@ -15,7 +16,7 @@ import jakarta.validation.constraints.Size;
 
 import ma.atlaswings.backoffice.auth.AuthUser;
 import ma.atlaswings.backoffice.common.ApiError;
-import ma.atlaswings.backoffice.common.PageResponse;
+import ma.atlaswings.backoffice.common.ApiException;
 import ma.atlaswings.backoffice.twofactor.TwoFactorService;
 
 import org.springframework.http.HttpStatus;
@@ -47,19 +48,43 @@ public class UserController {
 
 	private final TwoFactorService twoFactor;
 
-	public UserController(UserAdminService service, TwoFactorService twoFactor) {
+	private final UserRowDetails details;
+
+	public UserController(UserAdminService service, TwoFactorService twoFactor, UserRowDetails details) {
 		this.service = service;
 		this.twoFactor = twoFactor;
+		this.details = details;
 	}
 
-	@Operation(summary = "List users", description = "Paged (page is 0-based, size 1 to 100), sorted by name. "
-			+ "Filters: role, status (INVITED, ACTIVE, DISABLED), q (part of the name or email).")
+	@Operation(summary = "List users and invites (the Users table)",
+			description = "Paged (page is 0-based, size 1 to 100, default 20). Filters: q (part of the name or "
+					+ "email), role, status (any of ACTIVE, DISABLED, INVITED, INVITE_EXPIRED; repeat the "
+					+ "param or use commas). sort: name (default), role, status, lastLogin, joined; dir: asc "
+					+ "(default) or desc. counts: per status, for the same q and role (not the status filter).")
+	@ApiResponse(responseCode = "400", description = "bad_request (unknown status, role or sort)",
+			content = @Content(schema = @Schema(implementation = ApiError.class)))
 	@GetMapping
-	public PageResponse<UserResponse> list(@AuthenticationPrincipal AuthUser actor,
-			@RequestParam(required = false) Role role, @RequestParam(required = false) UserStatus status,
-			@RequestParam(required = false) String q, @RequestParam(defaultValue = "0") int page,
+	public UserListResponse list(@AuthenticationPrincipal AuthUser actor,
+			@RequestParam(required = false) Role role, @RequestParam(required = false) List<UserStatus> status,
+			@RequestParam(required = false) String q, @RequestParam(defaultValue = "name") String sort,
+			@RequestParam(defaultValue = "asc") String dir, @RequestParam(defaultValue = "0") int page,
 			@RequestParam(defaultValue = "20") int size) {
-		return this.service.list(actor.id(), role, status, q, page, size);
+		UserSort order = UserSort.fromApiName(sort);
+		if (order == null || !(dir.equals("asc") || dir.equals("desc"))) {
+			throw new ApiException(HttpStatus.BAD_REQUEST, "bad_request",
+					"sort must be name, role, status, lastLogin or joined; dir asc or desc");
+		}
+		return this.service.list(actor.id(), role, status, q, order, dir.equals("desc"), page, size);
+	}
+
+	@Operation(summary = "One row of the Users table, opened",
+			description = "The user, two-factor, last login, the pending invite (if any) and the last 3 action log "
+					+ "entries by or to this user. Last login IP and browser and backup codes left: OWNER only.")
+	@ApiResponse(responseCode = "404", description = "user_not_found",
+			content = @Content(schema = @Schema(implementation = ApiError.class)))
+	@GetMapping("/{id}/details")
+	public UserDetailsResponse details(@AuthenticationPrincipal AuthUser actor, @PathVariable UUID id) {
+		return this.details.details(actor.id(), id);
 	}
 
 	@Operation(summary = "One user")
@@ -73,11 +98,15 @@ public class UserController {
 	@Operation(summary = "Invite a user by email",
 			description = "OWNER invites MANAGER or FLEET; MANAGER invites FLEET. Nobody invites OWNER. "
 					+ "fleetType (DRIVER or CAR) is required for FLEET only. The email link "
-					+ "<APP_BASE_URL>/accept-invite?token=... works once, for 7 days.")
+					+ "<APP_BASE_URL>/accept-invite?token=... works once, for 7 days (app.auth.invite-token-ttl). "
+					+ "Optional, OWNER only: twoFactorRequired (default false; the user sets up 2FA at the first "
+					+ "login) and passwordResetAllowed (default true). A MANAGER may leave them out or send the "
+					+ "defaults; any other value is 403. Optional phone: an optional + then 8 to 15 digits (spaces, "
+					+ "dashes, dots and brackets are removed), else 400 invalid_phone.")
 	@ApiResponse(responseCode = "201", description = "Invited (status INVITED)")
-	@ApiResponse(responseCode = "400", description = "validation_error or invalid_fleet_type",
+	@ApiResponse(responseCode = "400", description = "validation_error, invalid_fleet_type or invalid_phone",
 			content = @Content(schema = @Schema(implementation = ApiError.class)))
-	@ApiResponse(responseCode = "403", description = "forbidden (this role cannot be invited by you)",
+	@ApiResponse(responseCode = "403", description = "forbidden (this role cannot be invited by you, or a MANAGER changed an OWNER-only setting)",
 			content = @Content(schema = @Schema(implementation = ApiError.class)))
 	@ApiResponse(responseCode = "409", description = "email_taken",
 			content = @Content(schema = @Schema(implementation = ApiError.class)))
@@ -85,10 +114,13 @@ public class UserController {
 	public ResponseEntity<UserResponse> invite(@AuthenticationPrincipal AuthUser actor,
 			@Valid @RequestBody InviteRequest body) {
 		return ResponseEntity.status(HttpStatus.CREATED)
-			.body(this.service.invite(actor.id(), body.email(), body.displayName(), body.role(), body.fleetType()));
+			.body(this.service.invite(actor.id(), body.email(), body.displayName(), body.role(), body.fleetType(),
+					body.twoFactorRequired(), body.passwordResetAllowed(), body.phone()));
 	}
 
-	@Operation(summary = "Send the invite again", description = "New link; the old link stops working.")
+	@Operation(summary = "Send the invite again",
+			description = "Also for an expired invite: same user row, new link, new expiry, one more send. "
+					+ "The old link stops working.")
 	@ApiResponse(responseCode = "204", description = "Sent")
 	@ApiResponse(responseCode = "409", description = "not_pending (already accepted)",
 			content = @Content(schema = @Schema(implementation = ApiError.class)))
@@ -155,11 +187,27 @@ public class UserController {
 		return this.twoFactor.reset(actor.id(), id);
 	}
 
+	@Operation(summary = "Allow or block \"forgot password\" for a user (OWNER only)",
+			description = "allowed false: the forgot-password flow sends this user no reset email; the public "
+					+ "answer stays the same. Logged in the action log. Not on your own account.")
+	@ApiResponse(responseCode = "403", description = "forbidden (not OWNER, or your own account)",
+			content = @Content(schema = @Schema(implementation = ApiError.class)))
+	@PutMapping("/{id}/password-reset")
+	@PreAuthorize("hasRole('OWNER')")
+	public UserResponse passwordResetAllowed(@AuthenticationPrincipal AuthUser actor, @PathVariable UUID id,
+			@Valid @RequestBody PasswordResetAllowedRequest body) {
+		return this.service.setPasswordResetAllowed(actor.id(), id, body.allowed());
+	}
+
 	public record TwoFactorRequiredRequest(@NotNull Boolean required) {
 	}
 
+	public record PasswordResetAllowedRequest(@NotNull Boolean allowed) {
+	}
+
 	public record InviteRequest(@NotBlank @Email @Size(max = 320) String email,
-			@NotBlank @Size(max = 100) String displayName, @NotNull Role role, FleetType fleetType) {
+			@NotBlank @Size(max = 100) String displayName, @NotNull Role role, FleetType fleetType,
+			Boolean twoFactorRequired, Boolean passwordResetAllowed, String phone) {
 	}
 
 	public record ChangeRoleRequest(@NotNull Role role, FleetType fleetType) {

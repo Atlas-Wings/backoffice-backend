@@ -157,17 +157,32 @@ class TwoFactorIntegrationTests extends IntegrationTestBase {
 	}
 
 	@Test
-	void regeneratingBackupCodesNeedsACodeAndKillsTheOldOnes() throws Exception {
-		user("manager@example.com", Role.MANAGER);
+	void regeneratingBackupCodesNeedsThePasswordAndACodeAndKillsTheOldOnes() throws Exception {
+		User manager = user("manager@example.com", Role.MANAGER);
 		Enrolled enrolled = enroll("manager@example.com");
 		Client client = enrolled.client();
+		String path = "/api/auth/2fa/backup-codes";
 
-		assertThat(client.post("/api/auth/2fa/backup-codes", json("code", "000000")).statusCode()).isEqualTo(401);
+		HttpResponse<String> wrongPassword = client.post(path, withPassword(code(enrolled.secret()), "wrong-pass-1"));
+		assertThat(wrongPassword.statusCode()).isEqualTo(403);
+		assertThat(wrongPassword.body()).contains("\"error\":\"invalid_password\"");
+		assertThat(client.post(path, code(enrolled.secret())).statusCode()).isEqualTo(400);
+		HttpResponse<String> wrongCode = client.post(path, withPassword(json("code", "000000"), PASSWORD));
+		assertThat(wrongCode.statusCode()).isEqualTo(401);
+		assertThat(wrongCode.body()).contains("\"error\":\"invalid_code\"");
 		this.clock.advance(Duration.ofSeconds(30));
-		HttpResponse<String> fresh = client.post("/api/auth/2fa/backup-codes", code(enrolled.secret()));
+		HttpResponse<String> fresh = client.post(path, withPassword(code(enrolled.secret()), PASSWORD));
 		assertThat(fresh.statusCode()).isEqualTo(200);
 		List<String> newCodes = backupCodes(fresh);
 		assertThat(newCodes).hasSize(10).doesNotContainAnyElementsOf(enrolled.backupCodes());
+
+		// Logged, never with the password.
+		assertThat(events(manager)).contains("BACKUP_CODES_REGENERATED");
+		assertThat(this.jdbc.queryForObject(
+				"SELECT count(*) FROM audit_log WHERE actor_id = ? AND (coalesce(old_value::text, '') LIKE ? "
+						+ "OR coalesce(new_value::text, '') LIKE ?)",
+				Integer.class, manager.getId(), "%" + PASSWORD + "%", "%" + PASSWORD + "%"))
+			.isZero();
 
 		Client other = client();
 		other.login("manager@example.com", PASSWORD);
@@ -175,6 +190,26 @@ class TwoFactorIntegrationTests extends IntegrationTestBase {
 			.isEqualTo(401);
 		assertThat(other.post("/api/auth/2fa/verify", json("backupCode", newCodes.get(0))).statusCode())
 			.isEqualTo(200);
+	}
+
+	@Test
+	void wrongPasswordsForBackupCodesLockLikeLogin() throws Exception {
+		user("manager@example.com", Role.MANAGER);
+		Enrolled enrolled = enroll("manager@example.com");
+		Client client = enrolled.client();
+		String path = "/api/auth/2fa/backup-codes";
+
+		for (int i = 1; i <= 4; i++) {
+			assertThat(client.post(path, withPassword(code(enrolled.secret()), "wrong-" + i)).statusCode())
+				.isEqualTo(403);
+		}
+		HttpResponse<String> locked = client.post(path, withPassword(code(enrolled.secret()), "wrong-5"));
+		assertThat(locked.statusCode()).isEqualTo(423);
+		assertThat(locked.body()).contains("\"error\":\"locked\"");
+		// Even the right password waits for the lock to end.
+		assertThat(client.post(path, withPassword(code(enrolled.secret()), PASSWORD)).statusCode()).isEqualTo(423);
+		assertThat(this.jdbc.queryForObject("SELECT count(*) FROM backup_codes WHERE used_at IS NULL", Integer.class))
+			.isEqualTo(10);
 	}
 
 	@Test
@@ -254,6 +289,28 @@ class TwoFactorIntegrationTests extends IntegrationTestBase {
 		assertThat(client.post("/api/auth/2fa/verify", code(enrolled.secret())).statusCode()).isEqualTo(401);
 	}
 
+	@Test
+	void setupSecretExpiresAfter10Minutes() throws Exception {
+		User manager = user("manager@example.com", Role.MANAGER);
+		Client client = loggedIn("manager@example.com");
+
+		String oldSecret = secret(client.post("/api/auth/2fa/setup", null));
+		this.clock.advance(Duration.ofMinutes(10));
+		HttpResponse<String> expired = client.post("/api/auth/2fa/confirm", code(oldSecret));
+		assertThat(expired.statusCode()).isEqualTo(409);
+		assertThat(expired.body()).contains("\"error\":\"setup_expired\"");
+		// The old secret is gone: it cannot be confirmed any more.
+		assertThat(client.post("/api/auth/2fa/confirm", code(oldSecret)).body()).contains("\"error\":\"setup_missing\"");
+		assertThat(this.jdbc.queryForObject("SELECT totp_pending_secret FROM users WHERE id = ?", String.class,
+				manager.getId()))
+			.isNull();
+
+		// A new setup gets a fresh 10 minutes.
+		String newSecret = secret(client.post("/api/auth/2fa/setup", null));
+		this.clock.advance(Duration.ofMinutes(9));
+		assertThat(client.post("/api/auth/2fa/confirm", code(newSecret)).statusCode()).isEqualTo(200);
+	}
+
 	private Enrolled enroll(String email) throws Exception {
 		Client client = loggedIn(email);
 		String secret = secret(client.post("/api/auth/2fa/setup", null));
@@ -265,6 +322,11 @@ class TwoFactorIntegrationTests extends IntegrationTestBase {
 
 	private String code(String secret) {
 		return codeAt(secret, 0);
+	}
+
+	/** Adds the password to a {"code":...} body. */
+	private static String withPassword(String codeJson, String password) {
+		return codeJson.substring(0, codeJson.length() - 1) + ",\"password\":\"" + password + "\"}";
 	}
 
 	private String codeAt(String secret, int stepOffset) {

@@ -3,11 +3,13 @@ package ma.atlaswings.backoffice.auth;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
+import java.util.UUID;
 
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.HttpSession;
 
+import ma.atlaswings.backoffice.audit.ClientIp;
 import ma.atlaswings.backoffice.user.User;
 
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -25,7 +27,7 @@ import org.springframework.stereotype.Component;
  * new CSRF token.
  * <ul>
  * <li>{@link #start}: fully logged in (authority {@code ROLE_<role>}), login time saved for
- * the 7-day max age.</li>
+ * the 12-hour max age.</li>
  * <li>{@link #startPartial}: password OK but the 2FA step is missing. The only authority is
  * {@link #TWO_FACTOR_PENDING}, so this session can only call the 2FA endpoints. It ends
  * after {@code app.two-factor.pending-timeout}.</li>
@@ -45,6 +47,17 @@ public class SessionLogin {
 
 	/** Session attribute: when the half-done login started (epoch milliseconds). */
 	public static final String PENDING_AT_ATTRIBUTE = "backoffice.twoFactorPendingAt";
+
+	/** Opaque id of this sign-in for the "active sessions" list (never the session id). */
+	public static final String PUBLIC_ID_ATTRIBUTE = "backoffice.sessionPublicId";
+
+	/** Browser at sign-in (User-Agent, cut to {@link #MAX_USER_AGENT_LENGTH}). */
+	public static final String USER_AGENT_ATTRIBUTE = "backoffice.sessionUserAgent";
+
+	/** Client IP at sign-in (same rule as the action log, see {@link ClientIp}). */
+	public static final String IP_ATTRIBUTE = "backoffice.sessionIp";
+
+	static final int MAX_USER_AGENT_LENGTH = 400;
 
 	private final SecurityContextRepository securityContextRepository;
 
@@ -67,6 +80,9 @@ public class SessionLogin {
 		save(loggedIn, new SimpleGrantedAuthority("ROLE_" + loggedIn.getRole().name()), request, response);
 		HttpSession session = request.getSession();
 		session.setAttribute(LOGIN_AT_ATTRIBUTE, this.clock.millis());
+		session.setAttribute(PUBLIC_ID_ATTRIBUTE, UUID.randomUUID().toString());
+		session.setAttribute(USER_AGENT_ATTRIBUTE, userAgent(request));
+		session.setAttribute(IP_ATTRIBUTE, ClientIp.of(request).client());
 		session.removeAttribute(STAGE_ATTRIBUTE);
 		session.removeAttribute(PENDING_AT_ATTRIBUTE);
 	}
@@ -92,6 +108,13 @@ public class SessionLogin {
 		this.securityContextHolderStrategy.setContext(context);
 		this.securityContextRepository.saveContext(context, request, response);
 		this.csrfTokenRepository.saveToken(this.csrfTokenRepository.generateToken(request), request, response);
+	}
+
+	/** The request's User-Agent, cut to the stored length (null if none). */
+	static String userAgent(HttpServletRequest request) {
+		String userAgent = request.getHeader("User-Agent");
+		return (userAgent != null && userAgent.length() > MAX_USER_AGENT_LENGTH)
+				? userAgent.substring(0, MAX_USER_AGENT_LENGTH) : userAgent;
 	}
 
 	/** When this session's login happened, or null if unknown. */

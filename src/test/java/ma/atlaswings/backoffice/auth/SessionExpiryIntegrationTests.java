@@ -9,7 +9,7 @@ import ma.atlaswings.backoffice.user.Role;
 import ma.atlaswings.backoffice.user.User;
 import org.junit.jupiter.api.Test;
 
-/** ACC-02: a session ends after 12 hours idle, and after 7 days in any case. */
+/** ACC-02: a session ends after 12 hours idle, and 12 hours after login in any case. */
 class SessionExpiryIntegrationTests extends IntegrationTestBase {
 
 	private static final long TWELVE_HOURS_MS = Duration.ofHours(12).toMillis();
@@ -52,11 +52,11 @@ class SessionExpiryIntegrationTests extends IntegrationTestBase {
 	}
 
 	@Test
-	void sessionEndsAfter7DaysEvenWhenActive() throws Exception {
+	void sessionEnds12HoursAfterLoginEvenWhenActive() throws Exception {
 		User owner = user("owner@example.com", Role.OWNER);
 		Client client = loggedIn("owner@example.com");
 
-		this.clock.advance(Duration.ofDays(7).minusMinutes(1));
+		this.clock.advance(Duration.ofHours(12).minusMinutes(1));
 		assertThat(client.get("/api/auth/me").statusCode()).isEqualTo(200);
 
 		this.clock.advance(Duration.ofMinutes(1));
