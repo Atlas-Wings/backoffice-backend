@@ -9,6 +9,7 @@ import jakarta.servlet.http.HttpServletResponse;
 
 import ma.atlaswings.backoffice.auth.SessionLogin;
 import ma.atlaswings.backoffice.auth.SessionMaxAgeFilter;
+import ma.atlaswings.backoffice.auth.TwoFactorStage;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
@@ -113,8 +114,10 @@ public class SecurityConfig {
 							"Missing or invalid CSRF token");
 				}
 				else if (isTwoFactorPending()) {
+					// status: which step is missing, so the frontend can send the user to the right page.
+					TwoFactorStage stage = SessionLogin.stage(request);
 					writeError(response, HttpServletResponse.SC_FORBIDDEN, "two_factor_pending",
-							"Finish the two-factor step first");
+							"Finish the two-factor step first", (stage != null) ? stage.status() : null);
 				}
 				else {
 					writeError(response, HttpServletResponse.SC_FORBIDDEN, "forbidden", "You cannot do this");
@@ -179,11 +182,19 @@ public class SecurityConfig {
 
 	private static void writeError(HttpServletResponse response, int status, String code, String message)
 			throws IOException {
+		writeError(response, status, code, message, null);
+	}
+
+	/** @param stepStatus optional "status" field (a fixed value: 2fa_required or 2fa_setup_required) */
+	private static void writeError(HttpServletResponse response, int status, String code, String message,
+			String stepStatus) throws IOException {
 		response.setStatus(status);
 		response.setContentType(MediaType.APPLICATION_JSON_VALUE);
 		response.setCharacterEncoding("UTF-8");
 		// code and message are fixed strings without quotes, so no JSON escaping is needed.
-		response.getWriter().write("{\"error\":\"" + code + "\",\"message\":\"" + message + "\"}");
+		response.getWriter()
+			.write("{\"error\":\"" + code + "\",\"message\":\"" + message + "\""
+					+ ((stepStatus != null) ? ",\"status\":\"" + stepStatus + "\"" : "") + "}");
 	}
 
 }

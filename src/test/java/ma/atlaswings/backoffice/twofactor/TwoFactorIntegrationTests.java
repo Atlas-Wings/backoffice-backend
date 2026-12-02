@@ -59,7 +59,8 @@ class TwoFactorIntegrationTests extends IntegrationTestBase {
 		// Half-done login: only the 2FA endpoints.
 		HttpResponse<String> me = phone.get("/api/auth/me");
 		assertThat(me.statusCode()).isEqualTo(403);
-		assertThat(me.body()).contains("two_factor_pending");
+		assertThat(me.body()).isEqualTo("{\"error\":\"two_factor_pending\",\"message\":\"Finish the two-factor step first\","
+				+ "\"status\":\"2fa_required\"}");
 		assertThat(phone.get("/api/users").statusCode()).isEqualTo(403);
 		assertThat(phone.post("/api/auth/logout-all", null).statusCode()).isEqualTo(403);
 
@@ -84,7 +85,9 @@ class TwoFactorIntegrationTests extends IntegrationTestBase {
 		Client client = client();
 		HttpResponse<String> login = client.login("manager@example.com", PASSWORD);
 		assertThat(login.body()).isEqualTo("{\"status\":\"2fa_setup_required\"}");
-		assertThat(client.get("/api/auth/me").statusCode()).isEqualTo(403);
+		HttpResponse<String> me = client.get("/api/auth/me");
+		assertThat(me.statusCode()).isEqualTo(403);
+		assertThat(me.body()).contains("\"error\":\"two_factor_pending\"").contains("\"status\":\"2fa_setup_required\"");
 		assertThat(client.post("/api/auth/2fa/verify", json("code", "123456")).statusCode()).isEqualTo(409);
 
 		String secret = secret(client.post("/api/auth/2fa/setup", null));
@@ -123,11 +126,16 @@ class TwoFactorIntegrationTests extends IntegrationTestBase {
 		client.login("manager@example.com", PASSWORD);
 
 		for (int i = 0; i < 4; i++) {
-			assertThat(client.post("/api/auth/2fa/verify", json("code", "000000")).statusCode()).isEqualTo(401);
+			// A backup code counts too.
+			String wrong = (i == 2) ? json("backupCode", "aaaa-bbbb") : json("code", "000000");
+			HttpResponse<String> response = client.post("/api/auth/2fa/verify", wrong);
+			assertThat(response.statusCode()).isEqualTo(401);
+			assertThat(response.body()).contains("\"error\":\"invalid_code\"").contains("\"attemptsLeft\":" + (4 - i));
 		}
 		HttpResponse<String> fifth = client.post("/api/auth/2fa/verify", json("code", "000000"));
 		assertThat(fifth.statusCode()).isEqualTo(423);
-		assertThat(fifth.body()).contains("\"error\":\"locked\"");
+		assertThat(fifth.body()).contains("\"error\":\"locked\"").contains("\"retryAfterSeconds\":")
+			.doesNotContain("attemptsLeft");
 
 		this.clock.advance(Duration.ofSeconds(30));
 		assertThat(client.post("/api/auth/2fa/verify", code(enrolled.secret())).statusCode()).isEqualTo(423);
@@ -165,7 +173,7 @@ class TwoFactorIntegrationTests extends IntegrationTestBase {
 
 		HttpResponse<String> wrongPassword = client.post(path, withPassword(code(enrolled.secret()), "wrong-pass-1"));
 		assertThat(wrongPassword.statusCode()).isEqualTo(403);
-		assertThat(wrongPassword.body()).contains("\"error\":\"invalid_password\"");
+		assertThat(wrongPassword.body()).contains("\"error\":\"invalid_password\"").contains("\"attemptsLeft\":4");
 		assertThat(client.post(path, code(enrolled.secret())).statusCode()).isEqualTo(400);
 		HttpResponse<String> wrongCode = client.post(path, withPassword(json("code", "000000"), PASSWORD));
 		assertThat(wrongCode.statusCode()).isEqualTo(401);

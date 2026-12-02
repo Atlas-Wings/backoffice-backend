@@ -282,24 +282,26 @@ public class TwoFactorService {
 		return step.isPresent();
 	}
 
-	/** Counts the wrong password. @return the error to throw (403, or 423 if this locked it) */
+	/** Counts the wrong password. @return the error to throw (403 with attemptsLeft, or 423 if this locked it) */
 	private ApiException wrongPassword(User user) {
 		Instant now = now();
 		boolean lockedNow = user.recordFailedLogin(this.auth.maxFailedAttempts(), this.auth.lockTime(), now);
 		this.auditLog.recordOwn(lockedNow ? AuditAction.ACCOUNT_LOCKED : AuditAction.LOGIN_FAILED, user.getId(),
 				Map.of("reason", "wrong_password"));
 		return lockedNow ? ApiException.locked(user.lockSecondsLeft(now))
-				: new ApiException(HttpStatus.FORBIDDEN, "invalid_password", "Wrong password");
+				: new ApiException(HttpStatus.FORBIDDEN, "invalid_password", "Wrong password")
+					.withAttemptsLeft(this.auth.maxFailedAttempts() - user.getFailedAttempts());
 	}
 
-	/** Counts the wrong code. @return the error to throw (401, or 423 if this locked it) */
+	/** Counts the wrong code. @return the error to throw (401 with attemptsLeft, or 423 if this locked it) */
 	private ApiException wrongCode(User user) {
 		Instant now = now();
 		boolean lockedNow = user.recordFailedLogin(this.auth.maxFailedAttempts(), this.auth.lockTime(), now);
 		this.auditLog.recordOwn(lockedNow ? AuditAction.ACCOUNT_LOCKED : AuditAction.LOGIN_FAILED, user.getId(),
 				Map.of("reason", "wrong_code"));
 		return lockedNow ? ApiException.locked(user.lockSecondsLeft(now))
-				: new ApiException(HttpStatus.UNAUTHORIZED, "invalid_code", "Wrong code");
+				: new ApiException(HttpStatus.UNAUTHORIZED, "invalid_code", "Wrong code")
+					.withAttemptsLeft(this.auth.maxFailedAttempts() - user.getFailedAttempts());
 	}
 
 	/** Loads the user with a row lock. @throws ApiException 423 if locked */

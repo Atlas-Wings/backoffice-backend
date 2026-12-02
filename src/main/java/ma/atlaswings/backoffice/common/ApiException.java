@@ -18,6 +18,8 @@ public class ApiException extends RuntimeException {
 
 	private final List<String> reasons;
 
+	private Integer attemptsLeft;
+
 	public ApiException(HttpStatus status, String code, String message) {
 		this(status, code, message, null, null);
 	}
@@ -67,6 +69,16 @@ public class ApiException extends RuntimeException {
 
 	public List<String> getReasons() {
 		return this.reasons;
+	}
+
+	public Integer getAttemptsLeft() {
+		return this.attemptsLeft;
+	}
+
+	/** Adds how many wrong tries are left before the account is locked. */
+	public ApiException withAttemptsLeft(int attemptsLeft) {
+		this.attemptsLeft = Math.max(0, attemptsLeft);
+		return this;
 	}
 
 }
