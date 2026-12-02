@@ -83,6 +83,8 @@ public class SecurityConfig {
 				.hasAuthority(SessionLogin.TWO_FACTOR_PENDING)
 				.requestMatchers(HttpMethod.POST, "/api/auth/2fa/setup", "/api/auth/2fa/confirm")
 				.hasAnyAuthority(SessionLogin.TWO_FACTOR_PENDING, "ROLE_OWNER", "ROLE_MANAGER", "ROLE_FLEET");
+			// Configuration (Module 2): OWNER only (CFG-01). Managers and Fleet get 403.
+			requests.requestMatchers("/api/config/**").hasRole("OWNER");
 			// Every role (FLEET included): its own auth calls, profile and trips. Everything else under
 			// /api is for OWNER and MANAGER only (finer rules: @PreAuthorize and the services).
 			requests.requestMatchers("/api/auth/**", "/api/me", "/api/me/**", "/api/fleet/**")

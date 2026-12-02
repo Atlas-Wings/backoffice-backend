@@ -21,6 +21,8 @@ public enum AuditAction {
 	/** The user signed out one of their other sessions (active sessions list). */
 	SESSION_REVOKED(AuditCategory.ACCESS),
 	PASSWORD_RESET_REQUESTED(AuditCategory.ACCESS),
+	/** Forgot password asked for an account where the OWNER turned it off (nothing sent). */
+	PASSWORD_RESET_BLOCKED(AuditCategory.ACCESS),
 	PASSWORD_RESET(AuditCategory.ACCESS),
 	/** The user set up the authenticator app (2FA on). */
 	TWO_FACTOR_ENABLED(AuditCategory.ACCESS),
@@ -44,7 +46,25 @@ public enum AuditAction {
 	/** The OWNER turned "forgot password allowed" on or off for a user. */
 	PASSWORD_RESET_ALLOWED_CHANGED(AuditCategory.USERS),
 	/** First OWNER created at startup (actor SYSTEM). */
-	OWNER_CREATED(AuditCategory.USERS);
+	OWNER_CREATED(AuditCategory.USERS),
+
+	// Configuration (Module 2), OWNER only. old/new values in old_value / new_value.
+	CATEGORY_CREATED(AuditCategory.CONFIG),
+	CATEGORY_UPDATED(AuditCategory.CONFIG),
+	CATEGORY_ACTIVATED(AuditCategory.CONFIG),
+	CATEGORY_DEACTIVATED(AuditCategory.CONFIG),
+	CATEGORIES_REORDERED(AuditCategory.CONFIG),
+	BRAND_CREATED(AuditCategory.CONFIG),
+	BRAND_UPDATED(AuditCategory.CONFIG),
+	BRAND_LOGO_CHANGED(AuditCategory.CONFIG),
+	BRAND_LOGO_REMOVED(AuditCategory.CONFIG),
+	BRAND_ACTIVATED(AuditCategory.CONFIG),
+	BRAND_DEACTIVATED(AuditCategory.CONFIG),
+	CHANNEL_CREATED(AuditCategory.CONFIG),
+	CHANNEL_UPDATED(AuditCategory.CONFIG),
+	CHANNEL_ACTIVATED(AuditCategory.CONFIG),
+	CHANNEL_DEACTIVATED(AuditCategory.CONFIG),
+	FORM_SETTINGS_CHANGED(AuditCategory.CONFIG);
 
 	private final AuditCategory category;
 

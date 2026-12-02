@@ -9,7 +9,7 @@ public enum AuditCategory {
 	USERS,
 	/** Day-to-day work (bookings, payments...): later modules. */
 	OPERATIONS,
-	/** Settings (Configuration module): later. */
+	/** Configuration (Module 2): categories, brands, channels, form settings. OWNER only. */
 	CONFIG
 
 }

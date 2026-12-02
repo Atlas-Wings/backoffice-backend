@@ -225,7 +225,7 @@ entry = `{id,at,actor:{type,id,email,displayName},action,category,targetType,tar
 `from` (inclusive) and `to` (exclusive) are ISO-8601 instants. `userId` matches the actor or the target user.
 
 - **One append-only table** `audit_log`. A database trigger refuses UPDATE, DELETE and TRUNCATE; there is no API to change it.
-- **Categories:** ACCESS (logins, logouts, passwords, own 2FA), USERS (invites, roles, disable/enable, 2FA rules), OPERATIONS and CONFIG (later modules).
+- **Categories:** ACCESS (logins, logouts, passwords, own 2FA), USERS (invites, roles, disable/enable, 2FA rules), CONFIG (Module 2, OWNER only) and OPERATIONS (later modules).
 - **Recorded now:** LOGIN_SUCCESS, LOGIN_FAILED (`newValue.reason`: wrong_password / wrong_code), ACCOUNT_LOCKED, LOGIN_BLOCKED, LOGOUT, LOGOUT_ALL,
   PASSWORD_RESET_REQUESTED, PASSWORD_RESET, TWO_FACTOR_ENABLED, TWO_FACTOR_DISABLED, BACKUP_CODES_REGENERATED, USER_INVITED, INVITE_RESENT,
   INVITE_CANCELLED, USER_ACTIVATED, USER_DISABLED, USER_ENABLED, ROLE_CHANGED, TWO_FACTOR_REQUIRED_CHANGED, TWO_FACTOR_RESET, OWNER_CREATED (actor SYSTEM).
@@ -234,6 +234,35 @@ entry = `{id,at,actor:{type,id,email,displayName},action,category,targetType,tar
   transaction as the change. Never put passwords, tokens or secrets in the values.
 - **Client IP:** `clientIp` = first `X-Forwarded-For` address, `peerIp` = the direct peer (the proxy). Until the backend is only reachable
   through Vercel and Caddy (BUGS #1), anyone calling it directly can fake `clientIp`. Caddy must pass Vercel's `X-Forwarded-For` through.
+
+### Configuration (Module 2)
+
+`/api/config/**` is **OWNER only** (CFG-01): MANAGER and FLEET get 403. **Nothing is ever deleted**
+(owner decision): categories, brands and channels are only activated or deactivated; DELETE answers 405. Every create, edit, activate, deactivate,
+delete, reorder, logo change and form settings save is in the action log, category CONFIG (CFG-02).
+
+- **Categories** `/api/config/categories`: name 2–60 (unique, case does not matter), description ≤ 200,
+  displayOrder ≥ 1, bookingFormKey (free text until CFG-07). `PUT /order` sets 1, 2, 3… Never deleted, only
+  deactivated (owner decision): DELETE answers 405.
+- **Brands** `/api/config/brands`: website https only, domain only, stored as `https://host`, unique. `publicId`
+  (`brand_` + 8 letters/digits) is made once and never changes (CFG-09). Logo: PNG, WebP or plain SVG, 512 KB at most,
+  kept in the database (`brand_logos`), served with a sandbox CSP.
+  `POST /api/config/brands/logo-preview {websiteUrl}` fetches the logo from the site (apple-touch-icon, largest icon,
+  og:image, /favicon.ico) and returns a preview + `token`; send it as `logoPreviewToken` when saving the brand. SSRF guard: https
+  and port 443 only, every host resolved and refused if not public (also after each redirect, 3 at most), 5 s, 512 KB,
+  no cookies; images checked from their bytes (PNG, JPEG, WebP, ICO, plain SVG). Known limit: DNS rebinding between the
+  check and the connect is not caught.
+- **Channels** `/api/config/channels`: code 1–24 of a-z, 0-9, `-` (unique). Direct and SEO are built in: 409
+  `channel_built_in` on edit, activate and deactivate.
+- **Tracking link** `GET /api/config/tracking-link?brandId&channelId&path&campaign` (nothing saved). Default format,
+  the owner can change it: `https://{site}/{path}?utm_source={code}&utm_medium={code}&utm_campaign={campaign}&aw_brand={brand ID}`.
+- **Form settings** `/api/config/form-settings`: one JSON record with a `version` (1). Today only
+  `whatsappNote` (always shown, the text can change). **CFG-22, for Module 4:** a request copies the values it needs
+  when it is submitted, so later changes never change requests already received.
+- **Channel stats** `GET /api/config/channels/stats?from&to&brandId` from `channel_visits_daily` (per channel and day,
+  optional brand): totals + a zero-filled series, per day, or per week over 90 days. Nothing writes visits yet (the booking
+  forms will). The `dev` profile (local compose stack) adds sample visits once (`DevChannelVisits`); prod never does.
+- **Counts** (`productCount`, `requestCount`, `requestCount30d`) are 0 until Modules 3 and 4 fill in `ConfigUsage`.
 
 Other `/api` calls need a logged-in OWNER or MANAGER (401 not logged in, 403 FLEET). Other paths are denied.
 

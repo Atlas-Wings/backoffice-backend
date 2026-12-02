@@ -187,6 +187,32 @@ public abstract class IntegrationTestBase {
 			return withCsrf(path, json, "PUT");
 		}
 
+		/** PUT multipart/form-data with one file part named "file". */
+		public HttpResponse<String> putFile(String path, String fileName, byte[] bytes) throws Exception {
+			if (cookie("XSRF-TOKEN") == null) {
+				get("/api/auth/csrf");
+			}
+			String boundary = "----test" + System.nanoTime();
+			java.io.ByteArrayOutputStream body = new java.io.ByteArrayOutputStream();
+			body.write(("--" + boundary + "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"" + fileName
+					+ "\"\r\nContent-Type: application/octet-stream\r\n\r\n")
+				.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+			body.write(bytes);
+			body.write(("\r\n--" + boundary + "--\r\n").getBytes(java.nio.charset.StandardCharsets.UTF_8));
+			return send(HttpRequest.newBuilder(uri(path))
+				.header("Content-Type", "multipart/form-data; boundary=" + boundary)
+				.header("X-XSRF-TOKEN", cookie("XSRF-TOKEN"))
+				.PUT(HttpRequest.BodyPublishers.ofByteArray(body.toByteArray())));
+		}
+
+		/** GET returning the raw bytes (images). */
+		public HttpResponse<byte[]> getBytes(String path) throws Exception {
+			HttpRequest.Builder request = HttpRequest.newBuilder(uri(path)).GET();
+			this.headers.forEach(request::header);
+			return this.http.send(request.header("User-Agent", "test-browser").build(),
+					HttpResponse.BodyHandlers.ofByteArray());
+		}
+
 		public HttpResponse<String> putWithoutCsrf(String path, String json) throws Exception {
 			return send(HttpRequest.newBuilder(uri(path))
 				.header("Content-Type", "application/json")
