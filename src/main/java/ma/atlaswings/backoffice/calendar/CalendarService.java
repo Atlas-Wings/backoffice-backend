@@ -1,0 +1,635 @@
+package ma.atlaswings.backoffice.calendar;
+
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.sql.Date;
+import java.sql.Timestamp;
+import java.time.Clock;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.time.format.DateTimeParseException;
+import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+
+import ma.atlaswings.backoffice.audit.AuditAction;
+import ma.atlaswings.backoffice.audit.AuditLog;
+import ma.atlaswings.backoffice.calendar.CalendarResponse.Busiest;
+import ma.atlaswings.backoffice.calendar.CalendarResponse.CalendarRange;
+import ma.atlaswings.backoffice.calendar.CalendarResponse.Day;
+import ma.atlaswings.backoffice.calendar.CalendarResponse.DayBooking;
+import ma.atlaswings.backoffice.calendar.CalendarResponse.Example;
+import ma.atlaswings.backoffice.calendar.CalendarResponse.FleetRef;
+import ma.atlaswings.backoffice.calendar.CalendarResponse.PriceChange;
+import ma.atlaswings.backoffice.calendar.CalendarResponse.ProductSeats;
+import ma.atlaswings.backoffice.calendar.CalendarResponse.Raise;
+import ma.atlaswings.backoffice.calendar.CalendarResponse.Ref;
+import ma.atlaswings.backoffice.calendar.CalendarResponse.Rule;
+import ma.atlaswings.backoffice.calendar.CalendarResponse.RuleInput;
+import ma.atlaswings.backoffice.calendar.CalendarResponse.RulePreview;
+import ma.atlaswings.backoffice.calendar.CalendarResponse.RuleRef;
+import ma.atlaswings.backoffice.common.ApiException;
+import ma.atlaswings.backoffice.product.CalendarRules;
+import ma.atlaswings.backoffice.product.ProductCalendarService;
+
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+/**
+ * Module 5, the Calendar (CAL-01..19): every booking of every product by day, and the quick
+ * functions "stop reservations" and "raise the price" ({@link CalendarRules}). OWNER and
+ * MANAGER only. Rules go to the action log, category OPERATIONS.
+ */
+@Service
+public class CalendarService {
+
+	static final int MAX_RANGE_DAYS = 62;
+
+	static final int MAX_RULE_DAYS = 366;
+
+	static final String TARGET = "CALENDAR_RULE";
+
+	static final List<String> STATUSES = List.of("NEW", "CONFIRMED", "ASSIGNED", "DONE", "CANCELLED");
+
+	static final List<String> DEFAULT_STATUSES = List.of("NEW", "CONFIRMED", "ASSIGNED");
+
+	static final List<String> KINDS = List.of("STOP", "RAISE");
+
+	static final List<String> SCOPES = List.of("ALL", "CATEGORY", "BRAND", "PRODUCT");
+
+	private static final BigDecimal MAX_PERCENT = new BigDecimal("1000");
+
+	private static final BigDecimal MAX_AMOUNT = new BigDecimal("1000000");
+
+	private final JdbcTemplate jdbc;
+
+	private final CalendarRules rules;
+
+	private final AuditLog auditLog;
+
+	private final Clock clock;
+
+	private final ZoneId zone;
+
+	public CalendarService(JdbcTemplate jdbc, CalendarRules rules, AuditLog auditLog, Clock clock,
+			@Value("${app.time-zone}") String timeZone) {
+		this.jdbc = jdbc;
+		this.rules = rules;
+		this.auditLog = auditLog;
+		this.clock = clock;
+		this.zone = ZoneId.of(timeZone);
+	}
+
+	// ---------------------------------------------------------------- the calendar
+
+	/**
+	 * CAL-04..07: the days from {@code from} to {@code to} with their bookings, seats and rules.
+	 * @throws ApiException 400 invalid_range / invalid_filter
+	 */
+	@Transactional(readOnly = true)
+	public CalendarRange range(Filters f) {
+		LocalDate today = today();
+		LocalDate from = parse(f.from(), "from");
+		LocalDate to = parse(f.to(), "to");
+		if (from == null || to == null) {
+			throw range("from and to: YYYY-MM-DD");
+		}
+		if (to.isBefore(from)) {
+			throw range("to: on or after from");
+		}
+		if (from.getYear() < 2000 || to.getYear() > 2100) {
+			throw range("dates: years 2000 to 2100");
+		}
+		if (ChronoUnit.DAYS.between(from, to) + 1 > MAX_RANGE_DAYS) {
+			throw range("at most " + MAX_RANGE_DAYS + " days");
+		}
+		List<String> reasons = new ArrayList<>();
+		List<String> statuses = DEFAULT_STATUSES;
+		if (f.status() != null && !f.status().isBlank()) {
+			statuses = new ArrayList<>();
+			for (String part : f.status().split(",")) {
+				String status = part.strip().toUpperCase(Locale.ROOT);
+				if (!STATUSES.contains(status)) {
+					reasons.add("status: a comma list of " + String.join(", ", STATUSES));
+					break;
+				}
+				statuses.add(status);
+			}
+		}
+		UUID assignedTo = null;
+		boolean unassigned = "none".equalsIgnoreCase(blank(f.assignedTo()));
+		if (!unassigned && blank(f.assignedTo()) != null) {
+			try {
+				assignedTo = UUID.fromString(f.assignedTo().strip());
+			}
+			catch (IllegalArgumentException ex) {
+				reasons.add("assignedTo: a user id or none");
+			}
+		}
+		if (!reasons.isEmpty()) {
+			throw ApiException.badRequest("invalid_filter", "The filters are not valid", reasons);
+		}
+
+		Map<UUID, UUID> parents = new HashMap<>();
+		this.jdbc.query("SELECT id, parent_id FROM categories",
+				(rs) -> {
+					parents.put(rs.getObject("id", UUID.class), rs.getObject("parent_id", UUID.class));
+				});
+		Set<UUID> subtree = (f.categoryId() != null) ? below(f.categoryId(), parents) : null;
+
+		// The products in the filters (seats, busiest, full).
+		Map<UUID, Product> products = new LinkedHashMap<>();
+		this.jdbc.query("SELECT id, name, active, category_id, seats_per_day FROM products ORDER BY lower(name), id",
+				(rs) -> {
+					UUID id = rs.getObject("id", UUID.class);
+					UUID category = rs.getObject("category_id", UUID.class);
+					if ((f.productId() == null || f.productId().equals(id))
+							&& (subtree == null || subtree.contains(category))) {
+						products.put(id, new Product(id, rs.getString("name"), rs.getBoolean("active"), category,
+								rs.getInt("seats_per_day")));
+					}
+				});
+		Map<String, int[]> overrides = new HashMap<>();
+		this.jdbc.query("""
+				SELECT product_id, day, active, seats_limit FROM product_day_overrides WHERE day BETWEEN ? AND ?""",
+				(rs) -> {
+					Integer limit = rs.getObject("seats_limit", Integer.class);
+					overrides.put(key(rs.getObject("product_id", UUID.class), rs.getDate("day").toLocalDate()),
+							new int[] { rs.getBoolean("active") ? 1 : 0, (limit != null) ? limit : -1 });
+				}, Date.valueOf(from), Date.valueOf(to));
+		Map<String, Integer> taken = new HashMap<>();
+		this.jdbc.query("""
+				SELECT product_id, trip_date, sum(seats) AS s FROM bookings
+				WHERE trip_date BETWEEN ? AND ? AND status <> 'CANCELLED' GROUP BY product_id, trip_date""", (rs) -> {
+			taken.put(key(rs.getObject("product_id", UUID.class), rs.getDate("trip_date").toLocalDate()),
+					rs.getInt("s"));
+		}, Date.valueOf(from), Date.valueOf(to));
+
+		// The rules, and the scope the filters stand for.
+		List<CalendarRules.Rule> all = this.rules.load(from, to);
+		Map<UUID, String> names = scopeNames(all);
+		Set<UUID> filterCategories = new HashSet<>();
+		if (f.productId() != null && products.containsKey(f.productId())) {
+			filterCategories.addAll(above(products.get(f.productId()).categoryId(), parents));
+		}
+		else if (f.categoryId() != null) {
+			filterCategories.addAll(above(f.categoryId(), parents));
+		}
+
+		// The bookings.
+		StringBuilder where = new StringBuilder(" WHERE b.trip_date BETWEEN ? AND ? AND b.status IN (");
+		List<Object> args = new ArrayList<>(List.of(Date.valueOf(from), Date.valueOf(to)));
+		for (int i = 0; i < statuses.size(); i++) {
+			where.append((i > 0) ? ", ?" : "?");
+			args.add(statuses.get(i));
+		}
+		where.append(")");
+		if (f.productId() != null) {
+			where.append(" AND b.product_id = ?");
+			args.add(f.productId());
+		}
+		if (f.brandId() != null) {
+			where.append(" AND b.brand_id = ?");
+			args.add(f.brandId());
+		}
+		if (unassigned) {
+			where.append(" AND b.assigned_to IS NULL");
+		}
+		else if (assignedTo != null) {
+			where.append(" AND b.assigned_to = ?");
+			args.add(assignedTo);
+		}
+		Map<LocalDate, List<DayBooking>> bookings = new HashMap<>();
+		this.jdbc.query("""
+				SELECT b.id, b.reference, b.trip_date, b.start_time, b.status, b.payment_status, b.product_id,
+				       p.name AS product_name, p.category_id, b.option_name, b.people_count, b.customer_name,
+				       b.assigned_to, u.display_name, u.fleet_type
+				FROM bookings b JOIN products p ON p.id = b.product_id LEFT JOIN users u ON u.id = b.assigned_to
+				""" + where + " ORDER BY b.trip_date, b.start_time, b.created_at, b.id", (rs) -> {
+			if (subtree != null && !subtree.contains(rs.getObject("category_id", UUID.class))) {
+				return;
+			}
+			UUID fleet = rs.getObject("assigned_to", UUID.class);
+			bookings.computeIfAbsent(rs.getDate("trip_date").toLocalDate(), (d) -> new ArrayList<>())
+				.add(new DayBooking(rs.getObject("id", UUID.class), rs.getString("reference"),
+						rs.getString("start_time"), rs.getString("status"), rs.getString("payment_status"),
+						rs.getObject("product_id", UUID.class), rs.getString("product_name"),
+						rs.getString("option_name"), rs.getInt("people_count"), rs.getString("customer_name"),
+						(fleet != null) ? new FleetRef(fleet, rs.getString("display_name"), rs.getString("fleet_type"))
+								: null));
+		}, args.toArray());
+
+		List<Day> days = new ArrayList<>();
+		for (LocalDate date = from; !date.isAfter(to); date = date.plusDays(1)) {
+			LocalDate day = date;
+			List<CalendarRules.Rule> onDay = all.stream().filter((rule) -> rule.covers(day)).toList();
+			List<DayBooking> dayBookings = bookings.getOrDefault(day, List.of());
+			Busiest busiest = null;
+			int full = 0;
+			List<ProductSeats> seats = new ArrayList<>();
+			for (Product product : products.values()) {
+				int[] override = overrides.get(key(product.id(), day));
+				int limit = (override != null && override[1] > 0) ? override[1] : product.seatsPerDay();
+				int seatsTaken = taken.getOrDefault(key(product.id(), day), 0);
+				Set<UUID> productCategories = above(product.categoryId(), parents);
+				boolean stopped = onDay.stream()
+					.anyMatch((rule) -> "STOP".equals(rule.kind()) && hitsProduct(rule, product.id(), productCategories));
+				boolean open = product.active() && (override == null || override[0] == 1) && !stopped;
+				boolean isFull = seatsTaken > 0 && seatsTaken >= limit;
+				if (isFull) {
+					full++;
+				}
+				if (seatsTaken > 0) {
+					double ratio = BigDecimal.valueOf(seatsTaken)
+						.divide(BigDecimal.valueOf(limit), 2, RoundingMode.HALF_UP)
+						.doubleValue();
+					if (busiest == null || ratio > busiest.ratio()) {
+						busiest = new Busiest(product.id(), product.name(), seatsTaken, limit, ratio);
+					}
+				}
+				if (seatsTaken > 0 || product.id().equals(f.productId())) {
+					seats.add(new ProductSeats(product.id(), product.name(), seatsTaken, limit, isFull, open));
+				}
+			}
+			List<CalendarRules.Rule> scoped = onDay.stream()
+				.filter((rule) -> hitsScope(rule, f, filterCategories))
+				.toList();
+			CalendarRules.Rule raise = scoped.stream()
+				.filter((rule) -> "RAISE".equals(rule.kind()))
+				.findFirst()
+				.orElse(null);
+			days.add(new Day(day, day.isBefore(today), dayBookings.size(),
+					dayBookings.stream().mapToInt(DayBooking::peopleCount).sum(), busiest, full,
+					scoped.stream().anyMatch((rule) -> "STOP".equals(rule.kind())),
+					(raise != null) ? new Raise(raise.id(), raise.priceChange().type(),
+							raise.priceChange().value().setScale(2, RoundingMode.HALF_UP)) : null,
+					onDay.stream()
+						.map((rule) -> new RuleRef(rule.id(), rule.kind(), rule.scope(),
+								scopeName(rule.scope(), rule.scopeId(), names)))
+						.toList(),
+					dayBookings, seats));
+		}
+		return new CalendarRange(from, to, today, "EUR", days);
+	}
+
+	/** A rule hits a product: ALL, its product, or a category at or above its category. Brand rules: no. */
+	private static boolean hitsProduct(CalendarRules.Rule rule, UUID productId, Set<UUID> categories) {
+		return switch (rule.scope()) {
+			case "ALL" -> true;
+			case "PRODUCT" -> rule.scopeId().equals(productId);
+			case "CATEGORY" -> categories.contains(rule.scopeId());
+			default -> false;
+		};
+	}
+
+	/** The scope the filters stand for (see the contract). */
+	private static boolean hitsScope(CalendarRules.Rule rule, Filters f, Set<UUID> filterCategories) {
+		return switch (rule.scope()) {
+			case "ALL" -> true;
+			case "PRODUCT" -> rule.scopeId().equals(f.productId());
+			case "CATEGORY" -> filterCategories.contains(rule.scopeId());
+			case "BRAND" -> rule.scopeId().equals(f.brandId());
+			default -> false;
+		};
+	}
+
+	// ---------------------------------------------------------------- rules
+
+	/** @param include active (default: the last day is today or later) or all */
+	@Transactional(readOnly = true)
+	public List<Rule> rules(String include) {
+		boolean everything = "all".equalsIgnoreCase(blank(include));
+		if (!everything && blank(include) != null && !"active".equalsIgnoreCase(include.strip())) {
+			throw ApiException.badRequest("invalid_filter", "The filter is not valid", List.of("include: active or all"));
+		}
+		LocalDate today = today();
+		List<Rule> found = this.jdbc.query("""
+				SELECT r.*, u.display_name FROM calendar_rules r LEFT JOIN users u ON u.id = r.created_by
+				WHERE ? OR r.date_to >= ? ORDER BY r.created_at DESC, r.id DESC""", (rs, n) -> {
+			UUID by = rs.getObject("created_by", UUID.class);
+			String type = rs.getString("price_change_type");
+			LocalDate to = rs.getDate("date_to").toLocalDate();
+			return new Rule(rs.getObject("id", UUID.class), rs.getString("kind"), rs.getString("scope"),
+					rs.getObject("scope_id", UUID.class), null, rs.getDate("date_from").toLocalDate(), to,
+					(type != null) ? new PriceChange(type, rs.getBigDecimal("price_change_value")) : null,
+					rs.getString("reason"), rs.getTimestamp("created_at").toInstant(),
+					(by != null) ? new Ref(by, rs.getString("display_name")) : null, to.isBefore(today));
+		}, everything, Date.valueOf(today));
+		Map<UUID, String> names = names(found.stream().map(Rule::scopeId).filter((id) -> id != null).toList());
+		return found.stream().map((rule) -> withName(rule, names)).toList();
+	}
+
+	/** The dialog text: bookings kept, products affected, a price example. Never saves. */
+	@Transactional(readOnly = true)
+	public RulePreview preview(RuleInput body) {
+		Checked rule = check(body);
+		List<Object> args = new ArrayList<>(List.of(Date.valueOf(rule.from()), Date.valueOf(rule.to())));
+		String productScope = productScope(rule, args);
+		Long kept = this.jdbc.queryForObject("""
+				SELECT count(*) FROM bookings b JOIN products p ON p.id = b.product_id
+				WHERE b.status <> 'CANCELLED' AND b.trip_date BETWEEN ? AND ?""" + productScope
+				+ ("BRAND".equals(rule.scope()) ? " AND b.brand_id = ?" : ""),
+				Long.class, withBrand(rule, args).toArray());
+		List<Object> productArgs = new ArrayList<>();
+		String products = productScope(rule, productArgs);
+		Long affected = this.jdbc.queryForObject("SELECT count(*) FROM products p WHERE p.active" + products,
+				Long.class, productArgs.toArray());
+		Example example = null;
+		if ("RAISE".equals(rule.kind())) {
+			example = this.jdbc.query("""
+					SELECT p.id, p.name, p.price_from FROM products p WHERE p.price_from IS NOT NULL""" + products
+					+ " ORDER BY p.active DESC, lower(p.name), p.id LIMIT 1", (rs, n) -> {
+				BigDecimal price = rs.getBigDecimal("price_from").setScale(2, RoundingMode.HALF_UP);
+				return new Example(rs.getObject("id", UUID.class), rs.getString("name"), price,
+						ProductCalendarService.dayPrice(price, rule.change(), null));
+			}, productArgs.toArray()).stream().findFirst().orElse(null);
+		}
+		return new RulePreview((kept != null) ? kept : 0, (affected != null) ? affected : 0, example);
+	}
+
+	/**
+	 * CAL-09..19: a stop or a raise. Bookings already received never change.
+	 * @throws ApiException 400 invalid_rule
+	 */
+	@Transactional
+	public Rule create(UUID actorId, RuleInput body) {
+		Checked rule = check(body);
+		UUID id = UUID.randomUUID();
+		this.jdbc.update("""
+				INSERT INTO calendar_rules (id, kind, scope, scope_id, date_from, date_to, price_change_type,
+				       price_change_value, reason, created_at, created_by)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""", id, rule.kind(), rule.scope(), rule.scopeId(),
+				Date.valueOf(rule.from()), Date.valueOf(rule.to()),
+				(rule.change() != null) ? rule.change().type() : null,
+				(rule.change() != null) ? rule.change().value() : null, rule.reason(),
+				Timestamp.from(this.clock.instant()), actorId);
+		Rule created = find(id);
+		this.auditLog.record("STOP".equals(rule.kind()) ? AuditAction.CALENDAR_STOP_ADDED
+				: AuditAction.CALENDAR_RAISE_ADDED, actorId, TARGET, id, null, created);
+		return created;
+	}
+
+	/**
+	 * Reopen (a stop) or remove (a raise): deletes the rule. Bookings keep their price.
+	 * @throws ApiException 404 calendar_rule_not_found
+	 */
+	@Transactional
+	public void delete(UUID actorId, UUID id) {
+		Rule rule = find(id);
+		this.jdbc.update("DELETE FROM calendar_rules WHERE id = ?", id);
+		this.auditLog.record(AuditAction.CALENDAR_RULE_REMOVED, actorId, TARGET, id, rule, null);
+	}
+
+	private Rule find(UUID id) {
+		return rules("all").stream()
+			.filter((rule) -> rule.id().equals(id))
+			.findFirst()
+			.orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "calendar_rule_not_found",
+					"Rule not found"));
+	}
+
+	/** @throws ApiException 400 invalid_rule */
+	private Checked check(RuleInput body) {
+		List<String> reasons = new ArrayList<>();
+		if (body == null) {
+			throw ApiException.badRequest("invalid_rule", "The rule is not valid", List.of("body: required"));
+		}
+		String kind = upper(body.kind());
+		if (kind == null || !KINDS.contains(kind)) {
+			reasons.add("kind: STOP or RAISE");
+		}
+		String scope = upper(body.scope());
+		if (scope == null || !SCOPES.contains(scope)) {
+			reasons.add("scope: ALL, CATEGORY, BRAND or PRODUCT");
+		}
+		else if ("ALL".equals(scope)) {
+			if (body.scopeId() != null) {
+				reasons.add("scopeId: leave it out for ALL");
+			}
+		}
+		else if (body.scopeId() == null) {
+			reasons.add("scopeId: required for " + scope);
+		}
+		else {
+			String table = switch (scope) {
+				case "CATEGORY" -> "categories";
+				case "BRAND" -> "brands";
+				default -> "products";
+			};
+			Long count = this.jdbc.queryForObject("SELECT count(*) FROM " + table + " WHERE id = ?", Long.class,
+					body.scopeId());
+			if (count == null || count == 0) {
+				reasons.add("scopeId: unknown " + scope.toLowerCase(Locale.ROOT));
+			}
+		}
+		LocalDate today = today();
+		LocalDate from = parse(body.from(), "from", reasons);
+		LocalDate to = parse(body.to(), "to", reasons);
+		if (from == null && blank(body.from()) == null) {
+			reasons.add("from: required");
+		}
+		if (to == null && blank(body.to()) == null) {
+			reasons.add("to: required");
+		}
+		if (from != null && to != null) {
+			if (from.isBefore(today)) {
+				reasons.add("from: today or later");
+			}
+			if (to.isBefore(from)) {
+				reasons.add("to: on or after from");
+			}
+			else if (ChronoUnit.DAYS.between(from, to) + 1 > MAX_RULE_DAYS) {
+				reasons.add("at most " + MAX_RULE_DAYS + " days");
+			}
+			if (to.getYear() > 2100) {
+				reasons.add("to: 2100 at most");
+			}
+		}
+		ProductCalendarService.PriceChange change = null;
+		if ("RAISE".equals(kind)) {
+			PriceChange price = body.priceChange();
+			if (price == null) {
+				reasons.add("priceChange: required for RAISE");
+			}
+			else {
+				boolean percent = "percent".equals(price.type());
+				if (!percent && !"amount".equals(price.type())) {
+					reasons.add("priceChange.type: percent or amount");
+				}
+				BigDecimal value = price.value();
+				if (value == null || value.signum() <= 0) {
+					reasons.add("priceChange.value: more than 0");
+				}
+				else if (value.stripTrailingZeros().scale() > 2) {
+					reasons.add("priceChange.value: at most 2 decimals");
+				}
+				else if (value.compareTo(percent ? MAX_PERCENT : MAX_AMOUNT) > 0) {
+					reasons.add("priceChange.value: at most " + (percent ? "1000%" : "1000000 EUR"));
+				}
+				change = new ProductCalendarService.PriceChange("raise", price.type(),
+						(value != null) ? value.setScale(2, RoundingMode.HALF_UP) : null);
+			}
+		}
+		else if ("STOP".equals(kind) && body.priceChange() != null) {
+			reasons.add("priceChange: only for RAISE");
+		}
+		String reason = blank(body.reason());
+		if (reason != null && reason.strip().length() > 200) {
+			reasons.add("reason: 200 characters at most");
+		}
+		if (!reasons.isEmpty()) {
+			throw ApiException.badRequest("invalid_rule", "The rule is not valid", reasons);
+		}
+		return new Checked(kind, scope, body.scopeId(), from, to, change, (reason != null) ? reason.strip() : null);
+	}
+
+	/** " AND ..." for the products a rule hits (BRAND and ALL: every product). */
+	private String productScope(Checked rule, List<Object> args) {
+		return switch (rule.scope()) {
+			case "PRODUCT" -> {
+				args.add(rule.scopeId());
+				yield " AND p.id = ?";
+			}
+			case "CATEGORY" -> {
+				args.add(rule.scopeId());
+				yield " " + """
+						AND p.category_id IN (WITH RECURSIVE tree AS (SELECT id, 0 AS depth FROM categories
+						 WHERE id = ? UNION ALL SELECT c.id, tree.depth + 1 FROM categories c JOIN tree
+						 ON c.parent_id = tree.id WHERE tree.depth < 20) SELECT id FROM tree)""".replace("\n", " ");
+			}
+			default -> "";
+		};
+	}
+
+	private static List<Object> withBrand(Checked rule, List<Object> args) {
+		if ("BRAND".equals(rule.scope())) {
+			args.add(rule.scopeId());
+		}
+		return args;
+	}
+
+	private Rule withName(Rule rule, Map<UUID, String> names) {
+		return new Rule(rule.id(), rule.kind(), rule.scope(), rule.scopeId(),
+				scopeName(rule.scope(), rule.scopeId(), names), rule.from(), rule.to(), rule.priceChange(),
+				rule.reason(), rule.createdAt(), rule.createdBy(), rule.past());
+	}
+
+	private Map<UUID, String> scopeNames(List<CalendarRules.Rule> rules) {
+		return names(rules.stream().map(CalendarRules.Rule::scopeId).filter((id) -> id != null).toList());
+	}
+
+	/** Names of categories, brands and products by id (one query). */
+	private Map<UUID, String> names(List<UUID> ids) {
+		Map<UUID, String> names = new HashMap<>();
+		if (ids.isEmpty()) {
+			return names;
+		}
+		this.jdbc.query("""
+				SELECT id, name FROM categories UNION ALL SELECT id, name FROM brands
+				UNION ALL SELECT id, name FROM products""", (rs) -> {
+			UUID id = rs.getObject("id", UUID.class);
+			if (ids.contains(id)) {
+				names.put(id, rs.getString("name"));
+			}
+		});
+		return names;
+	}
+
+	private static String scopeName(String scope, UUID id, Map<UUID, String> names) {
+		return "ALL".equals(scope) ? "All products" : names.getOrDefault(id, "(removed)");
+	}
+
+	/** This category and every category below it. */
+	private static Set<UUID> below(UUID id, Map<UUID, UUID> parents) {
+		Set<UUID> found = new HashSet<>();
+		found.add(id);
+		boolean grew = true;
+		while (grew) {
+			grew = false;
+			for (Map.Entry<UUID, UUID> entry : parents.entrySet()) {
+				if (entry.getValue() != null && found.contains(entry.getValue()) && found.add(entry.getKey())) {
+					grew = true;
+				}
+			}
+		}
+		return found;
+	}
+
+	/** This category and every category above it. */
+	private static Set<UUID> above(UUID id, Map<UUID, UUID> parents) {
+		Set<UUID> found = new HashSet<>();
+		UUID current = id;
+		while (current != null && found.add(current)) {
+			current = parents.get(current);
+		}
+		return found;
+	}
+
+	private static String key(UUID productId, LocalDate day) {
+		return productId + "/" + day;
+	}
+
+	private LocalDate today() {
+		return LocalDate.ofInstant(this.clock.instant(), this.zone);
+	}
+
+	private static ApiException range(String reason) {
+		return ApiException.badRequest("invalid_range", "The dates are not valid", List.of(reason));
+	}
+
+	private static LocalDate parse(String value, String name) {
+		if (blank(value) == null) {
+			return null;
+		}
+		try {
+			return LocalDate.parse(value.strip());
+		}
+		catch (DateTimeParseException ex) {
+			throw range(name + ": YYYY-MM-DD");
+		}
+	}
+
+	private static LocalDate parse(String value, String name, List<String> reasons) {
+		if (blank(value) == null) {
+			return null;
+		}
+		try {
+			return LocalDate.parse(value.strip());
+		}
+		catch (DateTimeParseException ex) {
+			reasons.add(name + ": YYYY-MM-DD");
+			return null;
+		}
+	}
+
+	private static String blank(String value) {
+		return (value == null || value.isBlank()) ? null : value;
+	}
+
+	private static String upper(String value) {
+		return (blank(value) != null) ? value.strip().toUpperCase(Locale.ROOT) : null;
+	}
+
+	/** The calendar filters (all optional except the dates). */
+	public record Filters(String from, String to, UUID categoryId, UUID brandId, UUID productId, String assignedTo,
+			String status) {
+	}
+
+	private record Product(UUID id, String name, boolean active, UUID categoryId, int seatsPerDay) {
+	}
+
+	private record Checked(String kind, String scope, UUID scopeId, LocalDate from, LocalDate to,
+			ProductCalendarService.PriceChange change, String reason) {
+	}
+
+}

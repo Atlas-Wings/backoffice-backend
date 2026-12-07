@@ -102,7 +102,13 @@ public enum AuditAction {
 	BOOKING_CANCELLED(AuditCategory.OPERATIONS),
 	BOOKING_PAYMENT_CHANGED(AuditCategory.OPERATIONS),
 	/** By the system on trip day + 1 (BKG-29..31): Done, and Fully paid if it was not. */
-	BOOKING_LOCKED(AuditCategory.OPERATIONS);
+	BOOKING_LOCKED(AuditCategory.OPERATIONS),
+
+	// Calendar quick functions (Module 5, CAL-03), OWNER and MANAGER; target CALENDAR_RULE.
+	CALENDAR_STOP_ADDED(AuditCategory.OPERATIONS),
+	CALENDAR_RAISE_ADDED(AuditCategory.OPERATIONS),
+	/** Reopen (a stop) or remove (a raise): the rule is deleted; {@code oldValue} keeps it. */
+	CALENDAR_RULE_REMOVED(AuditCategory.OPERATIONS);
 
 	private final AuditCategory category;
 

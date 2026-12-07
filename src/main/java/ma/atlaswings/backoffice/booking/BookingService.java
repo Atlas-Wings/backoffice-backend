@@ -334,7 +334,7 @@ public class BookingService {
 				? new Price(d.people, d.extras, d.total, d.depositDue, BigDecimal.ZERO.setScale(2), d.total,
 						d.paymentRule)
 				: null;
-		return new Quote(problems.isEmpty(), problems, price, d.seats,
+		return new Quote(problems.isEmpty(), problems, d.warnings, price, d.seats,
 				(d.day != null) ? new SeatsThatDay(d.taken, d.day.seatsLimit()) : null,
 				(d.day != null) ? Math.max(0, d.day.seatsLimit() - d.taken) : 0, d.day != null && d.day.open());
 	}
@@ -695,9 +695,12 @@ public class BookingService {
 		if (!quote) {
 			this.calendar.lockProduct(in.productId());
 		}
-		ProductDay day = this.calendar.productDay(in.productId(), date);
+		ProductDay day = this.calendar.productDay(in.productId(), date, in.brandId());
 		ProductRequest product = day.product();
 		d.day = day;
+		if (day.brandStopped()) {
+			d.warnings.add("brand_stopped");
+		}
 		d.productId = in.productId();
 		d.tripDate = date;
 		d.startTime = startTime;
@@ -709,6 +712,9 @@ public class BookingService {
 		if (dateChanged) {
 			if (date.isBefore(today)) {
 				d.reasons.add("tripDate: in the past");
+			}
+			else if (day.stopped()) {
+				d.reasons.add("tripDate: this day is stopped");
 			}
 			else if (!day.open()) {
 				d.reasons.add("tripDate: this day is closed");
@@ -1004,7 +1010,7 @@ public class BookingService {
 		Long taken = this.jdbc.queryForObject("""
 				SELECT coalesce(sum(seats), 0) FROM bookings WHERE product_id = ? AND trip_date = ?
 				AND status <> 'CANCELLED'""", Long.class, s.productId(), Date.valueOf(s.tripDate()));
-		ProductDay day = this.calendar.productDay(s.productId(), s.tripDate());
+		ProductDay day = this.calendar.productDay(s.productId(), s.tripDate(), s.brandId());
 		List<String> path = this.jdbc.queryForList("""
 				WITH RECURSIVE path AS (SELECT id, parent_id, name, 0 AS depth FROM categories WHERE id = ?
 				  UNION ALL SELECT c.id, c.parent_id, c.name, path.depth + 1 FROM categories c
@@ -1025,7 +1031,9 @@ public class BookingService {
 				(s.cancelReason() != null) ? new CancelInfo(s.cancelReason(), s.cancelNote(), s.cancelledAt(),
 						ref(s.cancelledBy(), s.cancelledByName())) : null,
 				s.seenAt() != null, locked(s, today), s.lockedAt(), toCheck(s, today), s.updatedAt(),
-				ref(s.updatedBy(), s.updatedByName()), cardText(s), history(s.id()));
+				ref(s.updatedBy(), s.updatedByName()), cardText(s),
+				(day.brandStopped() && !"CANCELLED".equals(s.status())) ? List.of("brand_stopped") : List.of(),
+				history(s.id()));
 	}
 
 	private Trip trip(Stored s) {
@@ -1231,6 +1239,9 @@ public class BookingService {
 	private static final class Draft {
 
 		final List<String> reasons = new ArrayList<>();
+
+		/** Allowed, but the user should know (owner: a brand stop and a manual booking). */
+		final List<String> warnings = new ArrayList<>();
 
 		String seatProblem;
 

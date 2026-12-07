@@ -227,15 +227,16 @@ public class ProductCalendarService {
 		Map<LocalDate, ProductUsage.Taken> taken = this.usage.taken(id, first, last);
 		BigDecimal basePrice = ProductService.priceFrom(stored.product());
 		int productLimit = stored.product().capacity().seatsPerDay();
+		CalendarRules.ForProduct rules = this.rules.forProduct(id, stored.product().categoryId(), null, first, last);
 		List<Day> days = new ArrayList<>();
 		for (LocalDate date : dates) {
 			DayOverride override = overrides.get(date);
 			ProductUsage.Taken t = taken.getOrDefault(date, new ProductUsage.Taken(0, 0));
 			int limit = (override != null && override.seatsLimit() != null) ? override.seatsLimit() : productLimit;
 			PriceChange change = (override != null) ? override.priceChange() : null;
-			boolean active = (override == null || override.active()) && !this.rules.stopped(id, date);
+			boolean active = (override == null || override.active()) && !rules.stopped(date);
 			days.add(new Day(date, active, limit, t.seats(), t.reservations(), ProductService.full(t, limit),
-					date.isBefore(today), basePrice, dayPrice(basePrice, this.rules.priceRule(id, date), change),
+					date.isBefore(today), basePrice, dayPrice(basePrice, rules.raise(date), change),
 					override != null, override));
 		}
 		return days;
@@ -257,19 +258,24 @@ public class ProductCalendarService {
 
 	/**
 	 * A product on one day, for a booking: the product, open or not, the seats limit and the price
-	 * changes. Open = the product is on, the day override (if any) is active and no Module 5 rule
-	 * stops it.
+	 * changes. Open = the product is on, the day override (if any) is active and no Module 5 stop
+	 * (all, category or product) hits it. A brand stop only sets brandStopped (owner: a manual
+	 * booking is allowed with a warning; the brand's form is blocked).
+	 * @param brandId the booking's brand (brand rules), or null
 	 * @throws ApiException 404 product_not_found
 	 */
-	public ProductDay productDay(UUID productId, LocalDate date) {
+	public ProductDay productDay(UUID productId, LocalDate date, UUID brandId) {
 		ProductService.Stored stored = this.products.load(productId);
 		DayOverride override = overrides(productId, date, date).get(date);
 		Capacity capacity = stored.product().capacity();
+		CalendarRules.ForProduct rules = this.rules.forProduct(productId, stored.product().categoryId(), brandId,
+				date, date);
+		boolean stopped = rules.stopped(date);
 		boolean open = Boolean.TRUE.equals(stored.product().active()) && (override == null || override.active())
-				&& !this.rules.stopped(productId, date);
-		return new ProductDay(productId, stored.product(), open,
+				&& !stopped;
+		return new ProductDay(productId, stored.product(), open, stopped, rules.brandStopped(date),
 				(override != null && override.seatsLimit() != null) ? override.seatsLimit() : capacity.seatsPerDay(),
-				this.rules.priceRule(productId, date), (override != null) ? override.priceChange() : null);
+				rules.raise(date), (override != null) ? override.priceChange() : null);
 	}
 
 	/** The price of a day: the Module 5 rule first, then the day override on top. 2 decimals, never below 0. */
@@ -498,11 +504,13 @@ public class ProductCalendarService {
 
 	/**
 	 * @param open bookings can be made on this day
+	 * @param stopped a Module 5 stop (all, category or product) closes it
+	 * @param brandStopped a Module 5 stop for the booking's brand (form blocked, manual = warning)
 	 * @param rule the Module 5 price rule (null = none)
 	 * @param override the day override's price change (null = none)
 	 */
-	public record ProductDay(UUID productId, ProductRequest product, boolean open, int seatsLimit, PriceChange rule,
-			PriceChange override) {
+	public record ProductDay(UUID productId, ProductRequest product, boolean open, boolean stopped,
+			boolean brandStopped, int seatsLimit, PriceChange rule, PriceChange override) {
 
 		/** The day price of a product price. */
 		public BigDecimal price(BigDecimal base) {

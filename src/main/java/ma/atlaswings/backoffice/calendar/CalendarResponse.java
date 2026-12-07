@@ -1,0 +1,74 @@
+package ma.atlaswings.backoffice.calendar;
+
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.util.List;
+import java.util.UUID;
+
+/** What the Calendar API answers (Module 5). See design/calendar/api-contract.md. */
+public final class CalendarResponse {
+
+	private CalendarResponse() {
+	}
+
+	public record CalendarRange(LocalDate from, LocalDate to, LocalDate today, String currency, List<Day> days) {
+	}
+
+	/**
+	 * @param busiest the product with the highest seats taken / limit (the top border); null = no seats taken
+	 * @param stopped a stop rule hits the day for the filtered scope
+	 * @param raise the newest raise for the filtered scope, or null
+	 * @param rules every rule on this day
+	 */
+	public record Day(LocalDate date, boolean past, int bookingCount, int peopleCount, Busiest busiest,
+			int fullProducts, boolean stopped, Raise raise, List<RuleRef> rules, List<DayBooking> bookings,
+			List<ProductSeats> products) {
+	}
+
+	public record Busiest(UUID productId, String productName, int seatsTaken, int seatsLimit, double ratio) {
+	}
+
+	public record Raise(UUID ruleId, String type, BigDecimal value) {
+	}
+
+	public record RuleRef(UUID id, String kind, String scope, String scopeName) {
+	}
+
+	public record FleetRef(UUID id, String name, String fleetType) {
+	}
+
+	public record DayBooking(UUID id, String reference, String startTime, String status, String paymentStatus,
+			UUID productId, String productName, String optionName, int peopleCount, String customerName,
+			FleetRef assignedTo) {
+	}
+
+	/** @param open bookings can be made (product on, day active, not stopped) */
+	public record ProductSeats(UUID productId, String productName, int seatsTaken, int seatsLimit, boolean full,
+			boolean open) {
+	}
+
+	public record Ref(UUID id, String name) {
+	}
+
+	public record PriceChange(String type, BigDecimal value) {
+	}
+
+	/** @param past the last day is before today */
+	public record Rule(UUID id, String kind, String scope, UUID scopeId, String scopeName, LocalDate from,
+			LocalDate to, PriceChange priceChange, String reason, Instant createdAt, Ref createdBy, boolean past) {
+	}
+
+	/** @param example RAISE: the adult price of the cheapest option of one product, normal → raised; else null */
+	public record RulePreview(long bookingsKept, long productsAffected, Example example) {
+	}
+
+	public record Example(UUID productId, String productName, BigDecimal price, BigDecimal raisedPrice) {
+	}
+
+	/** POST body (also the preview). */
+	public record RuleInput(String kind, String scope, UUID scopeId, String from, String to, PriceChange priceChange,
+			String reason) {
+	}
+
+}

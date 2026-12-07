@@ -76,11 +76,15 @@ public final class BookingResponse {
 			String currency, String status, String paymentStatus,
 			boolean paidBySystem, String source, Ref createdBy, Ref brand, Ref channel, FleetRef assignedTo,
 			Instant assignedAt, String internalNote, CancelInfo cancel, boolean seen, boolean locked, Instant lockedAt,
-			boolean toCheck, Instant updatedAt, Ref updatedBy, String cardText, List<HistoryEntry> history) {
+			boolean toCheck, Instant updatedAt, Ref updatedBy, String cardText, List<String> warnings,
+			List<HistoryEntry> history) {
 	}
 
-	/** @param problems the reasons a save would give; empty = it can be saved */
-	public record Quote(boolean ok, List<String> problems, Price price, int seats, SeatsThatDay seatsThatDay,
+	/**
+	 * @param problems the reasons a save would give; empty = it can be saved
+	 * @param warnings allowed, but show them (e.g. brand_stopped)
+	 */
+	public record Quote(boolean ok, List<String> problems, List<String> warnings, Price price, int seats, SeatsThatDay seatsThatDay,
 			int seatsLeft, boolean dayOpen) {
 	}
 
