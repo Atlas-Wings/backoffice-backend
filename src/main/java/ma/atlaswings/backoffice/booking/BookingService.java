@@ -1,0 +1,1293 @@
+package ma.atlaswings.backoffice.booking;
+
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+import java.security.SecureRandom;
+import java.sql.Date;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Timestamp;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.UUID;
+import java.util.regex.Pattern;
+
+import ma.atlaswings.backoffice.audit.AuditAction;
+import ma.atlaswings.backoffice.audit.AuditLog;
+import ma.atlaswings.backoffice.booking.BookingPricing.ExtraLine;
+import ma.atlaswings.backoffice.booking.BookingPricing.PeopleLine;
+import ma.atlaswings.backoffice.booking.BookingResponse.Assignment;
+import ma.atlaswings.backoffice.booking.BookingResponse.Booking;
+import ma.atlaswings.backoffice.booking.BookingResponse.CancelInfo;
+import ma.atlaswings.backoffice.booking.BookingResponse.Customer;
+import ma.atlaswings.backoffice.booking.BookingResponse.FleetMember;
+import ma.atlaswings.backoffice.booking.BookingResponse.FleetRef;
+import ma.atlaswings.backoffice.booking.BookingResponse.HistoryEntry;
+import ma.atlaswings.backoffice.booking.BookingResponse.PeopleCount;
+import ma.atlaswings.backoffice.booking.BookingResponse.Previous;
+import ma.atlaswings.backoffice.booking.BookingResponse.Price;
+import ma.atlaswings.backoffice.booking.BookingResponse.ProductDetails;
+import ma.atlaswings.backoffice.booking.BookingResponse.ProductRef;
+import ma.atlaswings.backoffice.booking.BookingResponse.Quote;
+import ma.atlaswings.backoffice.booking.BookingResponse.Ref;
+import ma.atlaswings.backoffice.booking.BookingResponse.Row;
+import ma.atlaswings.backoffice.booking.BookingResponse.SeatsThatDay;
+import ma.atlaswings.backoffice.booking.BookingResponse.Trip;
+import ma.atlaswings.backoffice.booking.BookingResponse.TripRef;
+import ma.atlaswings.backoffice.common.ApiException;
+import ma.atlaswings.backoffice.common.Emails;
+import ma.atlaswings.backoffice.common.PhoneNumbers;
+import ma.atlaswings.backoffice.configuration.FormSettingsService;
+import ma.atlaswings.backoffice.product.ProductCalendarService;
+import ma.atlaswings.backoffice.product.ProductCalendarService.ProductDay;
+import ma.atlaswings.backoffice.product.ProductRequest;
+import ma.atlaswings.backoffice.product.ProductRequest.Extra;
+import ma.atlaswings.backoffice.product.ProductRequest.Option;
+import ma.atlaswings.backoffice.product.ProductRequest.Payment;
+import ma.atlaswings.backoffice.product.ProductRequest.PeopleType;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+/**
+ * Module 4, Bookings (BKG-01..12, 22..31). OWNER and MANAGER manage every booking; a FLEET user
+ * only reads the trips assigned to it ({@link #trips}). Every change is in the action log,
+ * category OPERATIONS, target BOOKING. Prices are a snapshot: they change only when the date,
+ * the option or the people change (owner rule).
+ */
+@Service
+public class BookingService {
+
+	static final String TARGET = "BOOKING";
+
+	static final String CURRENCY = "EUR";
+
+	static final List<String> STATUSES = List.of("NEW", "CONFIRMED", "ASSIGNED", "DONE", "CANCELLED");
+
+	static final List<String> PAYMENT_STATUSES = List.of("UNPAID", "DEPOSIT_PAID", "FULLY_PAID");
+
+	public static final List<String> CANCEL_REASONS = List.of("customer_request", "no_show", "weather",
+			"vehicle_problem", "duplicate", "other");
+
+	/** BKG-05: no 0/O or 1/I. */
+	static final String REFERENCE_LETTERS = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
+
+	private static final int PAGE_SIZE_MAX = 100;
+
+	private static final Pattern TIME = Pattern.compile("^([01][0-9]|2[0-3]):[0-5][0-9]$");
+
+	private static final Pattern EMAIL = Pattern.compile("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$");
+
+	private static final DateTimeFormatter CARD_DATE = DateTimeFormatter.ofPattern("EEE d MMM yyyy", Locale.ENGLISH);
+
+	private static final Map<String, String> SORTS = Map.of("-createdAt", "b.created_at DESC, b.id", "createdAt",
+			"b.created_at ASC, b.id", "tripDate", "b.trip_date ASC, b.start_time ASC, b.id", "-tripDate",
+			"b.trip_date DESC, b.start_time DESC, b.id");
+
+	private static final TypeReference<List<PeopleLine>> PEOPLE = new TypeReference<>() {
+	};
+
+	private static final TypeReference<List<ExtraLine>> EXTRAS = new TypeReference<>() {
+	};
+
+	private static final String SELECT = """
+			SELECT b.*, p.name AS product_name, p.category_id AS product_category_id,
+			       coalesce((p.pickup ->> 'available')::boolean, false) AS product_pickup,
+			       (SELECT i.id FROM product_images i WHERE i.product_id = p.id ORDER BY i.position LIMIT 1) AS main_image_id,
+			       vc.name AS vc_name, br.name AS brand_name, ch.name AS channel_name,
+			       ua.display_name AS assigned_name, ua.fleet_type AS assigned_fleet_type, ua.phone AS assigned_phone,
+			       uc.display_name AS created_by_name, uu.display_name AS updated_by_name,
+			       ux.display_name AS cancelled_by_name
+			FROM bookings b
+			JOIN products p ON p.id = b.product_id
+			LEFT JOIN vehicle_classes vc ON vc.id = b.vehicle_class_id
+			LEFT JOIN brands br ON br.id = b.brand_id
+			LEFT JOIN channels ch ON ch.id = b.channel_id
+			LEFT JOIN users ua ON ua.id = b.assigned_to
+			LEFT JOIN users uc ON uc.id = b.created_by
+			LEFT JOIN users uu ON uu.id = b.updated_by
+			LEFT JOIN users ux ON ux.id = b.cancelled_by
+			""";
+
+	private final JdbcTemplate jdbc;
+
+	private final JsonMapper json;
+
+	private final ProductCalendarService calendar;
+
+	private final FormSettingsService formSettings;
+
+	private final AuditLog auditLog;
+
+	private final Clock clock;
+
+	private final ZoneId zone;
+
+	private final SecureRandom random = new SecureRandom();
+
+	public BookingService(JdbcTemplate jdbc, JsonMapper json, ProductCalendarService calendar,
+			FormSettingsService formSettings, AuditLog auditLog, Clock clock,
+			@Value("${app.time-zone}") String timeZone) {
+		this.jdbc = jdbc;
+		this.json = json;
+		this.calendar = calendar;
+		this.formSettings = formSettings;
+		this.auditLog = auditLog;
+		this.clock = clock;
+		this.zone = ZoneId.of(timeZone);
+	}
+
+	// ---------------------------------------------------------------- list and details
+
+	/**
+	 * BKG-04, 06, 07: newest first by default.
+	 * @throws ApiException 400 invalid_filter
+	 */
+	@Transactional(readOnly = true)
+	public BookingResponse.Page list(Filters f) {
+		LocalDate today = today();
+		List<String> reasons = new ArrayList<>();
+		int page = (f.page() != null) ? f.page() : 0;
+		int size = (f.size() != null) ? f.size() : 25;
+		if (page < 0) {
+			reasons.add("page: 0 or more");
+		}
+		if (size < 1 || size > PAGE_SIZE_MAX) {
+			reasons.add("size: 1 to " + PAGE_SIZE_MAX);
+		}
+		String sort = (f.sort() == null || f.sort().isBlank()) ? "-createdAt" : f.sort().strip();
+		if (!SORTS.containsKey(sort)) {
+			reasons.add("sort: -createdAt, createdAt, tripDate or -tripDate");
+		}
+		String status = upper(f.status());
+		if (status != null && !STATUSES.contains(status)) {
+			reasons.add("status: one of " + String.join(", ", STATUSES));
+		}
+		String payment = upper(f.paymentStatus());
+		if (payment != null && !PAYMENT_STATUSES.contains(payment)) {
+			reasons.add("paymentStatus: one of " + String.join(", ", PAYMENT_STATUSES));
+		}
+		LocalDate from = date(f.from(), "from", reasons);
+		LocalDate to = date(f.to(), "to", reasons);
+		UUID assignedTo = null;
+		boolean unassigned = "none".equalsIgnoreCase(blankToNull(f.assignedTo()));
+		if (!unassigned && blankToNull(f.assignedTo()) != null) {
+			try {
+				assignedTo = UUID.fromString(f.assignedTo().strip());
+			}
+			catch (IllegalArgumentException ex) {
+				reasons.add("assignedTo: a user id or none");
+			}
+		}
+		if (!reasons.isEmpty()) {
+			throw ApiException.badRequest("invalid_filter", "The filters are not valid", reasons);
+		}
+
+		StringBuilder where = new StringBuilder(" WHERE true");
+		List<Object> args = new ArrayList<>();
+		String search = blankToNull(f.search());
+		if (search != null) {
+			String like = "%" + search.strip().toLowerCase(Locale.ROOT).replace("\\", "\\\\").replace("%", "\\%")
+				.replace("_", "\\_") + "%";
+			String digits = search.replaceAll("[^0-9]", "");
+			where.append(" AND (lower(b.reference) LIKE ? OR lower(b.customer_name) LIKE ? OR lower(coalesce(")
+				.append("b.customer_email, '')) LIKE ?");
+			args.add(like);
+			args.add(like);
+			args.add(like);
+			if (digits.length() >= 3) {
+				where.append(" OR b.customer_phone LIKE ?");
+				args.add("%" + digits + "%");
+			}
+			where.append(")");
+		}
+		if (payment != null) {
+			where.append(" AND b.payment_status = ?");
+			args.add(payment);
+		}
+		if (from != null) {
+			where.append(" AND b.trip_date >= ?");
+			args.add(Date.valueOf(from));
+		}
+		if (to != null) {
+			where.append(" AND b.trip_date <= ?");
+			args.add(Date.valueOf(to));
+		}
+		if (f.productId() != null) {
+			where.append(" AND b.product_id = ?");
+			args.add(f.productId());
+		}
+		if (f.categoryId() != null) {
+			where.append(" AND p.category_id IN").append("""
+					 (WITH RECURSIVE tree AS (SELECT id, 0 AS depth FROM categories WHERE id = ?
+					 UNION ALL SELECT c.id, tree.depth + 1 FROM categories c JOIN tree ON c.parent_id = tree.id
+					 WHERE tree.depth < 20) SELECT id FROM tree)""");
+			args.add(f.categoryId());
+		}
+		if (f.brandId() != null) {
+			where.append(" AND b.brand_id = ?");
+			args.add(f.brandId());
+		}
+		if (f.channelId() != null) {
+			where.append(" AND b.channel_id = ?");
+			args.add(f.channelId());
+		}
+		if (unassigned) {
+			where.append(" AND b.assigned_to IS NULL");
+		}
+		else if (assignedTo != null) {
+			where.append(" AND b.assigned_to = ?");
+			args.add(assignedTo);
+		}
+
+		// The tab counts: every filter except the status ones.
+		Map<String, Long> counts = new LinkedHashMap<>();
+		counts.put("all", 0L);
+		STATUSES.forEach((s) -> counts.put(s, 0L));
+		List<Object> countArgs = new ArrayList<>(args);
+		countArgs.add(Date.valueOf(today));
+		this.jdbc.query("SELECT b.status, count(*) AS n, count(*) FILTER (WHERE b.status = 'NEW' AND b.trip_date < ?) AS c"
+				+ " FROM bookings b JOIN products p ON p.id = b.product_id" + where + " GROUP BY b.status",
+				(rs) -> {
+					counts.put(rs.getString("status"), rs.getLong("n"));
+					counts.merge("all", rs.getLong("n"), Long::sum);
+					counts.merge("toCheck", rs.getLong("c"), Long::sum);
+				}, reorder(countArgs));
+		counts.putIfAbsent("toCheck", 0L);
+
+		if (status != null) {
+			where.append(" AND b.status = ?");
+			args.add(status);
+		}
+		if (Boolean.TRUE.equals(f.toCheck())) {
+			where.append(" AND b.status = 'NEW' AND b.trip_date < ?");
+			args.add(Date.valueOf(today));
+		}
+		Long total = this.jdbc.queryForObject(
+				"SELECT count(*) FROM bookings b JOIN products p ON p.id = b.product_id" + where, Long.class,
+				args.toArray());
+		List<Object> pageArgs = new ArrayList<>(args);
+		pageArgs.add(size);
+		pageArgs.add((long) page * size);
+		List<Row> rows = this.jdbc.query(SELECT + where + " ORDER BY " + SORTS.get(sort) + " LIMIT ? OFFSET ?",
+				this::stored, pageArgs.toArray())
+			.stream()
+			.map((s) -> row(s, today))
+			.toList();
+		long totalItems = (total != null) ? total : 0;
+		return new BookingResponse.Page(rows, page, size, totalItems, (int) ((totalItems + size - 1) / size), counts);
+	}
+
+	/** The count query puts the "today" argument first (it is in the SELECT list). */
+	private static Object[] reorder(List<Object> args) {
+		List<Object> ordered = new ArrayList<>();
+		ordered.add(args.get(args.size() - 1));
+		ordered.addAll(args.subList(0, args.size() - 1));
+		return ordered.toArray();
+	}
+
+	/**
+	 * BKG-08: the details, with the history. Opening it marks it as seen.
+	 * @throws ApiException 404 booking_not_found
+	 */
+	@Transactional
+	public Booking get(UUID id) {
+		this.jdbc.update("UPDATE bookings SET seen_at = ? WHERE id = ? AND seen_at IS NULL", now(), id);
+		return details(load(id));
+	}
+
+	// ---------------------------------------------------------------- create, edit, quote
+
+	/**
+	 * The live price and the seats check of a draft (the New / Edit page). Never saves.
+	 * @param bookingId the booking being edited (its own seats are not counted), or null
+	 */
+	@Transactional(readOnly = true)
+	public Quote quote(BookingInput in, UUID bookingId) {
+		Stored existing = (bookingId != null) ? load(bookingId) : null;
+		Draft d = build(in, existing, true);
+		List<String> problems = new ArrayList<>(d.reasons);
+		if (d.seatProblem != null) {
+			problems.add(d.seatProblem);
+		}
+		Price price = (d.people != null)
+				? new Price(d.people, d.extras, d.total, d.depositDue, BigDecimal.ZERO.setScale(2), d.total,
+						d.paymentRule)
+				: null;
+		return new Quote(problems.isEmpty(), problems, price, d.seats,
+				(d.day != null) ? new SeatsThatDay(d.taken, d.day.seatsLimit()) : null,
+				(d.day != null) ? Math.max(0, d.day.seatsLimit() - d.taken) : 0, d.day != null && d.day.open());
+	}
+
+	/**
+	 * BKG-26..28: a booking added by hand, with the same rules as the form. CONFIRMED by default.
+	 * @throws ApiException 400 invalid_booking, 404 product_not_found, 409 not_enough_seats
+	 */
+	@Transactional
+	public Booking create(UUID actorId, BookingInput in) {
+		Draft d = build(in, null, false);
+		d.throwIfInvalid();
+		UUID id = UUID.randomUUID();
+		Timestamp now = now();
+		this.jdbc.update("""
+				INSERT INTO bookings (id, reference, product_id, option_id, option_name, trip_date, start_time, status,
+				       payment_status, people, people_count, seats, extras, payment_rule, total, deposit_due, amount_paid,
+				       pickup_address, flight, customer_name, customer_phone, customer_email, source, brand_id,
+				       channel_id, internal_note, seen_at, created_at, created_by, updated_at, updated_by)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'UNPAID', ?::jsonb, ?, ?, ?::jsonb, ?::jsonb, ?, ?, 0, ?, ?, ?, ?, ?,
+				        'MANUAL', ?, ?, ?, ?, ?, ?, ?, ?)""", id, newReference(), d.productId, d.option.id(),
+				d.option.name(), Date.valueOf(d.tripDate), d.startTime, d.status, write(d.people), d.peopleCount,
+				d.seats, write(d.extras), write(d.paymentRule), d.total, d.depositDue, d.pickupAddress, d.flight,
+				d.customerName, d.customerPhone, d.customerEmail, d.brandId, d.channelId, d.internalNote, now, now,
+				actorId, now, actorId);
+		Stored created = load(id);
+		this.auditLog.record(AuditAction.BOOKING_CREATED, actorId, TARGET, id, null, view(created));
+		return details(created);
+	}
+
+	/**
+	 * BKG-10..12: edit until locked. The status is not changed here.
+	 * @throws ApiException 400 invalid_booking, 404, 409 booking_locked / invalid_status / not_enough_seats
+	 */
+	@Transactional
+	public Booking update(UUID actorId, UUID id, BookingInput in) {
+		Stored before = loadForUpdate(id);
+		writable(before);
+		if ("CANCELLED".equals(before.status())) {
+			throw invalidStatus("A cancelled booking can't be edited.");
+		}
+		Draft d = build(in, before, false);
+		d.throwIfInvalid();
+		this.jdbc.update("""
+				UPDATE bookings SET product_id = ?, option_id = ?, option_name = ?, trip_date = ?, start_time = ?,
+				       people = ?::jsonb, people_count = ?, seats = ?, extras = ?::jsonb, payment_rule = ?::jsonb,
+				       total = ?, deposit_due = ?, amount_paid = least(amount_paid, ?), pickup_address = ?, flight = ?,
+				       customer_name = ?, customer_phone = ?, customer_email = ?, brand_id = ?, channel_id = ?,
+				       internal_note = ?
+				WHERE id = ?""", d.productId, d.option.id(), d.option.name(), Date.valueOf(d.tripDate), d.startTime,
+				write(d.people), d.peopleCount, d.seats, write(d.extras), write(d.paymentRule), d.total, d.depositDue,
+				d.total, d.pickupAddress, d.flight, d.customerName, d.customerPhone, d.customerEmail, d.brandId,
+				d.channelId, d.internalNote, id);
+		return logChange(actorId, AuditAction.BOOKING_UPDATED, before);
+	}
+
+	// ---------------------------------------------------------------- statuses and payment
+
+	/** NEW → CONFIRMED. */
+	@Transactional
+	public Booking confirm(UUID actorId, UUID id) {
+		Stored before = loadForUpdate(id);
+		writable(before);
+		if (!"NEW".equals(before.status())) {
+			throw invalidStatus("Only a New booking can be confirmed.");
+		}
+		setStatus(id, "CONFIRMED");
+		return logChange(actorId, AuditAction.BOOKING_CONFIRMED, before);
+	}
+
+	/** CONFIRMED / ASSIGNED → DONE, from the trip day. */
+	@Transactional
+	public Booking done(UUID actorId, UUID id) {
+		Stored before = loadForUpdate(id);
+		writable(before);
+		if (!"CONFIRMED".equals(before.status()) && !"ASSIGNED".equals(before.status())) {
+			throw invalidStatus("Only a Confirmed or Assigned booking can be done.");
+		}
+		if (before.tripDate().isAfter(today())) {
+			throw invalidStatus("A booking is done only from its trip date.");
+		}
+		setStatus(id, "DONE");
+		return logChange(actorId, AuditAction.BOOKING_DONE, before);
+	}
+
+	/**
+	 * NEW / CONFIRMED / ASSIGNED → CANCELLED. The seats go back; nothing is sent to the customer.
+	 * @throws ApiException 400 invalid_cancel
+	 */
+	@Transactional
+	public Booking cancel(UUID actorId, UUID id, BookingInput.Cancel body) {
+		Stored before = loadForUpdate(id);
+		writable(before);
+		if (!List.of("NEW", "CONFIRMED", "ASSIGNED").contains(before.status())) {
+			throw invalidStatus("Only a New, Confirmed or Assigned booking can be cancelled.");
+		}
+		List<String> reasons = new ArrayList<>();
+		String reason = (body != null) ? blankToNull(body.reason()) : null;
+		String note = (body != null) ? blankToNull(body.note()) : null;
+		if (reason == null || !CANCEL_REASONS.contains(reason.strip())) {
+			reasons.add("reason: one of " + String.join(", ", CANCEL_REASONS));
+		}
+		if (note != null && note.strip().length() > 500) {
+			reasons.add("note: 500 characters at most");
+		}
+		if ("other".equals(reason) && note == null) {
+			reasons.add("note: required when the reason is other");
+		}
+		if (!reasons.isEmpty()) {
+			throw ApiException.badRequest("invalid_cancel", "The booking can't be cancelled", reasons);
+		}
+		this.jdbc.update("""
+				UPDATE bookings SET status = 'CANCELLED', cancel_reason = ?, cancel_note = ?, cancelled_at = ?,
+				       cancelled_by = ? WHERE id = ?""", reason.strip(), (note != null) ? note.strip() : null, now(),
+				actorId, id);
+		return logChange(actorId, AuditAction.BOOKING_CANCELLED, before);
+	}
+
+	/**
+	 * Payment status set by hand (no payment provider in v1).
+	 * @throws ApiException 400 invalid_payment
+	 */
+	@Transactional
+	public Booking payment(UUID actorId, UUID id, BookingInput.PaymentChange body) {
+		Stored before = loadForUpdate(id);
+		writable(before);
+		String status = (body != null) ? upper(body.paymentStatus()) : null;
+		if (status == null || !PAYMENT_STATUSES.contains(status)) {
+			throw ApiException.badRequest("invalid_payment", "The payment is not valid",
+					List.of("paymentStatus: one of " + String.join(", ", PAYMENT_STATUSES)));
+		}
+		BigDecimal amount = body.amountPaid();
+		if (amount == null) {
+			amount = switch (status) {
+				case "UNPAID" -> BigDecimal.ZERO;
+				case "DEPOSIT_PAID" -> before.depositDue();
+				default -> before.total();
+			};
+		}
+		if (amount.signum() < 0 || amount.compareTo(before.total()) > 0 || amount.stripTrailingZeros().scale() > 2) {
+			throw ApiException.badRequest("invalid_payment", "The payment is not valid",
+					List.of("amountPaid: 0 to " + before.total().toPlainString() + " EUR, 2 decimals at most"));
+		}
+		this.jdbc.update(
+				"UPDATE bookings SET payment_status = ?, amount_paid = ?, paid_by_system = false WHERE id = ?",
+				status, amount.setScale(2, RoundingMode.HALF_UP), id);
+		return logChange(actorId, AuditAction.BOOKING_PAYMENT_CHANGED, before);
+	}
+
+	// ---------------------------------------------------------------- assignment
+
+	/** The Assign dialog: every active FLEET user and its trips that day. */
+	@Transactional(readOnly = true)
+	public List<FleetMember> fleet(String date) {
+		List<String> reasons = new ArrayList<>();
+		LocalDate day = date(date, "date", reasons);
+		if (day == null) {
+			reasons.add("date: required");
+		}
+		if (!reasons.isEmpty()) {
+			throw ApiException.badRequest("invalid_filter", "The date is not valid", reasons);
+		}
+		return this.jdbc.query("""
+				SELECT id, display_name, fleet_type, phone FROM users
+				WHERE role = 'FLEET' AND enabled AND activated_at IS NOT NULL
+				ORDER BY lower(display_name), id""", (rs, n) -> {
+			UUID userId = rs.getObject("id", UUID.class);
+			return new FleetMember(userId, rs.getString("display_name"), rs.getString("fleet_type"),
+					rs.getString("phone"), tripsThatDay(userId, day, null));
+		});
+	}
+
+	/**
+	 * BKG-22..25: assign or reassign to a FLEET user (a driver or a car). Busy that day is
+	 * allowed (the answer says so). WhatsApp = links the user opens (no API, owner).
+	 * @throws ApiException 400 invalid_assignment, 409 booking_locked / invalid_status
+	 */
+	@Transactional
+	public Assignment assign(UUID actorId, UUID id, BookingInput.Assign body) {
+		Stored before = loadForUpdate(id);
+		writable(before);
+		if (!List.of("NEW", "CONFIRMED", "ASSIGNED").contains(before.status())) {
+			throw invalidStatus("Only a New, Confirmed or Assigned booking can be assigned.");
+		}
+		List<String> reasons = new ArrayList<>();
+		UUID userId = (body != null) ? body.userId() : null;
+		if (userId == null || count("""
+				SELECT count(*) FROM users WHERE id = ? AND role = 'FLEET' AND enabled AND activated_at IS NOT NULL""",
+				userId) == 0) {
+			reasons.add("userId: an active driver or car");
+		}
+		UUID vehicleClassId = (body != null) ? body.vehicleClassId() : null;
+		if (vehicleClassId != null
+				&& count("SELECT count(*) FROM vehicle_classes WHERE id = ? AND active", vehicleClassId) == 0) {
+			reasons.add("vehicleClassId: an active vehicle class");
+		}
+		if (!reasons.isEmpty()) {
+			throw ApiException.badRequest("invalid_assignment", "The booking can't be assigned", reasons);
+		}
+		boolean reassign = before.assignedTo() != null && !before.assignedTo().equals(userId);
+		boolean newUser = !userId.equals(before.assignedTo());
+		this.jdbc.update("""
+				UPDATE bookings SET status = 'ASSIGNED', assigned_to = ?, assigned_at = ?, vehicle_class_id = ?
+				WHERE id = ?""", userId, newUser ? now() : Timestamp.from(before.assignedAt()), vehicleClassId, id);
+		Booking booking = logChange(actorId, AuditAction.BOOKING_ASSIGNED, before);
+		Stored after = load(id);
+		List<TripRef> busy = tripsThatDay(userId, after.tripDate(), id);
+		Previous previous = null;
+		if (reassign) {
+			String text = "Hello " + before.assignedName() + ", the trip " + before.reference() + " on "
+					+ CARD_DATE.format(before.tripDate()) + " at " + before.startTime()
+					+ " is no longer yours. Thank you.";
+			previous = new Previous(before.assignedTo(), before.assignedName(), before.assignedPhone(),
+					whatsappUrl(before.assignedPhone(), text));
+		}
+		return new Assignment(booking, !busy.isEmpty(), busy, whatsappUrl(after.assignedPhone(), cardText(after)),
+				previous);
+	}
+
+	/** ASSIGNED → CONFIRMED, nobody assigned. */
+	@Transactional
+	public Booking unassign(UUID actorId, UUID id) {
+		Stored before = loadForUpdate(id);
+		writable(before);
+		if (!"ASSIGNED".equals(before.status())) {
+			throw invalidStatus("Only an Assigned booking can be unassigned.");
+		}
+		this.jdbc.update("""
+				UPDATE bookings SET status = 'CONFIRMED', assigned_to = NULL, assigned_at = NULL WHERE id = ?""", id);
+		return logChange(actorId, AuditAction.BOOKING_UNASSIGNED, before);
+	}
+
+	// ---------------------------------------------------------------- fleet: my trips
+
+	/**
+	 * BKG-02, 25: only the caller's trips. next = from today (ASSIGNED, soonest first); past =
+	 * before today (ASSIGNED or DONE, newest first, 100 at most).
+	 */
+	@Transactional(readOnly = true)
+	public List<Trip> trips(UUID userId, String when) {
+		boolean past = "past".equalsIgnoreCase(blankToNull(when));
+		if (!past && blankToNull(when) != null && !"next".equalsIgnoreCase(when.strip())) {
+			throw ApiException.badRequest("invalid_filter", "The filter is not valid", List.of("when: next or past"));
+		}
+		String sql = past
+				? " WHERE b.assigned_to = ? AND b.status IN ('ASSIGNED', 'DONE') AND b.trip_date < ?"
+						+ " ORDER BY b.trip_date DESC, b.start_time DESC LIMIT 100"
+				: " WHERE b.assigned_to = ? AND b.status = 'ASSIGNED' AND b.trip_date >= ?"
+						+ " ORDER BY b.trip_date, b.start_time";
+		return this.jdbc.query(SELECT + sql, this::stored, userId, Date.valueOf(today()))
+			.stream()
+			.map(this::trip)
+			.toList();
+	}
+
+	/** @throws ApiException 403 not_your_trip (also when it does not exist) */
+	@Transactional(readOnly = true)
+	public Trip trip(UUID userId, UUID id) {
+		List<Stored> found = this.jdbc.query(SELECT + """
+				 WHERE b.id = ? AND b.assigned_to = ? AND b.status IN ('ASSIGNED', 'DONE')""", this::stored, id,
+				userId);
+		if (found.isEmpty()) {
+			throw new ApiException(HttpStatus.FORBIDDEN, "not_your_trip", "This trip is not assigned to you");
+		}
+		return trip(found.get(0));
+	}
+
+	// ---------------------------------------------------------------- lock (BKG-29..31)
+
+	/**
+	 * Locks the bookings whose trip date is before today (and not NEW): CONFIRMED / ASSIGNED →
+	 * DONE, and not Fully paid → Fully paid by the system. Cancelled ones are only locked. NEW ones
+	 * stay open ("to check", owner). Run every night and at start-up.
+	 * @return how many were locked
+	 */
+	@Transactional
+	public int lockPast() {
+		LocalDate today = today();
+		List<UUID> ids = this.jdbc.queryForList("""
+				SELECT id FROM bookings WHERE locked_at IS NULL AND status <> 'NEW' AND trip_date < ?
+				ORDER BY trip_date, id FOR UPDATE SKIP LOCKED""", UUID.class, Date.valueOf(today));
+		Timestamp now = now();
+		for (UUID id : ids) {
+			Stored before = load(id);
+			boolean cancelled = "CANCELLED".equals(before.status());
+			String status = ("CONFIRMED".equals(before.status()) || "ASSIGNED".equals(before.status())) ? "DONE"
+					: before.status();
+			boolean pay = !cancelled && !"FULLY_PAID".equals(before.paymentStatus());
+			this.jdbc.update("""
+					UPDATE bookings SET locked_at = ?, status = ?, payment_status = ?, amount_paid = ?,
+					       paid_by_system = ? WHERE id = ?""", now, status,
+					pay ? "FULLY_PAID" : before.paymentStatus(), pay ? before.total() : before.amountPaid(),
+					pay || before.paidBySystem(), id);
+			Stored after = load(id);
+			Map<String, Object> old = new LinkedHashMap<>();
+			Map<String, Object> next = new LinkedHashMap<>();
+			old.put("locked", false);
+			next.put("locked", true);
+			diff(view(before), view(after), old, next);
+			this.auditLog.record(AuditAction.BOOKING_LOCKED, null, TARGET, id, old, next);
+		}
+		return ids.size();
+	}
+
+	// ---------------------------------------------------------------- the rules
+
+	private Draft build(BookingInput in, Stored existing, boolean quote) {
+		Draft d = new Draft();
+		LocalDate today = today();
+		if (in == null) {
+			d.reasons.add("body: required");
+			return d;
+		}
+		if (in.productId() == null) {
+			d.reasons.add("productId: required");
+		}
+		LocalDate date = null;
+		if (blankToNull(in.tripDate()) == null) {
+			d.reasons.add("tripDate: required");
+		}
+		else {
+			date = date(in.tripDate(), "tripDate", d.reasons);
+		}
+		String startTime = blankToNull(in.startTime());
+		if (startTime == null || !TIME.matcher(startTime.strip()).matches()) {
+			d.reasons.add("startTime: HH:mm");
+			startTime = null;
+		}
+		else {
+			startTime = startTime.strip();
+		}
+		if (!quote) {
+			// A quote prices a draft: the customer may still be empty (contract).
+			customer(in.customer(), d);
+		}
+		d.pickupAddress = text(in.pickupAddress(), "pickupAddress", 200, d.reasons);
+		d.flight = text(in.flight(), "flight", 40, d.reasons);
+		d.internalNote = text(in.internalNote(), "internalNote", 2000, d.reasons);
+		if (in.brandId() != null && count("SELECT count(*) FROM brands WHERE id = ?", in.brandId()) == 0) {
+			d.reasons.add("brandId: unknown brand");
+		}
+		if (in.channelId() != null && count("SELECT count(*) FROM channels WHERE id = ?", in.channelId()) == 0) {
+			d.reasons.add("channelId: unknown channel");
+		}
+		d.brandId = in.brandId();
+		d.channelId = in.channelId();
+		if (existing == null) {
+			String status = upper(in.status());
+			if (status != null && !"CONFIRMED".equals(status) && !"NEW".equals(status)) {
+				d.reasons.add("status: CONFIRMED or NEW");
+			}
+			d.status = (status != null) ? status : "CONFIRMED";
+		}
+		if (in.productId() == null || date == null) {
+			return d;
+		}
+
+		if (!quote) {
+			this.calendar.lockProduct(in.productId());
+		}
+		ProductDay day = this.calendar.productDay(in.productId(), date);
+		ProductRequest product = day.product();
+		d.day = day;
+		d.productId = in.productId();
+		d.tripDate = date;
+		d.startTime = startTime;
+		boolean productChanged = existing == null || !existing.productId().equals(in.productId());
+		boolean dateChanged = productChanged || !existing.tripDate().equals(date);
+		if (productChanged && !Boolean.TRUE.equals(product.active())) {
+			d.reasons.add("productId: this product is turned off");
+		}
+		if (dateChanged) {
+			if (date.isBefore(today)) {
+				d.reasons.add("tripDate: in the past");
+			}
+			else if (!day.open()) {
+				d.reasons.add("tripDate: this day is closed");
+			}
+		}
+		Option option = product.options()
+			.stream()
+			.filter((o) -> o.id() != null && o.id().equals(in.optionId()))
+			.findFirst()
+			.orElse(null);
+		if (option == null) {
+			d.reasons.add("optionId: not an option of this product");
+		}
+		else if (startTime != null && !option.startTimes().contains(startTime)) {
+			d.reasons.add("startTime: not a start time of this option");
+		}
+		d.option = option;
+
+		// People per type (PRD-14, 34).
+		Map<String, Integer> counts = new LinkedHashMap<>();
+		Map<String, Integer> given = (in.people() != null) ? in.people() : Map.of();
+		for (Map.Entry<String, Integer> entry : given.entrySet()) {
+			PeopleType type = enabledType(product, entry.getKey());
+			if (type == null) {
+				d.reasons.add("people." + entry.getKey() + ": not a people type of this product");
+			}
+			else if (entry.getValue() == null || entry.getValue() < 0 || entry.getValue() > 500) {
+				d.reasons.add("people." + entry.getKey() + ": 0 to 500");
+			}
+			else if (entry.getValue() > 0) {
+				counts.put(entry.getKey(), entry.getValue());
+			}
+		}
+		for (PeopleType type : product.peopleTypes()) {
+			if (!Boolean.TRUE.equals(type.enabled())) {
+				continue;
+			}
+			int count = counts.getOrDefault(type.code(), 0);
+			int min = (type.minCount() != null) ? type.minCount() : 0;
+			if (count < min) {
+				d.reasons.add("people." + type.code() + ": at least " + min);
+			}
+			if (type.maxCount() != null && count > type.maxCount()) {
+				d.reasons.add("people." + type.code() + ": at most " + type.maxCount());
+			}
+		}
+		int peopleCount = counts.values().stream().mapToInt(Integer::intValue).sum();
+		if (peopleCount < 1) {
+			d.reasons.add("people: at least 1 person");
+		}
+
+		// Extras (PRD-28..31).
+		List<BookingInput.ExtraChoice> chosen = (in.extras() != null) ? in.extras() : List.of();
+		Set<UUID> seen = new HashSet<>();
+		List<Extra> productExtras = (product.extras() != null) ? product.extras() : List.of();
+		for (int i = 0; i < chosen.size(); i++) {
+			BookingInput.ExtraChoice choice = chosen.get(i);
+			Extra extra = (choice != null && choice.id() != null) ? productExtras.stream()
+				.filter((e) -> choice.id().equals(e.id()))
+				.findFirst()
+				.orElse(null) : null;
+			if (extra == null) {
+				d.reasons.add("extras[" + i + "].id: not an extra of this product");
+				continue;
+			}
+			if (!seen.add(extra.id())) {
+				d.reasons.add("extras[" + i + "].id: chosen twice");
+			}
+			Integer quantity = choice.quantity();
+			if ("perGroup".equals(extra.pricing())) {
+				if (quantity != null && (quantity < 1 || quantity > 20)) {
+					d.reasons.add("extras[" + i + "].quantity: 1 to 20");
+				}
+			}
+			else if (quantity != null && quantity != 1) {
+				d.reasons.add("extras[" + i + "].quantity: 1 for a per person extra");
+			}
+		}
+		boolean pickup = product.pickup() != null && Boolean.TRUE.equals(product.pickup().available());
+		if (!pickup) {
+			d.pickupAddress = null;
+		}
+		if (!d.reasons.isEmpty() || option == null) {
+			return d;
+		}
+
+		// The price: a snapshot, calculated again only when the trip changes (owner rule).
+		boolean tripChanged = existing == null || dateChanged || !existing.optionId().equals(option.id())
+				|| !counts.equals(existing.counts());
+		boolean extrasChanged = existing == null || !sameExtras(existing.extras(), chosen);
+		d.people = tripChanged ? BookingPricing.people(option, counts, day::price) : existing.people();
+		d.extras = (tripChanged || extrasChanged) ? BookingPricing.extras(productExtras, chosen, d.people)
+				: existing.extras();
+		d.paymentRule = (existing == null || tripChanged || extrasChanged) ? product.payment()
+				: existing.paymentRule();
+		d.total = BookingPricing.total(d.people, d.extras);
+		d.depositDue = BookingPricing.depositDue(d.paymentRule, d.total);
+		d.peopleCount = peopleCount;
+		d.seats = BookingPricing.seats(d.people, this.formSettings.current().tickets().infantsCountTowardMax());
+		if (d.seats < product.capacity().minPeople()) {
+			d.reasons.add("people: at least " + product.capacity().minPeople() + " people");
+		}
+		if (d.seats > product.capacity().maxPeople()) {
+			d.reasons.add("people: at most " + product.capacity().maxPeople() + " people");
+		}
+
+		// Seats (PRD-36): the other bookings of the day + this one ≤ the seats limit of the day.
+		Long taken = this.jdbc.queryForObject("""
+				SELECT coalesce(sum(seats), 0) FROM bookings WHERE product_id = ? AND trip_date = ?
+				AND status <> 'CANCELLED' AND id <> ?""", Long.class, d.productId, Date.valueOf(date),
+				(existing != null) ? existing.id() : new UUID(0, 0));
+		d.taken = (taken != null) ? taken.intValue() : 0;
+		boolean seatsMatter = existing == null || dateChanged || d.seats > existing.seats();
+		if (seatsMatter && d.taken + d.seats > day.seatsLimit()) {
+			int left = Math.max(0, day.seatsLimit() - d.taken);
+			d.seatProblem = left + " seats left on " + date;
+		}
+		return d;
+	}
+
+	private void customer(BookingInput.Customer customer, Draft d) {
+		String name = (customer != null) ? blankToNull(customer.fullName()) : null;
+		if (name == null || name.strip().length() < 2 || name.strip().length() > 100) {
+			d.reasons.add("customer.fullName: 2 to 100 characters");
+		}
+		else {
+			d.customerName = name.strip();
+		}
+		String phone = (customer != null) ? blankToNull(customer.phone()) : null;
+		d.customerPhone = (phone != null) ? PhoneNumbers.toE164(phone).orElse(null) : null;
+		if (d.customerPhone == null) {
+			d.reasons.add("customer.phone: a valid number with its country code, like +212 650 123456");
+		}
+		String email = (customer != null) ? blankToNull(customer.email()) : null;
+		if (email != null) {
+			email = Emails.normalize(email);
+			if (email.length() > 254 || !EMAIL.matcher(email).matches()) {
+				d.reasons.add("customer.email: a valid email address");
+			}
+			else {
+				d.customerEmail = email;
+			}
+		}
+	}
+
+	private static PeopleType enabledType(ProductRequest product, String code) {
+		return product.peopleTypes()
+			.stream()
+			.filter((t) -> t.code().equals(code) && Boolean.TRUE.equals(t.enabled()))
+			.findFirst()
+			.orElse(null);
+	}
+
+	private static boolean sameExtras(List<ExtraLine> stored, List<BookingInput.ExtraChoice> chosen) {
+		if (stored.size() != chosen.size()) {
+			return false;
+		}
+		for (int i = 0; i < stored.size(); i++) {
+			BookingInput.ExtraChoice choice = chosen.get(i);
+			int quantity = (choice.quantity() != null) ? choice.quantity() : 1;
+			if (!stored.get(i).id().equals(choice.id()) || stored.get(i).quantity() != quantity) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	// ---------------------------------------------------------------- helpers
+
+	private Booking logChange(UUID actorId, AuditAction action, Stored before) {
+		this.jdbc.update("UPDATE bookings SET updated_at = ?, updated_by = ? WHERE id = ?", now(), actorId,
+				before.id());
+		Stored after = load(before.id());
+		Map<String, Object> old = new LinkedHashMap<>();
+		Map<String, Object> next = new LinkedHashMap<>();
+		diff(view(before), view(after), old, next);
+		if (!old.isEmpty() || !next.isEmpty() || action != AuditAction.BOOKING_UPDATED) {
+			this.auditLog.record(action, actorId, TARGET, before.id(), old, next);
+		}
+		return details(after);
+	}
+
+	private static void diff(Map<String, Object> before, Map<String, Object> after, Map<String, Object> old,
+			Map<String, Object> next) {
+		for (String key : after.keySet()) {
+			if (!Objects.equals(before.get(key), after.get(key))) {
+				old.put(key, before.get(key));
+				next.put(key, after.get(key));
+			}
+		}
+	}
+
+	/** The fields of a booking for the action log (old → new). */
+	private static Map<String, Object> view(Stored s) {
+		Map<String, Object> view = new LinkedHashMap<>();
+		view.put("reference", s.reference());
+		view.put("product", s.productName());
+		view.put("option", s.optionName());
+		view.put("tripDate", s.tripDate().toString());
+		view.put("startTime", s.startTime());
+		view.put("people", s.counts());
+		view.put("extras", s.extras().stream().map((e) -> e.name() + " x" + e.quantity()).toList());
+		view.put("total", s.total().toPlainString());
+		view.put("status", s.status());
+		view.put("paymentStatus", s.paymentStatus());
+		view.put("amountPaid", s.amountPaid().toPlainString());
+		view.put("assignedTo", s.assignedName());
+		view.put("vehicleClass", s.vehicleClassName());
+		view.put("customerName", s.customerName());
+		view.put("customerPhone", s.customerPhone());
+		view.put("customerEmail", s.customerEmail());
+		view.put("pickupAddress", s.pickupAddress());
+		view.put("flight", s.flight());
+		view.put("brand", s.brandName());
+		view.put("channel", s.channelName());
+		view.put("internalNote", s.internalNote());
+		view.put("cancelReason", s.cancelReason());
+		view.put("cancelNote", s.cancelNote());
+		return view;
+	}
+
+	private void setStatus(UUID id, String status) {
+		this.jdbc.update("UPDATE bookings SET status = ? WHERE id = ?", status, id);
+	}
+
+	/** @throws ApiException 409 booking_locked */
+	private void writable(Stored s) {
+		if (locked(s, today())) {
+			throw new ApiException(HttpStatus.CONFLICT, "booking_locked",
+					"This booking is locked (the day after the trip). It can't be changed.");
+		}
+	}
+
+	/** Locked: by the job, or due (trip date passed, not NEW) and the job did not run yet. */
+	static boolean locked(Stored s, LocalDate today) {
+		return s.lockedAt() != null || (!"NEW".equals(s.status()) && s.tripDate().isBefore(today));
+	}
+
+	static boolean toCheck(Stored s, LocalDate today) {
+		return "NEW".equals(s.status()) && s.tripDate().isBefore(today);
+	}
+
+	private static ApiException invalidStatus(String message) {
+		return new ApiException(HttpStatus.CONFLICT, "invalid_status", message);
+	}
+
+	/** @throws ApiException 404 booking_not_found */
+	Stored load(UUID id) {
+		List<Stored> found = this.jdbc.query(SELECT + " WHERE b.id = ?", this::stored, id);
+		if (found.isEmpty()) {
+			throw new ApiException(HttpStatus.NOT_FOUND, "booking_not_found", "Booking not found");
+		}
+		return found.get(0);
+	}
+
+	private Stored loadForUpdate(UUID id) {
+		this.jdbc.queryForList("SELECT id FROM bookings WHERE id = ? FOR UPDATE", UUID.class, id);
+		return load(id);
+	}
+
+	private List<TripRef> tripsThatDay(UUID userId, LocalDate day, UUID except) {
+		return this.jdbc.query("""
+				SELECT b.id, b.reference, b.start_time, p.name FROM bookings b JOIN products p ON p.id = b.product_id
+				WHERE b.assigned_to = ? AND b.trip_date = ? AND b.status IN ('ASSIGNED', 'DONE') AND b.id <> ?
+				ORDER BY b.start_time, b.id""",
+				(rs, n) -> new TripRef(rs.getObject("id", UUID.class), rs.getString("reference"),
+						rs.getString("start_time"), rs.getString("name")),
+				userId, Date.valueOf(day), (except != null) ? except : new UUID(0, 0));
+	}
+
+	private String newReference() {
+		for (int attempt = 0; attempt < 20; attempt++) {
+			StringBuilder reference = new StringBuilder("AW-");
+			for (int i = 0; i < 5; i++) {
+				reference.append(REFERENCE_LETTERS.charAt(this.random.nextInt(REFERENCE_LETTERS.length())));
+			}
+			if (count("SELECT count(*) FROM bookings WHERE reference = ?", reference.toString()) == 0) {
+				return reference.toString();
+			}
+		}
+		throw new IllegalStateException("No free booking reference");
+	}
+
+	private Row row(Stored s, LocalDate today) {
+		return new Row(s.id(), s.reference(), s.createdAt(), productRef(s), s.optionName(), s.tripDate(),
+				s.startTime(), s.customerName(), s.customerPhone(), s.peopleCount(), peopleCounts(s), fleetRef(s),
+				s.status(), s.paymentStatus(), s.total(), CURRENCY, s.seenAt() != null, locked(s, today),
+				toCheck(s, today));
+	}
+
+	private Booking details(Stored s) {
+		LocalDate today = today();
+		Long taken = this.jdbc.queryForObject("""
+				SELECT coalesce(sum(seats), 0) FROM bookings WHERE product_id = ? AND trip_date = ?
+				AND status <> 'CANCELLED'""", Long.class, s.productId(), Date.valueOf(s.tripDate()));
+		ProductDay day = this.calendar.productDay(s.productId(), s.tripDate());
+		List<String> path = this.jdbc.queryForList("""
+				WITH RECURSIVE path AS (SELECT id, parent_id, name, 0 AS depth FROM categories WHERE id = ?
+				  UNION ALL SELECT c.id, c.parent_id, c.name, path.depth + 1 FROM categories c
+				  JOIN path ON c.id = path.parent_id WHERE path.depth < 20)
+				SELECT name FROM path ORDER BY depth DESC""", String.class, s.productCategoryId());
+		ProductRef ref = productRef(s);
+		return new Booking(s.id(), s.reference(), s.createdAt(),
+				new ProductDetails(s.productId(), s.productName(), ref.mainImageUrl(), path, s.productPickup()),
+				s.optionId(), s.optionName(), s.tripDate(), s.startTime(), s.peopleCount(), peopleCounts(s),
+				s.seats(), new SeatsThatDay((taken != null) ? taken.intValue() : 0, day.seatsLimit()),
+				s.pickupAddress(), s.flight(), ref(s.vehicleClassId(), s.vehicleClassName()),
+				s.customerName(), s.customerPhone(),
+				new Customer(s.customerName(), s.customerPhone(), s.customerEmail()), price(s), s.total(), CURRENCY,
+				s.status(),
+				s.paymentStatus(), s.paidBySystem(), s.source(), ref(s.createdBy(), s.createdByName()),
+				ref(s.brandId(), s.brandName()), ref(s.channelId(), s.channelName()), fleetRef(s), s.assignedAt(),
+				s.internalNote(),
+				(s.cancelReason() != null) ? new CancelInfo(s.cancelReason(), s.cancelNote(), s.cancelledAt(),
+						ref(s.cancelledBy(), s.cancelledByName())) : null,
+				s.seenAt() != null, locked(s, today), s.lockedAt(), toCheck(s, today), s.updatedAt(),
+				ref(s.updatedBy(), s.updatedByName()), cardText(s), history(s.id()));
+	}
+
+	private Trip trip(Stored s) {
+		return new Trip(s.id(), s.reference(), s.tripDate(), s.startTime(), s.status(), s.productName(),
+				s.optionName(), peopleCounts(s), s.peopleCount(), s.pickupAddress(), s.flight(), s.vehicleClassName(),
+				s.internalNote(), new Customer(s.customerName(), s.customerPhone(), null),
+				s.total().subtract(s.amountPaid()), CURRENCY);
+	}
+
+	private static Price price(Stored s) {
+		return new Price(s.people(), s.extras(), s.total(), s.depositDue(), s.amountPaid(),
+				s.total().subtract(s.amountPaid()), s.paymentRule());
+	}
+
+	private List<HistoryEntry> history(UUID id) {
+		return this.jdbc.query("""
+				SELECT a.created_at, a.action, a.actor_type, a.actor_id, u.display_name, a.old_value::text AS o,
+				       a.new_value::text AS n
+				FROM audit_log a LEFT JOIN users u ON u.id = a.actor_id
+				WHERE a.target_type = ? AND a.target_id = ? ORDER BY a.id DESC""", (rs, n) -> {
+			UUID actor = rs.getObject("actor_id", UUID.class);
+			return new HistoryEntry(rs.getTimestamp("created_at").toInstant(), rs.getString("action"),
+					(actor != null) ? new Ref(actor, rs.getString("display_name")) : null,
+					"SYSTEM".equals(rs.getString("actor_type")), node(rs.getString("o")), node(rs.getString("n")));
+		}, TARGET, id.toString());
+	}
+
+	/** "Copy the booking details" and the WhatsApp card. */
+	static String cardText(Stored s) {
+		StringBuilder card = new StringBuilder();
+		card.append(s.reference()).append(" · ").append(CARD_DATE.format(s.tripDate())).append(" · ")
+			.append(s.startTime()).append('\n');
+		card.append(s.productName()).append(" – ").append(s.optionName()).append('\n');
+		card.append("People: ")
+			.append(String.join(", ", s.people().stream().map((p) -> p.count() + " " + p.label()).toList()))
+			.append('\n');
+		if (!s.extras().isEmpty()) {
+			card.append("Extras: ")
+				.append(String.join(", ",
+						s.extras().stream().map((e) -> (e.quantity() > 1) ? e.name() + " x" + e.quantity() : e.name())
+							.toList()))
+				.append('\n');
+		}
+		if (s.pickupAddress() != null) {
+			card.append("Pickup: ").append(s.pickupAddress()).append('\n');
+		}
+		if (s.flight() != null) {
+			card.append("Flight: ").append(s.flight()).append('\n');
+		}
+		card.append("Customer: ").append(s.customerName()).append(' ').append(s.customerPhone()).append('\n');
+		card.append("Left to pay: ").append(s.total().subtract(s.amountPaid()).toPlainString()).append(' ')
+			.append(CURRENCY);
+		if (s.internalNote() != null) {
+			card.append('\n').append("Note: ").append(s.internalNote());
+		}
+		return card.toString();
+	}
+
+	/** A wa.me link with the text ready (null without a phone). */
+	static String whatsappUrl(String phoneE164, String text) {
+		if (phoneE164 == null || phoneE164.isBlank()) {
+			return null;
+		}
+		return "https://wa.me/" + phoneE164.replaceAll("[^0-9]", "") + "?text="
+				+ URLEncoder.encode(text, StandardCharsets.UTF_8).replace("+", "%20");
+	}
+
+	private static ProductRef productRef(Stored s) {
+		return new ProductRef(s.productId(), s.productName(),
+				(s.mainImageId() != null) ? "/api/products/" + s.productId() + "/images/" + s.mainImageId() : null);
+	}
+
+	private static FleetRef fleetRef(Stored s) {
+		return (s.assignedTo() != null) ? new FleetRef(s.assignedTo(), s.assignedName(), s.assignedFleetType()) : null;
+	}
+
+	private static List<PeopleCount> peopleCounts(Stored s) {
+		return s.people().stream().map((p) -> new PeopleCount(p.code(), p.label(), p.count())).toList();
+	}
+
+	private static Ref ref(UUID id, String name) {
+		return (id != null) ? new Ref(id, name) : null;
+	}
+
+	private JsonNode node(String value) {
+		return (value != null) ? this.json.readTree(value) : null;
+	}
+
+	private String write(Object value) {
+		return this.json.writeValueAsString(value);
+	}
+
+	private long count(String sql, Object arg) {
+		Long count = this.jdbc.queryForObject(sql, Long.class, arg);
+		return (count != null) ? count : 0;
+	}
+
+	private LocalDate today() {
+		return LocalDate.ofInstant(this.clock.instant(), this.zone);
+	}
+
+	private Timestamp now() {
+		return Timestamp.from(this.clock.instant());
+	}
+
+	private static LocalDate date(String value, String name, List<String> reasons) {
+		if (blankToNull(value) == null) {
+			return null;
+		}
+		try {
+			LocalDate date = LocalDate.parse(value.strip());
+			if (date.getYear() < 2000 || date.getYear() > 2100) {
+				reasons.add(name + ": years 2000 to 2100");
+				return null;
+			}
+			return date;
+		}
+		catch (DateTimeParseException ex) {
+			reasons.add(name + ": YYYY-MM-DD");
+			return null;
+		}
+	}
+
+	private static String text(String value, String name, int max, List<String> reasons) {
+		String text = blankToNull(value);
+		if (text == null) {
+			return null;
+		}
+		text = text.strip();
+		if (text.length() > max) {
+			reasons.add(name + ": " + max + " characters at most");
+			return null;
+		}
+		return text;
+	}
+
+	private static String blankToNull(String value) {
+		return (value == null || value.isBlank()) ? null : value;
+	}
+
+	private static String upper(String value) {
+		return (blankToNull(value) != null) ? value.strip().toUpperCase(Locale.ROOT) : null;
+	}
+
+	private Stored stored(ResultSet rs, int n) throws SQLException {
+		return new Stored(rs.getObject("id", UUID.class), rs.getString("reference"),
+				rs.getObject("product_id", UUID.class), rs.getString("product_name"),
+				rs.getObject("product_category_id", UUID.class), rs.getBoolean("product_pickup"),
+				rs.getObject("main_image_id", UUID.class), rs.getObject("option_id", UUID.class),
+				rs.getString("option_name"), rs.getDate("trip_date").toLocalDate(), rs.getString("start_time"),
+				rs.getString("status"), rs.getString("payment_status"),
+				this.json.readValue(rs.getString("people"), PEOPLE), rs.getInt("people_count"), rs.getInt("seats"),
+				this.json.readValue(rs.getString("extras"), EXTRAS),
+				this.json.readValue(rs.getString("payment_rule"), Payment.class), rs.getBigDecimal("total"),
+				rs.getBigDecimal("deposit_due"), rs.getBigDecimal("amount_paid"), rs.getBoolean("paid_by_system"),
+				rs.getString("pickup_address"), rs.getString("flight"), rs.getObject("vehicle_class_id", UUID.class),
+				rs.getString("vc_name"), rs.getString("customer_name"), rs.getString("customer_phone"),
+				rs.getString("customer_email"), rs.getString("source"), rs.getObject("brand_id", UUID.class),
+				rs.getString("brand_name"), rs.getObject("channel_id", UUID.class), rs.getString("channel_name"),
+				rs.getString("internal_note"), rs.getString("cancel_reason"), rs.getString("cancel_note"),
+				instant(rs, "cancelled_at"), rs.getObject("cancelled_by", UUID.class),
+				rs.getString("cancelled_by_name"), rs.getObject("assigned_to", UUID.class),
+				rs.getString("assigned_name"), rs.getString("assigned_fleet_type"), rs.getString("assigned_phone"),
+				instant(rs, "assigned_at"), instant(rs, "seen_at"), instant(rs, "locked_at"),
+				instant(rs, "created_at"), rs.getObject("created_by", UUID.class), rs.getString("created_by_name"),
+				instant(rs, "updated_at"), rs.getObject("updated_by", UUID.class), rs.getString("updated_by_name"));
+	}
+
+	private static Instant instant(ResultSet rs, String column) throws SQLException {
+		Timestamp value = rs.getTimestamp(column);
+		return (value != null) ? value.toInstant() : null;
+	}
+
+	/** The list filters (all optional). */
+	public record Filters(String search, String status, Boolean toCheck, String paymentStatus, String from, String to,
+			UUID productId, UUID categoryId, UUID brandId, UUID channelId, String assignedTo, Integer page,
+			Integer size, String sort) {
+	}
+
+	/** A booking as stored, with the names it points to. */
+	record Stored(UUID id, String reference, UUID productId, String productName, UUID productCategoryId,
+			boolean productPickup, UUID mainImageId, UUID optionId, String optionName, LocalDate tripDate,
+			String startTime, String status, String paymentStatus, List<PeopleLine> people, int peopleCount, int seats,
+			List<ExtraLine> extras, Payment paymentRule, BigDecimal total, BigDecimal depositDue,
+			BigDecimal amountPaid, boolean paidBySystem, String pickupAddress, String flight, UUID vehicleClassId,
+			String vehicleClassName, String customerName, String customerPhone, String customerEmail, String source,
+			UUID brandId, String brandName, UUID channelId, String channelName, String internalNote,
+			String cancelReason, String cancelNote, Instant cancelledAt, UUID cancelledBy, String cancelledByName,
+			UUID assignedTo, String assignedName, String assignedFleetType, String assignedPhone, Instant assignedAt,
+			Instant seenAt, Instant lockedAt, Instant createdAt, UUID createdBy, String createdByName,
+			Instant updatedAt, UUID updatedBy, String updatedByName) {
+
+		/** People per type code, in order. */
+		Map<String, Integer> counts() {
+			Map<String, Integer> counts = new LinkedHashMap<>();
+			this.people.forEach((p) -> counts.put(p.code(), p.count()));
+			return counts;
+		}
+
+	}
+
+	/** A booking being checked (create, edit, quote). */
+	private static final class Draft {
+
+		final List<String> reasons = new ArrayList<>();
+
+		String seatProblem;
+
+		ProductDay day;
+
+		UUID productId;
+
+		Option option;
+
+		LocalDate tripDate;
+
+		String startTime;
+
+		String status;
+
+		List<PeopleLine> people;
+
+		List<ExtraLine> extras;
+
+		Payment paymentRule;
+
+		BigDecimal total;
+
+		BigDecimal depositDue;
+
+		int peopleCount;
+
+		int seats;
+
+		int taken;
+
+		String pickupAddress;
+
+		String flight;
+
+		String internalNote;
+
+		String customerName;
+
+		String customerPhone;
+
+		String customerEmail;
+
+		UUID brandId;
+
+		UUID channelId;
+
+		void throwIfInvalid() {
+			if (!this.reasons.isEmpty()) {
+				throw ApiException.badRequest("invalid_booking", "The booking is not valid", this.reasons);
+			}
+			if (this.seatProblem != null) {
+				throw ApiException.withReasons(HttpStatus.CONFLICT, "not_enough_seats", "Not enough seats on this day",
+						List.of(this.seatProblem));
+			}
+		}
+
+	}
+
+}

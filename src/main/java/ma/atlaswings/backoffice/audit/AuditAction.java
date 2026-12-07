@@ -90,7 +90,19 @@ public enum AuditAction {
 	/** Price, active or seats limit changed for some days ({@code newValue}: dates + the change). */
 	PRODUCT_DAYS_CHANGED(AuditCategory.OPERATIONS),
 	/** Days set back to the product settings ({@code oldValue}: what they had). */
-	PRODUCT_DAYS_RESET(AuditCategory.OPERATIONS);
+	PRODUCT_DAYS_RESET(AuditCategory.OPERATIONS),
+
+	// Bookings (Module 4), OWNER and MANAGER; target BOOKING. old/new = the fields that changed.
+	BOOKING_CREATED(AuditCategory.OPERATIONS),
+	BOOKING_UPDATED(AuditCategory.OPERATIONS),
+	BOOKING_CONFIRMED(AuditCategory.OPERATIONS),
+	BOOKING_ASSIGNED(AuditCategory.OPERATIONS),
+	BOOKING_UNASSIGNED(AuditCategory.OPERATIONS),
+	BOOKING_DONE(AuditCategory.OPERATIONS),
+	BOOKING_CANCELLED(AuditCategory.OPERATIONS),
+	BOOKING_PAYMENT_CHANGED(AuditCategory.OPERATIONS),
+	/** By the system on trip day + 1 (BKG-29..31): Done, and Fully paid if it was not. */
+	BOOKING_LOCKED(AuditCategory.OPERATIONS);
 
 	private final AuditCategory category;
 

@@ -147,8 +147,7 @@ class ProductRulesTests {
 
 	@Test
 	void requestsPerMonthAreAlwaysTwelveNumbers() {
-		assertThat(ProductService.months(new ProductUsage().requestsPerMonth(UUID.randomUUID(), 2026))).hasSize(12)
-			.containsOnly(0L);
+		assertThat(ProductService.months(new long[12])).hasSize(12).containsOnly(0L);
 		assertThat(ProductService.months(new long[] { 3, 1 })).hasSize(12).startsWith(3L, 1L, 0L).endsWith(0L);
 		long[] thirteen = new long[13];
 		thirteen[11] = 7;

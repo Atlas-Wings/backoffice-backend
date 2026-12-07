@@ -1,0 +1,112 @@
+package ma.atlaswings.backoffice.booking;
+
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+import ma.atlaswings.backoffice.booking.BookingPricing.ExtraLine;
+import ma.atlaswings.backoffice.booking.BookingPricing.PeopleLine;
+import ma.atlaswings.backoffice.product.ProductRequest.Payment;
+import tools.jackson.databind.JsonNode;
+
+/** What the Bookings API answers. Money: EUR. See the API contract (design/bookings/api-contract.md). */
+public final class BookingResponse {
+
+	private BookingResponse() {
+	}
+
+	public record Ref(UUID id, String name) {
+	}
+
+	public record FleetRef(UUID id, String name, String fleetType) {
+	}
+
+	public record ProductRef(UUID id, String name, String mainImageUrl) {
+	}
+
+	public record PeopleCount(String code, String label, int count) {
+	}
+
+	/**
+	 * One row of the list.
+	 * @param seen false = nobody opened it yet (the amber dot)
+	 * @param locked trip day + 1 passed: read only
+	 * @param toCheck still NEW after the trip date (not locked)
+	 */
+	public record Row(UUID id, String reference, Instant createdAt, ProductRef product, String optionName,
+			LocalDate tripDate, String startTime, String customerName, String customerPhone, int peopleCount,
+			List<PeopleCount> people, FleetRef assignedTo, String status, String paymentStatus, BigDecimal total,
+			String currency, boolean seen, boolean locked, boolean toCheck) {
+	}
+
+	/** @param counts per status (keys NEW...CANCELLED), plus "all" and "toCheck" */
+	public record Page(List<Row> items, int page, int size, long totalItems, int totalPages, Map<String, Long> counts) {
+	}
+
+	public record ProductDetails(UUID id, String name, String mainImageUrl, List<String> categoryPath,
+			boolean pickupAvailable) {
+	}
+
+	public record Customer(String fullName, String phone, String email) {
+	}
+
+	public record SeatsThatDay(int taken, int limit) {
+	}
+
+	public record Price(List<PeopleLine> people, List<ExtraLine> extras, BigDecimal total, BigDecimal depositDue,
+			BigDecimal amountPaid, BigDecimal leftToPay, Payment paymentRule) {
+	}
+
+	public record CancelInfo(String reason, String note, Instant at, Ref by) {
+	}
+
+	/** @param system true = done by the system (the lock job) */
+	public record HistoryEntry(Instant at, String action, Ref actor, boolean system, JsonNode old,
+			@com.fasterxml.jackson.annotation.JsonProperty("new") JsonNode newValue) {
+	}
+
+	/** The booking details (side panel). */
+	public record Booking(UUID id, String reference, Instant createdAt, ProductDetails product, UUID optionId,
+			String optionName, LocalDate tripDate, String startTime, int peopleCount, List<PeopleCount> people,
+			int seats, SeatsThatDay seatsThatDay, String pickupAddress, String flight, Ref vehicleClass,
+			String customerName, String customerPhone, Customer customer, Price price, BigDecimal total,
+			String currency, String status, String paymentStatus,
+			boolean paidBySystem, String source, Ref createdBy, Ref brand, Ref channel, FleetRef assignedTo,
+			Instant assignedAt, String internalNote, CancelInfo cancel, boolean seen, boolean locked, Instant lockedAt,
+			boolean toCheck, Instant updatedAt, Ref updatedBy, String cardText, List<HistoryEntry> history) {
+	}
+
+	/** @param problems the reasons a save would give; empty = it can be saved */
+	public record Quote(boolean ok, List<String> problems, Price price, int seats, SeatsThatDay seatsThatDay,
+			int seatsLeft, boolean dayOpen) {
+	}
+
+	public record TripRef(UUID bookingId, String reference, String startTime, String productName) {
+	}
+
+	public record FleetMember(UUID id, String name, String fleetType, String phone, List<TripRef> trips) {
+	}
+
+	public record Previous(UUID id, String name, String phone, String whatsappUrl) {
+	}
+
+	/**
+	 * @param busy the fleet member has other trips that day (allowed)
+	 * @param whatsappUrl the booking card for the new fleet member (null without a phone)
+	 * @param previous reassign: the first fleet member, with a "no longer yours" link; else null
+	 */
+	public record Assignment(Booking booking, boolean busy, List<TripRef> busyTrips, String whatsappUrl,
+			Previous previous) {
+	}
+
+	/** A trip for the FLEET user it is assigned to (read only). */
+	public record Trip(UUID id, String reference, LocalDate tripDate, String startTime, String status,
+			String productName, String optionName, List<PeopleCount> people, int peopleCount, String pickupAddress,
+			String flight, String vehicleClass, String internalNote, Customer customer, BigDecimal leftToPay,
+			String currency) {
+	}
+
+}

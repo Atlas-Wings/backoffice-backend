@@ -77,6 +77,7 @@ public abstract class IntegrationTestBase {
 
 	@BeforeEach
 	void cleanState() throws IOException {
+		this.jdbc.update("DELETE FROM bookings");
 		this.jdbc.update("DELETE FROM spring_session");
 		this.jdbc.update("DELETE FROM password_reset_tokens");
 		this.jdbc.update("DELETE FROM invitation_tokens");

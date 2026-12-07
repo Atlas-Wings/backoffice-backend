@@ -21,6 +21,7 @@ import java.util.UUID;
 import ma.atlaswings.backoffice.audit.AuditAction;
 import ma.atlaswings.backoffice.audit.AuditLog;
 import ma.atlaswings.backoffice.common.ApiException;
+import ma.atlaswings.backoffice.product.ProductRequest.Capacity;
 import ma.atlaswings.backoffice.product.ProductRequest.OptionPrice;
 
 import org.springframework.beans.factory.annotation.Value;
@@ -60,11 +61,14 @@ public class ProductCalendarService {
 
 	private final ZoneId zone;
 
+	private final CalendarRules rules;
+
 	public ProductCalendarService(JdbcTemplate jdbc, ProductService products, ProductUsage usage, AuditLog auditLog,
-			Clock clock, @Value("${app.time-zone}") String timeZone) {
+			Clock clock, @Value("${app.time-zone}") String timeZone, CalendarRules rules) {
 		this.jdbc = jdbc;
 		this.products = products;
 		this.usage = usage;
+		this.rules = rules;
 		this.auditLog = auditLog;
 		this.clock = clock;
 		this.zone = ZoneId.of(timeZone);
@@ -229,9 +233,10 @@ public class ProductCalendarService {
 			ProductUsage.Taken t = taken.getOrDefault(date, new ProductUsage.Taken(0, 0));
 			int limit = (override != null && override.seatsLimit() != null) ? override.seatsLimit() : productLimit;
 			PriceChange change = (override != null) ? override.priceChange() : null;
-			days.add(new Day(date, override == null || override.active(), limit, t.seats(), t.reservations(),
-					ProductService.full(t, limit), date.isBefore(today), basePrice,
-					(change != null) ? Change.of(change).apply(basePrice) : basePrice, override != null, override));
+			boolean active = (override == null || override.active()) && !this.rules.stopped(id, date);
+			days.add(new Day(date, active, limit, t.seats(), t.reservations(), ProductService.full(t, limit),
+					date.isBefore(today), basePrice, dayPrice(basePrice, this.rules.priceRule(id, date), change),
+					override != null, override));
 		}
 		return days;
 	}
@@ -248,6 +253,34 @@ public class ProductCalendarService {
 									: null));
 		}, id, Date.valueOf(from), Date.valueOf(to));
 		return found;
+	}
+
+	/**
+	 * A product on one day, for a booking: the product, open or not, the seats limit and the price
+	 * changes. Open = the product is on, the day override (if any) is active and no Module 5 rule
+	 * stops it.
+	 * @throws ApiException 404 product_not_found
+	 */
+	public ProductDay productDay(UUID productId, LocalDate date) {
+		ProductService.Stored stored = this.products.load(productId);
+		DayOverride override = overrides(productId, date, date).get(date);
+		Capacity capacity = stored.product().capacity();
+		boolean open = Boolean.TRUE.equals(stored.product().active()) && (override == null || override.active())
+				&& !this.rules.stopped(productId, date);
+		return new ProductDay(productId, stored.product(), open,
+				(override != null && override.seatsLimit() != null) ? override.seatsLimit() : capacity.seatsPerDay(),
+				this.rules.priceRule(productId, date), (override != null) ? override.priceChange() : null);
+	}
+
+	/** The price of a day: the Module 5 rule first, then the day override on top. 2 decimals, never below 0. */
+	public static BigDecimal dayPrice(BigDecimal base, PriceChange rule, PriceChange override) {
+		BigDecimal price = (rule != null) ? Change.of(rule).apply(base) : base;
+		return (override != null) ? Change.of(override).apply(price) : price;
+	}
+
+	/** Locks the product row until the end of the transaction (seats checks, day changes). */
+	public void lockProduct(UUID id) {
+		lock(id);
 	}
 
 	/** One locked product row: two changes of the same product's days wait for each other. */
@@ -461,6 +494,21 @@ public class ProductCalendarService {
 	}
 
 	public record Days(List<Day> days) {
+	}
+
+	/**
+	 * @param open bookings can be made on this day
+	 * @param rule the Module 5 price rule (null = none)
+	 * @param override the day override's price change (null = none)
+	 */
+	public record ProductDay(UUID productId, ProductRequest product, boolean open, int seatsLimit, PriceChange rule,
+			PriceChange override) {
+
+		/** The day price of a product price. */
+		public BigDecimal price(BigDecimal base) {
+			return dayPrice(base, this.rule, this.override);
+		}
+
 	}
 
 }

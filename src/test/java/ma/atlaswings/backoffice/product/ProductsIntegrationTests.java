@@ -48,6 +48,7 @@ class ProductsIntegrationTests extends IntegrationTestBase {
 
 	@AfterEach
 	void clean() {
+		this.jdbc.update("DELETE FROM bookings");
 		this.jdbc.update("DELETE FROM products");
 		this.jdbc.update("DELETE FROM categories");
 	}
