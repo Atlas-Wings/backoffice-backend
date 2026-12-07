@@ -25,12 +25,19 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/* \
  && groupadd --system --gid 10001 spring \
  && useradd --system --uid 10001 --gid spring --no-create-home --shell /usr/sbin/nologin spring \
- && mkdir -p /app/bootstrap \
- && chown spring:spring /app/bootstrap \
- && chmod 700 /app/bootstrap
+ && mkdir -p /app/bootstrap /app/uploads \
+ && chown spring:spring /app/bootstrap /app/uploads \
+ && chmod 700 /app/bootstrap \
+ && chmod 750 /app/uploads
 
 # Fixed uid/gid 10001: the host folder mounted at /app/bootstrap (first OWNER password)
 # must belong to this uid. See deploy/README.md.
+
+# Uploaded product images (app.storage.local-dir). Mount a NAMED volume here so the images
+# survive a rebuild: a new named volume copies this folder, so it belongs to "spring" too.
+# A host folder (bind mount) instead must belong to uid 10001.
+ENV APP_STORAGE_LOCAL_DIR=/app/uploads
+VOLUME /app/uploads
 
 # Copy layers from least to most frequently changed for better caching.
 COPY --from=build /workspace/extracted/dependencies/ ./

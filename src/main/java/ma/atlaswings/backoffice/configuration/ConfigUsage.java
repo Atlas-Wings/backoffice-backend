@@ -2,19 +2,28 @@ package ma.atlaswings.backoffice.configuration;
 
 import java.util.UUID;
 
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 
 /**
- * How much each configuration item is used. Products (Module 3) and requests (Module 4) do
- * not exist yet, so every count is 0 for now; those modules fill these methods in. Nothing in
+ * How much each configuration item is used. Products are counted (Module 3); requests
+ * (Module 4) do not exist yet, so those counts are 0 until that module fills them in. Nothing in
  * Configuration is ever deleted (owner decision): items are only deactivated.
  */
 @Component
 public class ConfigUsage {
 
-	/** Products in this category (Module 3). */
+	private final JdbcTemplate jdbc;
+
+	public ConfigUsage(JdbcTemplate jdbc) {
+		this.jdbc = jdbc;
+	}
+
+	/** Products in this category itself (Module 3), not counting its sub-categories. */
 	public long productCount(UUID categoryId) {
-		return 0;
+		Long count = this.jdbc.queryForObject("SELECT count(*) FROM products WHERE category_id = ?", Long.class,
+				categoryId);
+		return (count != null) ? count : 0;
 	}
 
 	/** Requests that came from this brand (Module 4). */

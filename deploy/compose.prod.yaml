@@ -60,6 +60,9 @@ services:
       # First OWNER password, written once at the first start (file mode 600).
       # Host folder must belong to uid 10001 (the app user); the deploy job creates it.
       - ./bootstrap:/app/bootstrap
+      # Uploaded product images (Module 3). A named volume, so they survive a new image.
+      # The image makes /app/uploads writable for uid 10001 and sets APP_STORAGE_LOCAL_DIR.
+      - uploads:/app/uploads
     networks:
       internal: {}
       edge:
@@ -133,3 +136,5 @@ networks:
 volumes:
   db-data:
     name: backoffice-db-data
+  uploads:
+    name: backoffice-uploads

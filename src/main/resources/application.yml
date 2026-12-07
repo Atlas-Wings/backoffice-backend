@@ -27,6 +27,11 @@ spring:
     compose:
       # Local runs: ./mvnw spring-boot:run starts the Postgres in compose.yaml if Docker is up.
       lifecycle-management: start-only
+  servlet:
+    multipart:
+      # Product images: 5 MB (checked by the app with a clear error); a little room for the form data.
+      max-file-size: 6MB
+      max-request-size: 7MB
   session:
     # Sessions live in Postgres. Flyway creates the tables (V3), so never let Spring do it.
     jdbc:
@@ -71,6 +76,9 @@ app:
   # Business time zone: JVM default, for business rules like "today" or opening hours.
   # It does not change the API (UTC) or the database (UTC).
   time-zone: ${APP_TIME_ZONE:Africa/Casablanca}
+  storage:
+    # Product images (Module 3). In Docker this must be a volume. R2 comes later behind ImageStorage.
+    local-dir: ${APP_STORAGE_LOCAL_DIR:data/uploads}
   # Frontend address. Password reset links point to <base-url>/reset-password?token=...
   base-url: ${APP_BASE_URL:http://localhost:3000}
   mail:

@@ -68,7 +68,29 @@ public enum AuditAction {
 	CHANNEL_UPDATED(AuditCategory.CONFIG),
 	CHANNEL_ACTIVATED(AuditCategory.CONFIG),
 	CHANNEL_DEACTIVATED(AuditCategory.CONFIG),
-	FORM_SETTINGS_CHANGED(AuditCategory.CONFIG);
+	FORM_SETTINGS_CHANGED(AuditCategory.CONFIG),
+	VEHICLE_CLASS_CREATED(AuditCategory.CONFIG),
+	VEHICLE_CLASS_UPDATED(AuditCategory.CONFIG),
+	VEHICLE_CLASS_ACTIVATED(AuditCategory.CONFIG),
+	VEHICLE_CLASS_DEACTIVATED(AuditCategory.CONFIG),
+	VEHICLE_CLASSES_REORDERED(AuditCategory.CONFIG),
+
+	// Products (Module 3), OWNER and MANAGER. old/new values in old_value / new_value.
+	PRODUCT_CREATED(AuditCategory.PRODUCTS),
+	PRODUCT_UPDATED(AuditCategory.PRODUCTS),
+	PRODUCT_ACTIVATED(AuditCategory.PRODUCTS),
+	PRODUCT_DEACTIVATED(AuditCategory.PRODUCTS),
+	/** Only a product with no requests (PRD-09); {@code oldValue} keeps what it was. */
+	PRODUCT_DELETED(AuditCategory.PRODUCTS),
+	PRODUCT_IMAGE_ADDED(AuditCategory.PRODUCTS),
+	PRODUCT_IMAGE_REMOVED(AuditCategory.PRODUCTS),
+	PRODUCT_IMAGES_REORDERED(AuditCategory.PRODUCTS),
+
+	// Product calendar (day overrides), OWNER and MANAGER: day-to-day work, so OPERATIONS.
+	/** Price, active or seats limit changed for some days ({@code newValue}: dates + the change). */
+	PRODUCT_DAYS_CHANGED(AuditCategory.OPERATIONS),
+	/** Days set back to the product settings ({@code oldValue}: what they had). */
+	PRODUCT_DAYS_RESET(AuditCategory.OPERATIONS);
 
 	private final AuditCategory category;
 

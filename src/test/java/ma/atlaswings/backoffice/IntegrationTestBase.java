@@ -41,7 +41,8 @@ import org.springframework.security.crypto.password.PasswordEncoder;
  * sessions and no counters.
  */
 @SpringBootTest(webEnvironment = WebEnvironment.RANDOM_PORT,
-		properties = "app.bootstrap.password-file=target/test-bootstrap/owner-password.txt")
+		properties = { "app.bootstrap.password-file=target/test-bootstrap/owner-password.txt",
+			"app.storage.local-dir=target/test-uploads" })
 @Import({ TestcontainersConfiguration.class, IntegrationTestBase.TestBeans.class })
 public abstract class IntegrationTestBase {
 
@@ -189,6 +190,16 @@ public abstract class IntegrationTestBase {
 
 		/** PUT multipart/form-data with one file part named "file". */
 		public HttpResponse<String> putFile(String path, String fileName, byte[] bytes) throws Exception {
+			return sendFile("PUT", path, fileName, bytes);
+		}
+
+		/** POST multipart/form-data with one file part named "file". */
+		public HttpResponse<String> postFile(String path, String fileName, byte[] bytes) throws Exception {
+			return sendFile("POST", path, fileName, bytes);
+		}
+
+		private HttpResponse<String> sendFile(String method, String path, String fileName, byte[] bytes)
+				throws Exception {
 			if (cookie("XSRF-TOKEN") == null) {
 				get("/api/auth/csrf");
 			}
@@ -202,7 +213,7 @@ public abstract class IntegrationTestBase {
 			return send(HttpRequest.newBuilder(uri(path))
 				.header("Content-Type", "multipart/form-data; boundary=" + boundary)
 				.header("X-XSRF-TOKEN", cookie("XSRF-TOKEN"))
-				.PUT(HttpRequest.BodyPublishers.ofByteArray(body.toByteArray())));
+				.method(method, HttpRequest.BodyPublishers.ofByteArray(body.toByteArray())));
 		}
 
 		/** GET returning the raw bytes (images). */
@@ -221,6 +232,11 @@ public abstract class IntegrationTestBase {
 
 		public HttpResponse<String> delete(String path) throws Exception {
 			return withCsrf(path, null, "DELETE");
+		}
+
+		/** DELETE with a JSON body. */
+		public HttpResponse<String> delete(String path, String json) throws Exception {
+			return withCsrf(path, json, "DELETE");
 		}
 
 		private HttpResponse<String> withCsrf(String path, String json, String method) throws Exception {

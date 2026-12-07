@@ -27,6 +27,7 @@ class SubCategoriesIntegrationTests extends IntegrationTestBase {
 
 	@BeforeEach
 	void owner() throws Exception {
+		this.jdbc.update("DELETE FROM products");
 		this.jdbc.update("DELETE FROM categories");
 		user("owner@example.com", Role.OWNER);
 		this.client = loggedIn("owner@example.com");

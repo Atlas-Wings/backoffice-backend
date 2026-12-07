@@ -44,3 +44,6 @@ Thumbs.db
 
 ### Local owner bootstrap password (never commit) ###
 /bootstrap/
+
+### Local uploaded images (app.storage.local-dir) ###
+/data/

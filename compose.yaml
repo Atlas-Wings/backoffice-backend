@@ -48,8 +48,12 @@ services:
       APP_BOOTSTRAP_PASSWORD_FILE: '/app/bootstrap/owner-password.txt'
     volumes:
       - './bootstrap:/app/bootstrap'
+      # Uploaded product images: kept when the backend is rebuilt (the Dockerfile sets
+      # APP_STORAGE_LOCAL_DIR=/app/uploads and makes it writable for the "spring" user).
+      - 'backoffice-uploads:/app/uploads'
     ports:
       - '8080:8080'
 
 volumes:
   backoffice-postgres-data:
+  backoffice-uploads:

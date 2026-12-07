@@ -1,0 +1,466 @@
+package ma.atlaswings.backoffice.product;
+
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.sql.Date;
+import java.sql.Timestamp;
+import java.time.Clock;
+import java.time.LocalDate;
+import java.time.YearMonth;
+import java.time.ZoneId;
+import java.time.format.DateTimeParseException;
+import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.TreeSet;
+import java.util.UUID;
+
+import ma.atlaswings.backoffice.audit.AuditAction;
+import ma.atlaswings.backoffice.audit.AuditLog;
+import ma.atlaswings.backoffice.common.ApiException;
+import ma.atlaswings.backoffice.product.ProductRequest.OptionPrice;
+
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+/**
+ * The product calendar (v3): day by day, the seats, the bookings and the price, and the changes
+ * for single days (day overrides: price raised or lowered by % or EUR, active or not, seats
+ * limit). No override row = the day follows the product. Days are dates in Africa/Casablanca.
+ * Changes are in the action log, category OPERATIONS (Managers see them).
+ */
+@Service
+public class ProductCalendarService {
+
+	/** Days per call (GET range, PUT and DELETE dates). */
+	static final int MAX_DAYS = 366;
+
+	static final int MAX_SEATS_LIMIT = 10_000;
+
+	static final BigDecimal MAX_RAISE_PERCENT = new BigDecimal("1000");
+
+	static final BigDecimal MAX_AMOUNT = new BigDecimal("1000000");
+
+	private static final BigDecimal HUNDRED = new BigDecimal("100");
+
+	private final JdbcTemplate jdbc;
+
+	private final ProductService products;
+
+	private final ProductUsage usage;
+
+	private final AuditLog auditLog;
+
+	private final Clock clock;
+
+	private final ZoneId zone;
+
+	public ProductCalendarService(JdbcTemplate jdbc, ProductService products, ProductUsage usage, AuditLog auditLog,
+			Clock clock, @Value("${app.time-zone}") String timeZone) {
+		this.jdbc = jdbc;
+		this.products = products;
+		this.usage = usage;
+		this.auditLog = auditLog;
+		this.clock = clock;
+		this.zone = ZoneId.of(timeZone);
+	}
+
+	/**
+	 * The days from {@code from} to {@code to} (both included). Without from/to: the month
+	 * ({@code YYYY-MM}, left out = this month).
+	 * @throws ApiException 400 invalid_range, 404 product_not_found
+	 */
+	@Transactional(readOnly = true)
+	public Calendar calendar(UUID id, String from, String to, String month) {
+		ProductService.Stored stored = this.products.load(id);
+		LocalDate today = today();
+		LocalDate start;
+		LocalDate end;
+		if (blank(from) && blank(to)) {
+			YearMonth ym;
+			try {
+				ym = blank(month) ? YearMonth.from(today) : YearMonth.parse(month.strip());
+			}
+			catch (DateTimeParseException ex) {
+				throw invalidRange("month: \"YYYY-MM\"");
+			}
+			start = ym.atDay(1);
+			end = ym.atEndOfMonth();
+		}
+		else {
+			if (blank(from) || blank(to)) {
+				throw invalidRange("from and to: both or none");
+			}
+			start = parseDate(from, "from");
+			end = parseDate(to, "to");
+			if (end.isBefore(start)) {
+				throw invalidRange("to: on or after from");
+			}
+		}
+		if (start.getYear() < 2000 || end.getYear() > 2100) {
+			throw invalidRange("dates: years 2000 to 2100");
+		}
+		if (ChronoUnit.DAYS.between(start, end) + 1 > MAX_DAYS) {
+			throw invalidRange("at most " + MAX_DAYS + " days");
+		}
+		List<LocalDate> dates = start.datesUntil(end.plusDays(1)).toList();
+		return new Calendar(id, start, end, today, ProductService.CURRENCY, stored.product().capacity().seatsPerDay(),
+				ProductService.priceFrom(stored.product()), stored.product().active(), days(id, stored, dates, today));
+	}
+
+	/**
+	 * Changes some days. Only what the body gives changes; the rest of each day stays. A day
+	 * that ends up like the product (active, no seats limit, no price change) has no row.
+	 * @throws ApiException 400 invalid_day_change, 404 product_not_found
+	 */
+	@Transactional
+	public Days change(UUID actorId, UUID id, DaysChange body) {
+		lock(id);
+		ProductService.Stored stored = this.products.load(id);
+		LocalDate today = today();
+		List<String> reasons = new ArrayList<>();
+		List<LocalDate> dates = dates((body != null) ? body.dates() : null, today, reasons);
+		if (body == null || (body.price() == null && body.active() == null && body.seatsLimit() == null)) {
+			reasons.add("give a price change, active or seatsLimit");
+		}
+		Change price = (body != null && body.price() != null) ? priceChange(body.price(), stored.product(), reasons)
+				: null;
+		if (body != null && body.seatsLimit() != null
+				&& (body.seatsLimit() < 1 || body.seatsLimit() > MAX_SEATS_LIMIT)) {
+			reasons.add("seatsLimit: 1 to " + MAX_SEATS_LIMIT);
+		}
+		if (!reasons.isEmpty()) {
+			throw ApiException.badRequest("invalid_day_change", "These days can't be changed", reasons);
+		}
+		Map<LocalDate, DayOverride> before = overrides(id, dates.get(0), dates.get(dates.size() - 1));
+		Timestamp now = Timestamp.from(this.clock.instant());
+		List<Map<String, Object>> changed = new ArrayList<>();
+		for (LocalDate date : dates) {
+			DayOverride old = before.get(date);
+			DayOverride next = new DayOverride((body.active() != null) ? body.active() : (old == null || old.active()),
+					(body.seatsLimit() != null) ? body.seatsLimit() : (old != null) ? old.seatsLimit() : null,
+					(price != null) ? price.response() : (old != null) ? old.priceChange() : null);
+			if (next.equals(old) || (old == null && next.isDefault())) {
+				continue;
+			}
+			if (next.isDefault()) {
+				this.jdbc.update("DELETE FROM product_day_overrides WHERE product_id = ? AND day = ?", id,
+						Date.valueOf(date));
+			}
+			else {
+				Change row = (next.priceChange() != null) ? Change.of(next.priceChange()) : null;
+				this.jdbc.update("""
+						INSERT INTO product_day_overrides (id, product_id, day, active, seats_limit, price_change_type,
+						            price_change_value, created_at, created_by, updated_at, updated_by)
+						VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+						ON CONFLICT (product_id, day) DO UPDATE SET active = EXCLUDED.active,
+						       seats_limit = EXCLUDED.seats_limit, price_change_type = EXCLUDED.price_change_type,
+						       price_change_value = EXCLUDED.price_change_value, updated_at = EXCLUDED.updated_at,
+						       updated_by = EXCLUDED.updated_by""", UUID.randomUUID(), id, Date.valueOf(date),
+						next.active(), next.seatsLimit(), (row != null) ? row.type() : null,
+						(row != null) ? row.value() : null, now, actorId, now, actorId);
+			}
+			changed.add(logged(date, old));
+		}
+		if (!changed.isEmpty()) {
+			Map<String, Object> change = new LinkedHashMap<>();
+			change.put("dates", changed.stream().map((day) -> day.get("date")).toList());
+			if (body.price() != null) {
+				change.put("price", price.response());
+			}
+			if (body.active() != null) {
+				change.put("active", body.active());
+			}
+			if (body.seatsLimit() != null) {
+				change.put("seatsLimit", body.seatsLimit());
+			}
+			this.auditLog.record(AuditAction.PRODUCT_DAYS_CHANGED, actorId, ProductService.TARGET, id,
+					Map.of("days", changed), change);
+		}
+		return new Days(days(id, stored, dates, today));
+	}
+
+	/**
+	 * Sets days back to the product settings (removes their overrides).
+	 * @throws ApiException 400 invalid_day_change, 404 product_not_found
+	 */
+	@Transactional
+	public Days reset(UUID actorId, UUID id, DaysReset body) {
+		lock(id);
+		ProductService.Stored stored = this.products.load(id);
+		LocalDate today = today();
+		List<String> reasons = new ArrayList<>();
+		List<LocalDate> dates = dates((body != null) ? body.dates() : null, today, reasons);
+		if (!reasons.isEmpty()) {
+			throw ApiException.badRequest("invalid_day_change", "These days can't be reset", reasons);
+		}
+		Map<LocalDate, DayOverride> before = overrides(id, dates.get(0), dates.get(dates.size() - 1));
+		List<Map<String, Object>> removed = new ArrayList<>();
+		for (LocalDate date : dates) {
+			if (before.containsKey(date)) {
+				this.jdbc.update("DELETE FROM product_day_overrides WHERE product_id = ? AND day = ?", id,
+						Date.valueOf(date));
+				removed.add(logged(date, before.get(date)));
+			}
+		}
+		if (!removed.isEmpty()) {
+			this.auditLog.record(AuditAction.PRODUCT_DAYS_RESET, actorId, ProductService.TARGET, id,
+					Map.of("days", removed), Map.of("dates", removed.stream().map((day) -> day.get("date")).toList()));
+		}
+		return new Days(days(id, stored, dates, today));
+	}
+
+	/** The days, in the given order. */
+	private List<Day> days(UUID id, ProductService.Stored stored, List<LocalDate> dates, LocalDate today) {
+		LocalDate first = dates.get(0);
+		LocalDate last = dates.get(dates.size() - 1);
+		Map<LocalDate, DayOverride> overrides = overrides(id, first, last);
+		Map<LocalDate, ProductUsage.Taken> taken = this.usage.taken(id, first, last);
+		BigDecimal basePrice = ProductService.priceFrom(stored.product());
+		int productLimit = stored.product().capacity().seatsPerDay();
+		List<Day> days = new ArrayList<>();
+		for (LocalDate date : dates) {
+			DayOverride override = overrides.get(date);
+			ProductUsage.Taken t = taken.getOrDefault(date, new ProductUsage.Taken(0, 0));
+			int limit = (override != null && override.seatsLimit() != null) ? override.seatsLimit() : productLimit;
+			PriceChange change = (override != null) ? override.priceChange() : null;
+			days.add(new Day(date, override == null || override.active(), limit, t.seats(), t.reservations(),
+					ProductService.full(t, limit), date.isBefore(today), basePrice,
+					(change != null) ? Change.of(change).apply(basePrice) : basePrice, override != null, override));
+		}
+		return days;
+	}
+
+	private Map<LocalDate, DayOverride> overrides(UUID id, LocalDate from, LocalDate to) {
+		Map<LocalDate, DayOverride> found = new HashMap<>();
+		this.jdbc.query("""
+				SELECT day, active, seats_limit, price_change_type, price_change_value FROM product_day_overrides
+				WHERE product_id = ? AND day BETWEEN ? AND ?""", (rs) -> {
+			String type = rs.getString("price_change_type");
+			found.put(rs.getDate("day").toLocalDate(),
+					new DayOverride(rs.getBoolean("active"), rs.getObject("seats_limit", Integer.class),
+							(type != null) ? new Change(type, rs.getBigDecimal("price_change_value")).response()
+									: null));
+		}, id, Date.valueOf(from), Date.valueOf(to));
+		return found;
+	}
+
+	/** One locked product row: two changes of the same product's days wait for each other. */
+	private void lock(UUID id) {
+		if (this.jdbc.queryForList("SELECT id FROM products WHERE id = ? FOR UPDATE", UUID.class, id).isEmpty()) {
+			throw ProductService.notFound();
+		}
+	}
+
+	/** The dates of a PUT or DELETE: sorted, repeats removed, none in the past. */
+	static List<LocalDate> dates(List<String> values, LocalDate today, List<String> reasons) {
+		TreeSet<LocalDate> dates = new TreeSet<>();
+		if (values == null || values.isEmpty()) {
+			reasons.add("dates: at least one");
+			return List.of(today);
+		}
+		if (values.size() > MAX_DAYS) {
+			reasons.add("dates: at most " + MAX_DAYS);
+			return List.of(today);
+		}
+		for (String value : values) {
+			LocalDate date;
+			try {
+				date = LocalDate.parse((value != null) ? value.strip() : "");
+			}
+			catch (DateTimeParseException ex) {
+				reasons.add("dates: \"" + value + "\" is not a date (YYYY-MM-DD)");
+				continue;
+			}
+			if (date.isBefore(today)) {
+				reasons.add("dates: " + date + " is in the past");
+			}
+			else if (date.getYear() > 2100) {
+				reasons.add("dates: " + date + " is after 2100");
+			}
+			else {
+				dates.add(date);
+			}
+		}
+		return dates.isEmpty() ? List.of(today) : List.copyOf(dates);
+	}
+
+	/** Checks a price change; the price of a day never goes below 0. */
+	static Change priceChange(PriceChange price, ProductRequest product, List<String> reasons) {
+		int before = reasons.size();
+		boolean raise = "raise".equals(price.direction());
+		if (!raise && !"lower".equals(price.direction())) {
+			reasons.add("price.direction: raise or lower");
+		}
+		boolean percent = "percent".equals(price.type());
+		if (!percent && !"amount".equals(price.type())) {
+			reasons.add("price.type: percent or amount");
+		}
+		BigDecimal value = price.value();
+		if (value == null || value.signum() <= 0) {
+			reasons.add("price.value: more than 0");
+		}
+		else if (value.stripTrailingZeros().scale() > 2) {
+			reasons.add("price.value: at most 2 decimals");
+		}
+		else if (percent && raise && value.compareTo(MAX_RAISE_PERCENT) > 0) {
+			reasons.add("price.value: at most " + MAX_RAISE_PERCENT + "%");
+		}
+		else if (percent && !raise && value.compareTo(HUNDRED) > 0) {
+			reasons.add("price.value: a price can't go below 0 (lower by 100% at most)");
+		}
+		else if (!percent && value.compareTo(MAX_AMOUNT) > 0) {
+			reasons.add("price.value: at most 1000000 EUR");
+		}
+		else if (!percent && !raise) {
+			BigDecimal lowest = product.options()
+				.stream()
+				.flatMap((option) -> option.prices().stream())
+				.map(OptionPrice::price)
+				.min(BigDecimal::compareTo)
+				.orElse(null);
+			if (lowest != null && value.compareTo(lowest) > 0) {
+				reasons.add("price.value: a price can't go below 0 (the lowest price is " + lowest.toPlainString()
+						+ " EUR)");
+			}
+		}
+		if (reasons.size() > before) {
+			return null;
+		}
+		return new Change(price.type(), raise ? value : value.negate());
+	}
+
+	/** One day for the action log: the date and what it had before (null = nothing). */
+	private static Map<String, Object> logged(LocalDate date, DayOverride before) {
+		Map<String, Object> day = new LinkedHashMap<>();
+		day.put("date", date.toString());
+		day.put("before", before);
+		return day;
+	}
+
+	private LocalDate today() {
+		return LocalDate.ofInstant(this.clock.instant(), this.zone);
+	}
+
+	private static LocalDate parseDate(String value, String name) {
+		try {
+			return LocalDate.parse(value.strip());
+		}
+		catch (DateTimeParseException ex) {
+			throw invalidRange(name + ": \"YYYY-MM-DD\"");
+		}
+	}
+
+	private static ApiException invalidRange(String reason) {
+		return ApiException.badRequest("invalid_range", "The dates are not valid", List.of(reason));
+	}
+
+	private static boolean blank(String value) {
+		return value == null || value.isBlank();
+	}
+
+	/**
+	 * A stored price change.
+	 * @param type percent or amount
+	 * @param value + raises, - lowers
+	 */
+	record Change(String type, BigDecimal value) {
+
+		static Change of(PriceChange change) {
+			return new Change(change.type(),
+					"lower".equals(change.direction()) ? change.value().negate() : change.value());
+		}
+
+		PriceChange response() {
+			return new PriceChange((this.value.signum() < 0) ? "lower" : "raise", this.type,
+					this.value.abs().setScale(2, RoundingMode.UNNECESSARY));
+		}
+
+		/** The changed price: 2 decimals (half up), never below 0. Null stays null. */
+		BigDecimal apply(BigDecimal price) {
+			if (price == null) {
+				return null;
+			}
+			BigDecimal changed = "percent".equals(this.type)
+					? price.multiply(HUNDRED.add(this.value)).divide(HUNDRED, 2, RoundingMode.HALF_UP)
+					: price.add(this.value);
+			return changed.max(BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP);
+		}
+
+	}
+
+	/**
+	 * @param from first day, @param to last day (both included)
+	 * @param today in Casablanca
+	 * @param seatsPerDay the product's seats limit
+	 * @param basePrice the product price of a day: the Adult price of the cheapest option
+	 * @param productActive the product switch (off = no day is on the form)
+	 */
+	public record Calendar(UUID productId, LocalDate from, LocalDate to, LocalDate today, String currency,
+			int seatsPerDay, BigDecimal basePrice, boolean productActive, List<Day> days) {
+	}
+
+	/**
+	 * One day.
+	 * @param active false = the form doesn't offer this day
+	 * @param seatsLimit the override's limit, else the product's
+	 * @param seatsTaken seats of the bookings of the day (0 until Module 4)
+	 * @param bookings bookings of the day (0 until Module 4)
+	 * @param full seatsTaken reached seatsLimit
+	 * @param basePrice the product price (Adult, cheapest option)
+	 * @param price the price of this day (basePrice with the price change)
+	 * @param custom the day has an override
+	 * @param override what is changed for this day (null = nothing)
+	 */
+	public record Day(LocalDate date, boolean active, int seatsLimit, int seatsTaken, int bookings, boolean full,
+			boolean past, BigDecimal basePrice, BigDecimal price, boolean custom, DayOverride override) {
+	}
+
+	/** @param seatsLimit null = the product's; @param priceChange null = the product's prices */
+	public record DayOverride(boolean active, Integer seatsLimit, PriceChange priceChange) {
+
+		boolean isDefault() {
+			return this.active && this.seatsLimit == null && this.priceChange == null;
+		}
+
+	}
+
+	/**
+	 * @param direction raise or lower
+	 * @param type percent or amount (EUR)
+	 * @param value more than 0, 2 decimals at most
+	 */
+	public record PriceChange(String direction, String type, BigDecimal value) {
+
+		@Override
+		public boolean equals(Object other) {
+			return other instanceof PriceChange that && java.util.Objects.equals(this.direction, that.direction)
+					&& java.util.Objects.equals(this.type, that.type) && this.value != null && that.value != null
+					&& this.value.compareTo(that.value) == 0;
+		}
+
+		@Override
+		public int hashCode() {
+			return java.util.Objects.hash(this.direction, this.type,
+					(this.value != null) ? this.value.stripTrailingZeros() : null);
+		}
+
+	}
+
+	/** PUT body. Left out (null) = no change for that part. */
+	public record DaysChange(List<String> dates, PriceChange price, Boolean active, Integer seatsLimit) {
+	}
+
+	/** DELETE body. */
+	public record DaysReset(List<String> dates) {
+	}
+
+	public record Days(List<Day> days) {
+	}
+
+}

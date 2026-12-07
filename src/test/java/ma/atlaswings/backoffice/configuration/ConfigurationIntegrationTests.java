@@ -25,6 +25,7 @@ class ConfigurationIntegrationTests extends IntegrationTestBase {
 	@BeforeEach
 	void cleanConfiguration() {
 		this.jdbc.update("DELETE FROM channel_visits_daily");
+		this.jdbc.update("DELETE FROM products");
 		this.jdbc.update("DELETE FROM categories");
 		this.jdbc.update("DELETE FROM brands");
 		this.jdbc.update("DELETE FROM channels WHERE built_in = false");

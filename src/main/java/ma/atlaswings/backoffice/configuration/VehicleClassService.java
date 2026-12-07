@@ -1,0 +1,186 @@
+package ma.atlaswings.backoffice.configuration;
+
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Timestamp;
+import java.time.Clock;
+import java.time.Instant;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.UUID;
+
+import ma.atlaswings.backoffice.audit.AuditAction;
+import ma.atlaswings.backoffice.audit.AuditLog;
+import ma.atlaswings.backoffice.common.ApiException;
+import ma.atlaswings.backoffice.user.UserResponse;
+
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+/**
+ * The vehicle classes (PRD-21): a shared list in Configuration (Comfort, Luxury...). Not linked
+ * to product prices for now (owner, model v2: prices are per people type, per option). Never
+ * deleted, only turned off (like the rest of Configuration).
+ */
+@Service
+public class VehicleClassService {
+
+	static final String TARGET = "VEHICLE_CLASS";
+
+	static final int DESCRIPTION_MAX = 200;
+
+	private static final String SELECT = """
+			SELECT v.id, v.name, v.description, v.display_order, v.active, v.created_at, v.updated_at,
+			       u.id AS by_id, u.display_name AS by_name
+			FROM vehicle_classes v LEFT JOIN users u ON u.id = v.updated_by""";
+
+	private final JdbcTemplate jdbc;
+
+	private final AuditLog auditLog;
+
+	private final Clock clock;
+
+	public VehicleClassService(JdbcTemplate jdbc, AuditLog auditLog, Clock clock) {
+		this.jdbc = jdbc;
+		this.auditLog = auditLog;
+		this.clock = clock;
+	}
+
+	@Transactional(readOnly = true)
+	public List<VehicleClassResponse> list() {
+		return this.jdbc.query(SELECT + " ORDER BY v.display_order, lower(v.name)", VehicleClassService::row);
+	}
+
+	@Transactional(readOnly = true)
+	public VehicleClassResponse get(UUID id) {
+		return this.jdbc.query(SELECT + " WHERE v.id = ?", VehicleClassService::row, id)
+			.stream()
+			.findFirst()
+			.orElseThrow(() -> ConfigRules.notFound("vehicle_class_not_found", "Vehicle class not found"));
+	}
+
+	/** @throws ApiException 400 validation_error, 409 vehicle_class_name_taken */
+	@Transactional
+	public VehicleClassResponse create(UUID actorId, VehicleClassRequest body) {
+		String name = name(body);
+		String description = description(body);
+		requireFreeName(name, null);
+		UUID id = UUID.randomUUID();
+		Integer last = this.jdbc.queryForObject("SELECT coalesce(max(display_order), 0) FROM vehicle_classes",
+				Integer.class);
+		boolean active = (body.active() == null) || body.active();
+		Instant now = this.clock.instant();
+		this.jdbc.update("""
+				INSERT INTO vehicle_classes (id, name, description, display_order, active, created_at, updated_at,
+				                             updated_by)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?)""", id, name, description, last + 1, active, Timestamp.from(now),
+				Timestamp.from(now), actorId);
+		VehicleClassResponse created = get(id);
+		this.auditLog.record(AuditAction.VEHICLE_CLASS_CREATED, actorId, TARGET, id, null, values(created));
+		return created;
+	}
+
+	/** Name and description; active left out = unchanged. @throws ApiException 404, 400, 409 */
+	@Transactional
+	public VehicleClassResponse update(UUID actorId, UUID id, VehicleClassRequest body) {
+		VehicleClassResponse before = get(id);
+		String name = name(body);
+		String description = description(body);
+		requireFreeName(name, id);
+		boolean active = (body.active() != null) ? body.active() : before.active();
+		VehicleClassResponse probe = new VehicleClassResponse(id, name, description, before.displayOrder(), active,
+				null, null, null);
+		if (!values(before).equals(values(probe))) {
+			this.jdbc.update("""
+					UPDATE vehicle_classes SET name = ?, description = ?, active = ?, updated_at = ?, updated_by = ?
+					WHERE id = ?""", name, description, active, Timestamp.from(this.clock.instant()), actorId, id);
+			this.auditLog.record(AuditAction.VEHICLE_CLASS_UPDATED, actorId, TARGET, id, values(before),
+					values(probe));
+		}
+		return get(id);
+	}
+
+	@Transactional
+	public VehicleClassResponse setActive(UUID actorId, UUID id, boolean active) {
+		VehicleClassResponse before = get(id);
+		if (before.active() != active) {
+			this.jdbc.update("UPDATE vehicle_classes SET active = ?, updated_at = ?, updated_by = ? WHERE id = ?",
+					active, Timestamp.from(this.clock.instant()), actorId, id);
+			this.auditLog.record(active ? AuditAction.VEHICLE_CLASS_ACTIVATED : AuditAction.VEHICLE_CLASS_DEACTIVATED,
+					actorId, TARGET, id, Map.of("active", !active), Map.of("active", active));
+		}
+		return get(id);
+	}
+
+	/** Every id once, first = 1. @throws ApiException 400 invalid_order */
+	@Transactional
+	public List<VehicleClassResponse> reorder(UUID actorId, List<UUID> ids) {
+		List<UUID> before = list().stream().map(VehicleClassResponse::id).toList();
+		if (ids == null || ids.size() != before.size() || !new HashSet<>(before).equals(new HashSet<>(ids))) {
+			throw ApiException.badRequest("invalid_order", "The order is not valid",
+					List.of("ids: every vehicle class id, each once"));
+		}
+		if (!before.equals(ids)) {
+			Timestamp now = Timestamp.from(this.clock.instant());
+			for (int i = 0; i < ids.size(); i++) {
+				this.jdbc.update("""
+						UPDATE vehicle_classes SET display_order = ?, updated_at = ?, updated_by = ?
+						WHERE id = ? AND display_order <> ?""", i + 1, now, actorId, ids.get(i), i + 1);
+			}
+			this.auditLog.record(AuditAction.VEHICLE_CLASSES_REORDERED, actorId, TARGET, null, Map.of("ids", before),
+					Map.of("ids", ids));
+		}
+		return list();
+	}
+
+	private void requireFreeName(String name, UUID self) {
+		List<UUID> same = this.jdbc.queryForList("SELECT id FROM vehicle_classes WHERE lower(name) = ?", UUID.class,
+				name.toLowerCase(Locale.ROOT));
+		if (same.stream().anyMatch((other) -> !other.equals(self))) {
+			throw ConfigRules.conflict("vehicle_class_name_taken", "This name is already used");
+		}
+	}
+
+	private static String name(VehicleClassRequest body) {
+		return ConfigRules.required((body != null) ? body.name() : null, "name", ConfigRules.NAME_MIN,
+				ConfigRules.NAME_MAX);
+	}
+
+	private static String description(VehicleClassRequest body) {
+		return ConfigRules.optional(body.description(), "description", DESCRIPTION_MAX);
+	}
+
+	private static Map<String, Object> values(VehicleClassResponse item) {
+		Map<String, Object> values = new LinkedHashMap<>();
+		values.put("name", item.name());
+		values.put("description", item.description());
+		values.put("active", item.active());
+		return values;
+	}
+
+	private static VehicleClassResponse row(ResultSet rs, int n) throws SQLException {
+		UUID byId = rs.getObject("by_id", UUID.class);
+		return new VehicleClassResponse(rs.getObject("id", UUID.class), rs.getString("name"),
+				rs.getString("description"), rs.getInt("display_order"), rs.getBoolean("active"),
+				rs.getTimestamp("created_at").toInstant(),
+				rs.getTimestamp("updated_at").toInstant(),
+				(byId != null) ? new UserResponse.Inviter(byId, rs.getString("by_name")) : null);
+	}
+
+	/**
+	 * @param name 2 to 60 characters, unique (case does not matter)
+	 * @param description the short line, optional, 200 characters at most
+	 * @param active left out: true (create) or unchanged (edit)
+	 */
+	public record VehicleClassRequest(String name, String description, Boolean active) {
+	}
+
+	public record VehicleClassResponse(UUID id, String name, String description, int displayOrder, boolean active,
+			Instant createdAt, Instant updatedAt, UserResponse.Inviter updatedBy) {
+	}
+
+}

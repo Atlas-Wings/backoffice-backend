@@ -60,7 +60,7 @@ class BrandRefetchTests {
 	void setUp() {
 		when(this.users.findById(this.actor)).thenReturn(Optional.of(mock(User.class)));
 		Clock clock = Clock.fixed(NOW, ZoneOffset.UTC);
-		this.service = new BrandService(this.brands, this.logos, this.users, new ConfigUsage(), this.auditLog,
+		this.service = new BrandService(this.brands, this.logos, this.users, new ConfigUsage(null), this.auditLog,
 				new LiveLogos(this.finder, clock), this.finder, clock);
 		when(this.logos.find(any())).thenReturn(Optional.empty());
 	}
