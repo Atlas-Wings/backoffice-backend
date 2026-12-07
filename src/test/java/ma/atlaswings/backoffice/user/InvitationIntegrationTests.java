@@ -156,8 +156,9 @@ class InvitationIntegrationTests extends IntegrationTestBase {
 		assertThat(owner.post("/api/users/invitations", invite("o2@example.com", "OWNER", null)).statusCode())
 			.isEqualTo(403);
 
+		// Owner decision: only the OWNER invites (Managers neither).
 		assertThat(manager.post("/api/users/invitations", invite("d2@example.com", "FLEET", "DRIVER")).statusCode())
-			.isEqualTo(201);
+			.isEqualTo(403);
 		assertThat(manager.post("/api/users/invitations", invite("m3@example.com", "MANAGER", null)).statusCode())
 			.isEqualTo(403);
 		assertThat(manager.post("/api/users/invitations", invite("o3@example.com", "OWNER", null)).statusCode())

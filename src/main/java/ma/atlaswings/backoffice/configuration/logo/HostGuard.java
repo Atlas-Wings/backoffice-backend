@@ -15,6 +15,9 @@ import java.util.Locale;
  */
 public final class HostGuard {
 
+	/** The reason given when the host has no DNS answer (the site is unreachable, not blocked). */
+	public static final String UNKNOWN_HOST = "unknown host";
+
 	private HostGuard() {
 	}
 
@@ -43,10 +46,10 @@ public final class HostGuard {
 			addresses = resolver.resolve(host);
 		}
 		catch (Exception ex) {
-			throw new BlockedException("unknown host");
+			throw new BlockedException(UNKNOWN_HOST);
 		}
 		if (addresses == null || addresses.length == 0) {
-			throw new BlockedException("unknown host");
+			throw new BlockedException(UNKNOWN_HOST);
 		}
 		for (InetAddress address : addresses) {
 			if (!isPublic(address)) {

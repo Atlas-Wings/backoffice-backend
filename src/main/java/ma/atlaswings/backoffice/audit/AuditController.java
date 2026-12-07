@@ -16,10 +16,9 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /** The action log, read only. There is no endpoint to change or delete it (ACC-20). */
-@Tag(name = "Action log", description = "Read only. OWNER sees everything; MANAGER only category OPERATIONS; "
-		+ "FLEET: 403.")
+@Tag(name = "Action log", description = "Read only. OWNER only (owner decision): MANAGER and FLEET get 403.")
 @RestController
-@PreAuthorize("hasAnyRole('OWNER', 'MANAGER')")
+@PreAuthorize("hasRole('OWNER')")
 public class AuditController {
 
 	private final AuditQueryService service;

@@ -15,7 +15,11 @@ import jakarta.persistence.Table;
 
 import ma.atlaswings.backoffice.user.User;
 
-/** A product category (CFG-03..07). Inactive: hidden from the forms, no new products. */
+/**
+ * A product category (CFG-03..07). Categories form a tree with unlimited levels (parentId).
+ * Inactive: hidden from the forms, no new products; an inactive category hides everything below
+ * it too.
+ */
 @Entity
 @Table(name = "categories")
 public class Category {
@@ -38,6 +42,10 @@ public class Category {
 	@Column(name = "booking_form_key", length = 60)
 	private String bookingFormKey;
 
+	/** The parent category, or null for a top-level one. */
+	@Column(name = "parent_id")
+	private UUID parentId;
+
 	@Column(name = "created_at", nullable = false)
 	private Instant createdAt;
 
@@ -51,9 +59,10 @@ public class Category {
 	protected Category() {
 	}
 
-	public Category(String name, String description, int displayOrder, String bookingFormKey, boolean active,
-			User by, Instant now) {
+	public Category(UUID parentId, String name, String description, int displayOrder, String bookingFormKey,
+			boolean active, User by, Instant now) {
 		this.id = UUID.randomUUID();
+		this.parentId = parentId;
 		this.createdAt = now;
 		update(name, description, displayOrder, bookingFormKey, active, by, now);
 	}
@@ -73,6 +82,13 @@ public class Category {
 		changed(by, now);
 	}
 
+	/** Moves the category to another parent (or to the top level), at this place. */
+	public void moveTo(UUID parentId, int displayOrder, User by, Instant now) {
+		this.parentId = parentId;
+		this.displayOrder = displayOrder;
+		changed(by, now);
+	}
+
 	public void setDisplayOrder(int displayOrder, User by, Instant now) {
 		this.displayOrder = displayOrder;
 		changed(by, now);
@@ -86,6 +102,7 @@ public class Category {
 	/** The values shown in the action log. */
 	public Map<String, Object> values() {
 		Map<String, Object> values = new LinkedHashMap<>();
+		values.put("parentId", this.parentId);
 		values.put("name", this.name);
 		values.put("description", this.description);
 		values.put("displayOrder", this.displayOrder);
@@ -96,6 +113,14 @@ public class Category {
 
 	public UUID getId() {
 		return this.id;
+	}
+
+	public UUID getParentId() {
+		return this.parentId;
+	}
+
+	public boolean isTopLevel() {
+		return this.parentId == null;
 	}
 
 	public String getName() {

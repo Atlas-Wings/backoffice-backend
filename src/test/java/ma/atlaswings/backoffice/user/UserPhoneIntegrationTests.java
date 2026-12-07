@@ -27,8 +27,8 @@ class UserPhoneIntegrationTests extends IntegrationTestBase {
 		assertThat(owner.get("/api/users").body()).contains("\"phone\":\"+212612345678\"");
 		assertThat(owner.get("/api/users/" + driver.getId() + "/details").body())
 			.contains("\"phone\":\"+212612345678\"");
-		assertThat(loggedIn("manager@example.com").get("/api/users/" + driver.getId()).body())
-			.contains("\"phone\":\"+212612345678\"");
+		// Owner decision: the Users page is OWNER only.
+		assertThat(loggedIn("manager@example.com").get("/api/users/" + driver.getId()).statusCode()).isEqualTo(403);
 		assertThat(this.jdbc.queryForObject(
 				"SELECT new_value::text FROM audit_log WHERE action = 'USER_INVITED' AND target_id = ?", String.class,
 				driver.getId().toString()))

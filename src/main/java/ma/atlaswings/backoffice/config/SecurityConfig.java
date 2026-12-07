@@ -40,8 +40,10 @@ import org.springframework.session.web.http.DefaultCookieSerializer;
 /**
  * Deny by default. Public: ping, health, CSRF token, login, logout, forgot and reset
  * password, invite check and accept. FLEET users only reach {@code /api/auth/**},
- * {@code /api/me}, {@code /api/me/**} and {@code /api/fleet/**}; the rest of {@code /api} is for OWNER and
- * MANAGER (finer rules with {@code @PreAuthorize} and in the services). The API docs
+ * {@code /api/me}, {@code /api/me/**} and {@code /api/fleet/**}. The Workspace ({@code /api/users},
+ * {@code /api/audit}) and Configuration ({@code /api/config}) are OWNER only; the rest of
+ * {@code /api} is for OWNER and MANAGER (finer rules with {@code @PreAuthorize} and in the
+ * services). The API docs
  * (Swagger) are public only when springdoc is on and the prod profile is not active.
  * <p>
  * Sessions are server-side (Spring Session JDBC, SESSION cookie): 12 hours idle, 12 hours
@@ -75,6 +77,9 @@ public class SecurityConfig {
 				.permitAll()
 				.requestMatchers(HttpMethod.POST, "/api/auth/login", "/api/auth/logout", "/api/auth/forgot-password",
 						"/api/auth/reset-password", "/api/auth/accept-invite")
+				.permitAll()
+				// The public booking form: a brand's logo (read only, no personal data).
+				.requestMatchers(HttpMethod.GET, "/api/public/brands/*/logo")
 				.permitAll();
 			if (openApiDocs) {
 				requests.requestMatchers(HttpMethod.GET, API_DOCS_PATHS).permitAll();
@@ -84,8 +89,10 @@ public class SecurityConfig {
 				.hasAuthority(SessionLogin.TWO_FACTOR_PENDING)
 				.requestMatchers(HttpMethod.POST, "/api/auth/2fa/setup", "/api/auth/2fa/confirm")
 				.hasAnyAuthority(SessionLogin.TWO_FACTOR_PENDING, "ROLE_OWNER", "ROLE_MANAGER", "ROLE_FLEET");
-			// Configuration (Module 2): OWNER only (CFG-01). Managers and Fleet get 403.
-			requests.requestMatchers("/api/config/**").hasRole("OWNER");
+			// The Workspace (Users, Action log) and Configuration (Module 2): OWNER only (owner decision,
+			// CFG-01). Managers and Fleet get 403. Their own data stays under /api/me and /api/auth.
+			requests.requestMatchers("/api/users", "/api/users/**", "/api/audit", "/api/audit/**", "/api/config/**")
+				.hasRole("OWNER");
 			// Every role (FLEET included): its own auth calls, profile and trips. Everything else under
 			// /api is for OWNER and MANAGER only (finer rules: @PreAuthorize and the services).
 			requests.requestMatchers("/api/auth/**", "/api/me", "/api/me/**", "/api/fleet/**")

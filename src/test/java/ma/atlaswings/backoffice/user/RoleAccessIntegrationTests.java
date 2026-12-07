@@ -42,8 +42,8 @@ class RoleAccessIntegrationTests extends IntegrationTestBase {
 
 		assertThat(manager.put("/api/users/" + owner.getId() + "/role", "{\"role\":\"MANAGER\"}").statusCode())
 			.isEqualTo(403);
-		assertThat(manager.get("/api/users/" + owner.getId()).statusCode()).isEqualTo(404);
-		assertThat(manager.post("/api/users/" + owner.getId() + "/disable", null).statusCode()).isEqualTo(404);
+		assertThat(manager.get("/api/users/" + owner.getId()).statusCode()).isEqualTo(403);
+		assertThat(manager.post("/api/users/" + owner.getId() + "/disable", null).statusCode()).isEqualTo(403);
 	}
 
 	@Test

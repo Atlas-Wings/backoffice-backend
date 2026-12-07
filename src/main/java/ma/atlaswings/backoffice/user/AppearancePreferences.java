@@ -31,11 +31,12 @@ import tools.jackson.databind.json.JsonMapper;
  * ones load as the default); templates solar-dusk and sage-garden and five accents added;
  * 4 = Comfort switches {@code menuOpenOnHover}, {@code stickyHeaders} and
  * {@code showTooltips} added (optional on PUT: a missing one keeps its saved value).
+ * Later in v4: {@code showNavCounts} (counters in the sidebar, default on), optional the same way.
  */
 public record AppearancePreferences(int version, String theme, String template, String accent, String shape,
 		String sidebar, String font, String textSize, String iconSet, String iconStyle, String density,
 		boolean reduceMotion, boolean activeMarker, boolean menuOpenOnHover, boolean stickyHeaders,
-		boolean showTooltips) {
+		boolean showTooltips, boolean showNavCounts) {
 
 	public static final int CURRENT_VERSION = 4;
 
@@ -55,7 +56,8 @@ public record AppearancePreferences(int version, String theme, String template, 
 	static final Set<String> FIXED = Set.of("iconSet", "iconStyle");
 
 	/** On/off fields a PUT may leave out: the saved value (or the default) is kept. */
-	static final Set<String> OPTIONAL_SWITCHES = Set.of("menuOpenOnHover", "stickyHeaders", "showTooltips");
+	static final Set<String> OPTIONAL_SWITCHES = Set.of("menuOpenOnHover", "stickyHeaders", "showTooltips",
+			"showNavCounts");
 
 	static final String VERSION = "version";
 
@@ -87,6 +89,7 @@ public record AppearancePreferences(int version, String theme, String template, 
 		switches.put("menuOpenOnHover", false);
 		switches.put("stickyHeaders", true);
 		switches.put("showTooltips", true);
+		switches.put("showNavCounts", true);
 		return Collections.unmodifiableMap(switches);
 	}
 
@@ -191,7 +194,8 @@ public record AppearancePreferences(int version, String theme, String template, 
 				value(values, "accent"), value(values, "shape"), value(values, "sidebar"), value(values, "font"),
 				value(values, "textSize"), value(values, "iconSet"), value(values, "iconStyle"),
 				value(values, "density"), flag(flags, "reduceMotion"), flag(flags, "activeMarker"),
-				flag(flags, "menuOpenOnHover"), flag(flags, "stickyHeaders"), flag(flags, "showTooltips"));
+				flag(flags, "menuOpenOnHover"), flag(flags, "stickyHeaders"), flag(flags, "showTooltips"),
+				flag(flags, "showNavCounts"));
 	}
 
 	private static String value(Map<String, String> values, String key) {
@@ -210,6 +214,7 @@ public record AppearancePreferences(int version, String theme, String template, 
 			case "menuOpenOnHover" -> this.menuOpenOnHover;
 			case "stickyHeaders" -> this.stickyHeaders;
 			case "showTooltips" -> this.showTooltips;
+			case "showNavCounts" -> this.showNavCounts;
 			default -> throw new IllegalArgumentException(key);
 		};
 	}

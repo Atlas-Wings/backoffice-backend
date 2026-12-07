@@ -8,15 +8,15 @@ import org.springframework.data.jpa.repository.Query;
 
 public interface CategoryRepository extends JpaRepository<Category, UUID> {
 
-	/** Display order, then name. */
+	/** Every category and sub-category, by display order, then name. */
 	@Query("select c from Category c left join fetch c.updatedBy order by c.displayOrder, lower(c.name)")
 	List<Category> findAllOrdered();
 
-	boolean existsByNameIgnoreCase(String name);
+	/** The top-level categories, or the sub-categories of one parent, in order. */
+	@Query("select c from Category c where c.parentId is null order by c.displayOrder, lower(c.name)")
+	List<Category> findTopLevel();
 
-	boolean existsByNameIgnoreCaseAndIdNot(String name, UUID id);
-
-	@Query("select coalesce(max(c.displayOrder), 0) from Category c")
-	int maxDisplayOrder();
+	@Query("select c from Category c where c.parentId = :parentId order by c.displayOrder, lower(c.name)")
+	List<Category> findChildren(UUID parentId);
 
 }

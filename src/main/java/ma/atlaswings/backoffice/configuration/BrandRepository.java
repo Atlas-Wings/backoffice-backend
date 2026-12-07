@@ -21,4 +21,6 @@ public interface BrandRepository extends JpaRepository<Brand, UUID> {
 
 	boolean existsByPublicId(String publicId);
 
+	java.util.Optional<Brand> findByPublicId(String publicId);
+
 }

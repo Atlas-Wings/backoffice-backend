@@ -33,7 +33,9 @@ public class CategoryController {
 		this.service = service;
 	}
 
-	@Operation(summary = "All categories", description = "By display order, then name.")
+	@Operation(summary = "All categories, with their sub-categories",
+			description = "The top-level categories in order; each has children (its sub-categories, in order). "
+					+ "visible: active, and every category above it is active too.")
 	@GetMapping
 	public List<CategoryResponse> list() {
 		return this.service.list();
@@ -45,42 +47,77 @@ public class CategoryController {
 		return this.service.get(id);
 	}
 
-	@Operation(summary = "New category", description = "400 validation_error, 409 category_name_taken.")
+	@Operation(summary = "New category or sub-category",
+			description = "parentId (optional): any category, to make a sub-category (unlimited levels). "
+					+ "400 validation_error or invalid_parent, 409 category_name_taken (unique inside a parent).")
 	@PostMapping
 	@ResponseStatus(HttpStatus.CREATED)
 	public CategoryResponse create(@AuthenticationPrincipal AuthUser actor, @RequestBody CategoryRequest body) {
 		return this.service.create(actor.id(), body);
 	}
 
-	@Operation(summary = "Edit a category", description = "The full category. displayOrder and active left out: "
-			+ "unchanged. 400 validation_error, 404 category_not_found, 409 category_name_taken.")
+	@Operation(summary = "Edit a category or sub-category", description = "The full category; its parent does "
+			+ "not change here (see /parent). displayOrder and active left out: unchanged. 400 validation_error, "
+			+ "404 category_not_found, 409 category_name_taken.")
 	@PutMapping("/{id}")
 	public CategoryResponse update(@AuthenticationPrincipal AuthUser actor, @PathVariable UUID id,
 			@RequestBody CategoryRequest body) {
 		return this.service.update(actor.id(), id, body);
 	}
 
-	@Operation(summary = "New order", description = "Body: {\"ids\": [every category id, first one first]}. "
-			+ "Sets displayOrder 1, 2, 3... 400 invalid_order.")
+	@Operation(summary = "New order inside one parent",
+			description = "Body: {\"parentId\": null or a top-level id, \"ids\": [every id of that list, first one "
+					+ "first]}. parentId null (or left out): the top-level categories. Sets displayOrder 1, 2, 3... "
+					+ "400 invalid_order.")
 	@PutMapping("/order")
 	public List<CategoryResponse> reorder(@AuthenticationPrincipal AuthUser actor, @RequestBody OrderRequest body) {
-		return this.service.reorder(actor.id(), (body != null) ? body.ids() : null);
+		return this.service.reorder(actor.id(), (body != null) ? body.parentId() : null,
+				(body != null) ? body.ids() : null);
 	}
 
-	@Operation(summary = "Activate a category")
+	@Operation(summary = "Move a category (drag and drop)",
+			description = "Body: {\"parentId\": any category id, or null for the top level, \"index\": the place "
+					+ "in that list, 0 = first (left out or too big: last)}. Any level (unlimited levels). Both the "
+					+ "old and the new list are numbered again. 400 invalid_parent (unknown, itself or one of its "
+					+ "own sub-categories), 409 category_name_taken. Logged as CATEGORY_MOVED.")
+	@PutMapping("/{id}/move")
+	public CategoryResponse move(@AuthenticationPrincipal AuthUser actor, @PathVariable UUID id,
+			@RequestBody MoveRequest body) {
+		return this.service.move(actor.id(), id, (body != null) ? body.parentId() : null,
+				(body != null) ? body.index() : null);
+	}
+
+	@Operation(summary = "Move under another parent (last in the list)",
+			description = "Body: {\"parentId\": any category id, or null for the top level}. Same as /move "
+					+ "without index.")
+	@PutMapping("/{id}/parent")
+	public CategoryResponse moveToParent(@AuthenticationPrincipal AuthUser actor, @PathVariable UUID id,
+			@RequestBody ParentRequest body) {
+		return this.service.moveToParent(actor.id(), id, (body != null) ? body.parentId() : null);
+	}
+
+	@Operation(summary = "Turn a category on (the status switch)")
 	@PostMapping("/{id}/activate")
 	public CategoryResponse activate(@AuthenticationPrincipal AuthUser actor, @PathVariable UUID id) {
 		return this.service.setActive(actor.id(), id, true);
 	}
 
-	@Operation(summary = "Deactivate a category", description = "Hidden from the booking forms, no new products. "
-			+ "Categories are never deleted (owner decision): DELETE answers 405.")
+	@Operation(summary = "Turn a category off (the status switch)", description = "Hidden from the booking forms, no "
+			+ "new products; turning a category off hides everything below it (visible false, their own "
+			+ "active stays). Categories are never deleted (owner decision): DELETE answers 405.")
 	@PostMapping("/{id}/deactivate")
 	public CategoryResponse deactivate(@AuthenticationPrincipal AuthUser actor, @PathVariable UUID id) {
 		return this.service.setActive(actor.id(), id, false);
 	}
 
-	public record OrderRequest(List<UUID> ids) {
+	public record OrderRequest(UUID parentId, List<UUID> ids) {
+	}
+
+	public record ParentRequest(UUID parentId) {
+	}
+
+	/** @param index the place in the new list, 0 = first; null = last */
+	public record MoveRequest(UUID parentId, Integer index) {
 	}
 
 }

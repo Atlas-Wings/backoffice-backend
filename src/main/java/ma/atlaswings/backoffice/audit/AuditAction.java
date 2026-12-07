@@ -54,10 +54,14 @@ public enum AuditAction {
 	CATEGORY_ACTIVATED(AuditCategory.CONFIG),
 	CATEGORY_DEACTIVATED(AuditCategory.CONFIG),
 	CATEGORIES_REORDERED(AuditCategory.CONFIG),
+	/** A category moved to another parent or place (drag and drop). */
+	CATEGORY_MOVED(AuditCategory.CONFIG),
 	BRAND_CREATED(AuditCategory.CONFIG),
 	BRAND_UPDATED(AuditCategory.CONFIG),
 	BRAND_LOGO_CHANGED(AuditCategory.CONFIG),
 	BRAND_LOGO_REMOVED(AuditCategory.CONFIG),
+	/** "Fetch again": the website was read again ({@code newValue}: url, logoUpdated, nameUpdated). */
+	BRAND_REFETCHED(AuditCategory.CONFIG),
 	BRAND_ACTIVATED(AuditCategory.CONFIG),
 	BRAND_DEACTIVATED(AuditCategory.CONFIG),
 	CHANNEL_CREATED(AuditCategory.CONFIG),

@@ -32,8 +32,12 @@ public class FormSettingsController {
 	}
 
 	@Operation(summary = "Save the booking form settings",
-			description = "The full settings: {\"version\":1,\"whatsappNote\":{\"text\":\"...\"}} (enabled may be "
-					+ "sent, it must be true). Text 1 to 300 characters. No other keys. 400 invalid_form_settings.")
+			description = "The full settings, version 2: {version:2, dates{minNoticeHours 0-720, maxMonthsAhead 1-24, "
+					+ "firstSlot/lastSlot \"HH:mm\" (first < last), slotStepMinutes 15|30|60}, tickets{maxPerBooking "
+					+ "1-50, infantsCountTowardMax}, contact{languages (1+ of en fr ar es de it pt nl), "
+					+ "allowPasteConfirmEmail}, help{whatsappNumber: null, \"\" or a valid number with its country code "
+					+ "(checked with libphonenumber, saved as E.164)}}. No other keys, no repeats. 400 invalid_form_settings with "
+					+ "reasons [\"dates.lastSlot: must be after dates.firstSlot\", ...]. Logged as FORM_SETTINGS_CHANGED.")
 	@PutMapping("/api/config/form-settings")
 	public FormSettingsResponse update(@AuthenticationPrincipal AuthUser actor,
 			@RequestBody(required = false) @Schema(implementation = FormSettingsService.FormSettings.class)

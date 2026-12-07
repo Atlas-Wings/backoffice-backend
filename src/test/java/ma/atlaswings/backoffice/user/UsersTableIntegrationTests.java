@@ -60,20 +60,19 @@ class UsersTableIntegrationTests extends IntegrationTestBase {
 	}
 
 	@Test
-	void managerSeesOnlyFleetRowsAndCounts() throws Exception {
+	void onlyTheOwnerOpensTheUsersTable() throws Exception {
 		user("owner@example.com", Role.OWNER);
 		user("manager@example.com", Role.MANAGER);
-		user("driver@example.com", Role.FLEET);
-		Client owner = loggedIn("owner@example.com");
-		invite(owner, "m2@example.com", "Manager Two", "MANAGER", null);
+		User driver = user("driver@example.com", Role.FLEET);
 		Client manager = loggedIn("manager@example.com");
-		invite(manager, "car@example.com", "Car One", "FLEET", "CAR");
 
-		JsonNode list = json(manager.get("/api/users"));
-		assertThat(emails(list)).containsExactlyInAnyOrder("driver@example.com", "car@example.com");
-		assertThat(list.get("counts").toString())
-			.isEqualTo("{\"INVITED\":1,\"INVITE_EXPIRED\":0,\"ACTIVE\":1,\"DISABLED\":0}");
+		// Owner decision: Managers lose the Users page (list, details, invite).
+		assertThat(manager.get("/api/users").statusCode()).isEqualTo(403);
+		assertThat(manager.get("/api/users/" + driver.getId() + "/details").statusCode()).isEqualTo(403);
+		assertThat(manager.post("/api/users/invitations",
+				InvitationIntegrationTests.invite("car@example.com", "FLEET", "CAR")).statusCode()).isEqualTo(403);
 		assertThat(loggedIn("driver@example.com").get("/api/users").statusCode()).isEqualTo(403);
+		assertThat(this.users.findByEmail("car@example.com")).isEmpty();
 	}
 
 	@Test
@@ -195,29 +194,6 @@ class UsersTableIntegrationTests extends IntegrationTestBase {
 		// Sessions last at most 12 hours: log in again.
 		client = loggedIn("owner@example.com");
 		assertThat(json(client.get("/api/users/" + id + "/details")).get("invite").get("expired").asBoolean()).isTrue();
-	}
-
-	@Test
-	void managersDoNotGetDeviceIpOrBackupCodes() throws Exception {
-		user("owner@example.com", Role.OWNER);
-		user("manager@example.com", Role.MANAGER);
-		User driver = user("driver@example.com", Role.FLEET);
-		client().header("X-Forwarded-For", "203.0.113.9").login("driver@example.com", PASSWORD);
-		Client manager = loggedIn("manager@example.com");
-		manager.post("/api/users/" + driver.getId() + "/disable", null);
-
-		JsonNode details = json(manager.get("/api/users/" + driver.getId() + "/details"));
-
-		assertThat(details.get("lastLogin").get("at").isNull()).isFalse();
-		assertThat(details.get("lastLogin").get("ip").isNull()).isTrue();
-		assertThat(details.get("lastLogin").get("userAgent").isNull()).isTrue();
-		assertThat(details.get("twoFactor").get("backupCodesLeft").isNull()).isTrue();
-		details.get("recentActions").forEach((entry) -> {
-			assertThat(entry.get("clientIp").isNull()).isTrue();
-			assertThat(entry.get("userAgent").isNull()).isTrue();
-		});
-		User other = user("other-manager@example.com", Role.MANAGER);
-		assertThat(manager.get("/api/users/" + other.getId() + "/details").statusCode()).isEqualTo(404);
 	}
 
 	@Test

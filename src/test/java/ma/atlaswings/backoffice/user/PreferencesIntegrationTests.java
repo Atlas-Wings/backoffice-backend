@@ -13,12 +13,14 @@ class PreferencesIntegrationTests extends IntegrationTestBase {
 	private static final String DEFAULTS = """
 			{"version":4,"theme":"system","template":"atlas","accent":"auto","shape":"rounded","sidebar":"inset",\
 			"font":"geist","textSize":"md","iconSet":"iconsax","iconStyle":"bulk","density":"comfortable",\
-			"reduceMotion":false,"activeMarker":false,"menuOpenOnHover":false,"stickyHeaders":true,"showTooltips":true}""";
+			"reduceMotion":false,"activeMarker":false,"menuOpenOnHover":false,"stickyHeaders":true,"showTooltips":true,\
+			"showNavCounts":true}""";
 
 	private static final String CUSTOM = """
 			{"version":4,"theme":"dark","template":"ocean-breeze","accent":"emerald","shape":"pill","sidebar":"lined",\
 			"font":"dm-sans","textSize":"lg","iconSet":"iconsax","iconStyle":"bulk","density":"compact",\
-			"reduceMotion":true,"activeMarker":true,"menuOpenOnHover":true,"stickyHeaders":false,"showTooltips":false}""";
+			"reduceMotion":true,"activeMarker":true,"menuOpenOnHover":true,"stickyHeaders":false,"showTooltips":false,\
+			"showNavCounts":false}""";
 
 	@Test
 	void newUserGetsTheDefaults() throws Exception {
@@ -155,7 +157,7 @@ class PreferencesIntegrationTests extends IntegrationTestBase {
 				{"version":4,"theme":"dark","template":"atlas","accent":"teal","shape":"soft","sidebar":"floating",\
 				"font":"geist","textSize":"lg","iconSet":"iconsax","iconStyle":"bulk","density":"compact",\
 				"reduceMotion":true,"activeMarker":false,"menuOpenOnHover":false,"stickyHeaders":true,\
-				"showTooltips":true}""");
+				"showTooltips":true,"showNavCounts":true}""");
 	}
 
 	@Test
@@ -198,7 +200,8 @@ class PreferencesIntegrationTests extends IntegrationTestBase {
 				CUSTOM.replace(",\"menuOpenOnHover\":true,\"stickyHeaders\":false,\"showTooltips\":false", ""));
 
 		assertThat(saved.statusCode()).isEqualTo(200);
-		assertThat(saved.body()).endsWith("\"menuOpenOnHover\":false,\"stickyHeaders\":true,\"showTooltips\":true}");
+		assertThat(saved.body()).endsWith("\"menuOpenOnHover\":false,\"stickyHeaders\":true,\"showTooltips\":true,"
+				+ "\"showNavCounts\":false}");
 	}
 
 	@Test
@@ -285,6 +288,27 @@ class PreferencesIntegrationTests extends IntegrationTestBase {
 					.replace("\"dm-sans\"", "\"geist\"")
 					.replace("\"sidebar\":\"lined\"", "\"sidebar\":\"inset\""));
 		}
+	}
+
+	@Test
+	void showNavCountsIsOnByDefaultAndOptionalOnSave() throws Exception {
+		User owner = user("owner@example.com", Role.OWNER);
+		// Saved before the switch existed: it reads as on.
+		this.jdbc.update("UPDATE users SET preferences = ?::jsonb WHERE id = ?",
+				CUSTOM.replace(",\"showNavCounts\":false", ""), owner.getId());
+		Client client = loggedIn("owner@example.com");
+		assertThat(client.get("/api/me/preferences").body()).contains("\"showNavCounts\":true");
+
+		// Turned off, then a save that leaves it out keeps it off.
+		assertThat(client.put("/api/me/preferences", CUSTOM).body()).contains("\"showNavCounts\":false");
+		HttpResponse<String> saved = client.put("/api/me/preferences",
+				CUSTOM.replace("\"theme\":\"dark\"", "\"theme\":\"light\"").replace(",\"showNavCounts\":false", ""));
+		assertThat(saved.statusCode()).isEqualTo(200);
+		assertThat(saved.body()).contains("\"theme\":\"light\"").contains("\"showNavCounts\":false");
+		assertThat(client.get("/api/auth/me").body()).contains("\"showNavCounts\":false");
+
+		assertBadRequest(client, CUSTOM.replace("\"showNavCounts\":false", "\"showNavCounts\":\"no\""),
+				"showNavCounts: must be true or false");
 	}
 
 	private void assertBadRequest(Client client, String body, String reason) throws Exception {

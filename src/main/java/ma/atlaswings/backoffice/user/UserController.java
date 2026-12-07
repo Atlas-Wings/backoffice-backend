@@ -34,14 +34,14 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * User management. OWNER and MANAGER only (a Manager sees and manages FLEET users only,
- * see {@link UserAccess}). A user you may not see answers 404.
+ * User management (the Users page of the Workspace). OWNER only (owner decision): MANAGER
+ * and FLEET get 403. {@link UserAccess} still checks each target user as a second line.
  */
-@Tag(name = "Users", description = "Invite, list, disable, enable, change role. OWNER and MANAGER only; "
-		+ "a MANAGER only sees and manages FLEET users. A user you may not see answers 404.")
+@Tag(name = "Users", description = "Invite, list, disable, enable, change role, two-factor, details. "
+		+ "OWNER only: MANAGER and FLEET get 403.")
 @RestController
 @RequestMapping("/api/users")
-@PreAuthorize("hasAnyRole('OWNER', 'MANAGER')")
+@PreAuthorize("hasRole('OWNER')")
 public class UserController {
 
 	private final UserAdminService service;

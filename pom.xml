@@ -18,6 +18,7 @@
 		<springdoc.version>3.2.1</springdoc.version>
 		<bouncycastle.version>1.87</bouncycastle.version>
 		<zxing.version>3.5.4</zxing.version>
+		<libphonenumber.version>9.0.45</libphonenumber.version>
 	</properties>
 	<dependencies>
 		<dependency>
@@ -64,6 +65,12 @@
 			<groupId>com.google.zxing</groupId>
 			<artifactId>core</artifactId>
 			<version>${zxing.version}</version>
+		</dependency>
+		<dependency>
+			<!-- Phone number checks (help WhatsApp number, booking requests) -->
+			<groupId>com.googlecode.libphonenumber</groupId>
+			<artifactId>libphonenumber</artifactId>
+			<version>${libphonenumber.version}</version>
 		</dependency>
 		<dependency>
 			<!-- OpenAPI docs + Swagger UI. Local only: turned off in the prod profile. -->

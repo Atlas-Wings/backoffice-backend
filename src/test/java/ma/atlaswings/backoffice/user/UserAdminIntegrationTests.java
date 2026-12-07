@@ -11,9 +11,9 @@ import org.junit.jupiter.api.Test;
 class UserAdminIntegrationTests extends IntegrationTestBase {
 
 	@Test
-	void ownerSeesEveryoneManagerSeesOnlyFleet() throws Exception {
+	void onlyTheOwnerSeesUsers() throws Exception {
 		user("owner@example.com", Role.OWNER);
-		User manager = user("manager@example.com", Role.MANAGER);
+		user("manager@example.com", Role.MANAGER);
 		User driver = user("driver@example.com", Role.FLEET);
 
 		HttpResponse<String> all = loggedIn("owner@example.com").get("/api/users");
@@ -22,16 +22,10 @@ class UserAdminIntegrationTests extends IntegrationTestBase {
 			.contains("\"totalItems\":3")
 			.contains("\"page\":0");
 
+		// Owner decision: the Workspace is OWNER only, Managers included.
 		Client managerClient = loggedIn("manager@example.com");
-		HttpResponse<String> fleetOnly = managerClient.get("/api/users");
-		assertThat(fleetOnly.body()).contains("driver@example.com")
-			.doesNotContain("owner@example.com")
-			.doesNotContain("\"email\":\"manager@example.com\"")
-			.contains("\"totalItems\":1");
-		// A filter cannot widen it.
-		assertThat(managerClient.get("/api/users?role=OWNER").body()).contains("\"totalItems\":0");
-		assertThat(managerClient.get("/api/users/" + driver.getId()).statusCode()).isEqualTo(200);
-		assertThat(managerClient.get("/api/users/" + manager.getId()).statusCode()).isEqualTo(404);
+		assertThat(managerClient.get("/api/users").statusCode()).isEqualTo(403);
+		assertThat(managerClient.get("/api/users/" + driver.getId()).statusCode()).isEqualTo(403);
 	}
 
 	@Test
@@ -75,17 +69,15 @@ class UserAdminIntegrationTests extends IntegrationTestBase {
 	}
 
 	@Test
-	void managerDisablesFleetOnly() throws Exception {
-		User owner = user("owner@example.com", Role.OWNER);
-		User otherManager = user("m2@example.com", Role.MANAGER);
+	void managersCannotDisableAnyone() throws Exception {
+		user("owner@example.com", Role.OWNER);
 		User driver = user("driver@example.com", Role.FLEET);
 		user("manager@example.com", Role.MANAGER);
 		Client manager = loggedIn("manager@example.com");
 
-		assertThat(manager.post("/api/users/" + driver.getId() + "/disable", null).statusCode()).isEqualTo(200);
-		assertThat(manager.post("/api/users/" + otherManager.getId() + "/disable", null).statusCode())
-			.isEqualTo(404);
-		assertThat(manager.post("/api/users/" + owner.getId() + "/disable", null).statusCode()).isEqualTo(404);
+		assertThat(manager.post("/api/users/" + driver.getId() + "/disable", null).statusCode()).isEqualTo(403);
+		assertThat(manager.post("/api/users/" + driver.getId() + "/enable", null).statusCode()).isEqualTo(403);
+		assertThat(this.users.findById(driver.getId()).orElseThrow().isEnabled()).isTrue();
 	}
 
 	@Test

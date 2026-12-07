@@ -8,8 +8,6 @@ import java.util.ArrayList;
 import java.util.List;
 
 import ma.atlaswings.backoffice.IntegrationTestBase;
-import ma.atlaswings.backoffice.configuration.logo.LogoFinder;
-import ma.atlaswings.backoffice.configuration.logo.LogoPreviews;
 import ma.atlaswings.backoffice.user.Role;
 import ma.atlaswings.backoffice.user.User;
 import org.junit.jupiter.api.BeforeEach;
@@ -23,9 +21,6 @@ class ConfigurationIntegrationTests extends IntegrationTestBase {
 	private static final JsonMapper JSON = JsonMapper.builder().build();
 
 	private static final byte[] PNG = { (byte) 0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n', 0, 0, 0, 13 };
-
-	@org.springframework.beans.factory.annotation.Autowired
-	private LogoPreviews previews;
 
 	@BeforeEach
 	void cleanConfiguration() {
@@ -124,7 +119,10 @@ class ConfigurationIntegrationTests extends IntegrationTestBase {
 		assertThat(brand.get("websiteUrl").asString()).isEqualTo("https://www.atlaswings.ma");
 		String publicId = brand.get("publicId").asString();
 		assertThat(publicId).matches("brand_[a-z0-9]{8}");
-		assertThat(brand.get("logoUrl").isNull()).isTrue();
+		// The logo is fetched live from the website: the URL is always there (404 when there is none).
+		assertThat(brand.get("logoUrl").asString()).startsWith("/api/config/brands/" + brand.get("id").asString()
+				+ "/logo?v=w");
+		assertThat(brand.get("logoSource").asString()).isEqualTo("website");
 		assertThat(brand.get("requestCount").asLong()).isZero();
 
 		assertError(client.post("/api/config/brands", "{\"name\":\"Other\",\"websiteUrl\":\"http://other.ma\"}"), 400,
@@ -138,15 +136,20 @@ class ConfigurationIntegrationTests extends IntegrationTestBase {
 
 		String id = brand.get("id").asString();
 		JsonNode edited = json(client.put("/api/config/brands/" + id,
-				"{\"name\":\"Atlas Wings Travel\",\"websiteUrl\":\"atlaswings.com\"}"));
+				"{\"name\":\"Atlas Wings Travel\",\"websiteUrl\":\"atlaswings.invalid\"}"));
 		assertThat(edited.get("publicId").asString()).isEqualTo(publicId);
-		assertThat(edited.get("websiteUrl").asString()).isEqualTo("https://atlaswings.com");
+		assertThat(edited.get("websiteUrl").asString()).isEqualTo("https://atlaswings.invalid");
+		// A new website gives a new logo URL (its logo is fetched next time).
+		assertThat(edited.get("logoUrl").asString()).isNotEqualTo(brand.get("logoUrl").asString());
 
 		JsonNode withLogo = json(client.putFile("/api/config/brands/" + id + "/logo", "logo.png", PNG));
 		String logoUrl = withLogo.get("logoUrl").asString();
-		assertThat(logoUrl).startsWith("/api/config/brands/" + id + "/logo?v=");
+		assertThat(logoUrl).startsWith("/api/config/brands/" + id + "/logo?v=u");
+		assertThat(withLogo.get("logoSource").asString()).isEqualTo("upload");
 		HttpResponse<byte[]> image = client.getBytes(logoUrl);
 		assertThat(image.statusCode()).isEqualTo(200);
+		assertThat(image.headers().firstValue("X-Logo-Source")).hasValue("upload");
+		assertThat(image.headers().firstValue("Cache-Control").orElseThrow()).contains("private");
 		assertThat(image.headers().firstValue("Content-Type")).hasValue("image/png");
 		assertThat(image.headers().firstValue("Content-Security-Policy").orElseThrow()).contains("sandbox");
 		assertThat(image.body()).isEqualTo(PNG);
@@ -164,7 +167,9 @@ class ConfigurationIntegrationTests extends IntegrationTestBase {
 		assertThat(client.getBytes("/api/config/brands/" + id + "/logo").headers().firstValue("Content-Type"))
 			.hasValue("image/svg+xml");
 
-		assertThat(json(client.delete("/api/config/brands/" + id + "/logo")).get("logoUrl").isNull()).isTrue();
+		// Without the upload, the website's logo is shown: this site does not exist, so 404.
+		assertThat(json(client.delete("/api/config/brands/" + id + "/logo")).get("logoSource").asString())
+			.isEqualTo("website");
 		assertError(client.get("/api/config/brands/" + id + "/logo"), 404, "logo_not_found");
 
 		assertThat(json(client.post("/api/config/brands/" + id + "/deactivate", null)).get("active").asBoolean())
@@ -177,42 +182,118 @@ class ConfigurationIntegrationTests extends IntegrationTestBase {
 	}
 
 	@Test
-	void logoFromWebsiteIsSavedWithItsToken() throws Exception {
-		User owner = user("owner@example.com", Role.OWNER);
-		User other = user("other-owner-like@example.com", Role.MANAGER);
+	void fetchedLogosAreNotStoredAndThePublicLogo() throws Exception {
+		user("owner@example.com", Role.OWNER);
+		user("manager@example.com", Role.MANAGER);
 		Client client = loggedIn("owner@example.com");
 
 		// The preview endpoint: OWNER only, and it checks the website first (no network here).
-		assertThat(loggedIn("other-owner-like@example.com")
+		assertThat(loggedIn("manager@example.com")
 			.post("/api/config/brands/logo-preview", "{\"websiteUrl\":\"atlas.ma\"}")
 			.statusCode()).isEqualTo(403);
 		assertError(client.post("/api/config/brands/logo-preview", "{\"websiteUrl\":\"http://atlas.ma\"}"), 400,
 				"invalid_website");
 
-		// A fetched logo (the fetch itself is tested in LogoFinderTests) is saved with the brand.
-		String token = this.previews.put(owner.getId(),
-				new LogoFinder.FoundLogo("image/png", PNG, "https://atlas.ma/apple-touch-icon.png"));
+		// A site with no logo: 404, quickly, and nothing is stored.
 		JsonNode brand = created(client.post("/api/config/brands",
-				"{\"name\":\"Atlas\",\"websiteUrl\":\"atlas.ma\",\"logoPreviewToken\":\"" + token + "\"}"));
-		assertThat(brand.get("logoUrl").isNull()).isFalse();
-		assertThat(client.getBytes(brand.get("logoUrl").asString()).body()).isEqualTo(PNG);
-		assertThat(this.jdbc.queryForObject("""
-				SELECT new_value::text FROM audit_log WHERE action = 'BRAND_LOGO_CHANGED' AND target_id = ?""",
-				String.class, brand.get("id").asString()))
-			.contains("\"source\": \"website\"")
-			.contains("https://atlas.ma/apple-touch-icon.png");
-
-		// A token works once, for its own user, and a bad one changes nothing.
+				"{\"name\":\"Atlas\",\"websiteUrl\":\"atlas-two.invalid\"}"));
 		String id = brand.get("id").asString();
-		assertError(client.put("/api/config/brands/" + id,
-				"{\"name\":\"Atlas\",\"websiteUrl\":\"atlas.ma\",\"logoPreviewToken\":\"" + token + "\"}"), 400,
-				"logo_token_invalid");
-		String othersToken = this.previews.put(other.getId(),
-				new LogoFinder.FoundLogo("image/png", PNG, "https://atlas.ma/x.png"));
-		assertError(client.post("/api/config/brands",
-				"{\"name\":\"Bee\",\"websiteUrl\":\"b.ma\",\"logoPreviewToken\":\"" + othersToken + "\"}"), 400,
-				"logo_token_invalid");
-		assertThat(this.jdbc.queryForObject("SELECT count(*) FROM brands", Integer.class)).isOne();
+		String publicId = brand.get("publicId").asString();
+		assertError(client.get("/api/config/brands/" + id + "/logo"), 404, "logo_not_found");
+		assertThat(this.jdbc.queryForObject("SELECT count(*) FROM brand_logos", Integer.class)).isZero();
+
+		// The public logo for the booking form: no login, active brands only.
+		Client anonymous = client();
+		assertError(anonymous.get("/api/public/brands/" + publicId + "/logo"), 404, "logo_not_found");
+		assertError(anonymous.get("/api/public/brands/brand_nothere1/logo"), 404, "logo_not_found");
+		client.putFile("/api/config/brands/" + id + "/logo", "logo.png", PNG);
+		HttpResponse<byte[]> image = anonymous.getBytes("/api/public/brands/" + publicId + "/logo");
+		assertThat(image.statusCode()).isEqualTo(200);
+		assertThat(image.body()).isEqualTo(PNG);
+		assertThat(image.headers().firstValue("Cache-Control").orElseThrow()).contains("public");
+		assertThat(image.headers().firstValue("Content-Security-Policy").orElseThrow()).contains("sandbox");
+		// Other public paths stay closed.
+		assertThat(anonymous.get("/api/config/brands/" + id + "/logo").statusCode()).isEqualTo(401);
+		client.post("/api/config/brands/" + id + "/deactivate", null);
+		assertError(anonymous.get("/api/public/brands/" + publicId + "/logo"), 404, "logo_not_found");
+	}
+
+	@Test
+	void theMigrationDropsFetchedLogosAndKeepsUploads() throws Exception {
+		user("owner@example.com", Role.OWNER);
+		Client client = loggedIn("owner@example.com");
+		String fetched = created(client.post("/api/config/brands", "{\"name\":\"Fetched\",\"websiteUrl\":\"f.invalid\"}"))
+			.get("id").asString();
+		String uploaded = created(client.post("/api/config/brands", "{\"name\":\"Uploaded\",\"websiteUrl\":\"u.invalid\"}"))
+			.get("id").asString();
+		String reUploaded = created(client.post("/api/config/brands", "{\"name\":\"Again\",\"websiteUrl\":\"a.invalid\"}"))
+			.get("id").asString();
+		for (String brand : List.of(fetched, uploaded, reUploaded)) {
+			this.jdbc.update("INSERT INTO brand_logos (brand_id, content_type, bytes, updated_at) VALUES (?::uuid, 'image/png', ?, now())",
+					brand, PNG);
+		}
+		// What the old code logged: a fetched logo has "source": "website", an upload has none.
+		logoChanged(fetched, "{\"source\": \"website\", \"url\": \"https://f.invalid/i.png\"}");
+		logoChanged(uploaded, "{\"contentType\": \"image/png\", \"bytes\": 12}");
+		logoChanged(reUploaded, "{\"source\": \"website\"}");
+		logoChanged(reUploaded, "{\"contentType\": \"image/png\", \"bytes\": 12}");
+
+		String migration = new String(getClass().getResourceAsStream("/db/migration/V17__fetched_logos_not_stored.sql")
+			.readAllBytes(), StandardCharsets.UTF_8);
+		this.jdbc.execute(migration);
+
+		assertThat(this.jdbc.queryForList("SELECT brand_id::text FROM brand_logos", String.class))
+			.containsExactlyInAnyOrder(uploaded, reUploaded);
+	}
+
+	private void logoChanged(String brandId, String newValue) {
+		this.jdbc.update("""
+				INSERT INTO audit_log (created_at, actor_type, action, category, target_type, target_id, new_value)
+				VALUES (clock_timestamp(), 'SYSTEM', 'BRAND_LOGO_CHANGED', 'CONFIG', 'BRAND', ?, ?::jsonb)""",
+				brandId, newValue);
+	}
+
+	@Test
+	void brandNameIsOptionalRefetchAndQuarters() throws Exception {
+		user("owner@example.com", Role.OWNER);
+		Client client = loggedIn("owner@example.com");
+
+		JsonNode named = created(client.post("/api/config/brands",
+				"{\"name\":\"Marrakech Go\",\"websiteUrl\":\"go.invalid\"}"));
+		// No name: read from the site; a site that can't be read gives the domain (no network here).
+		JsonNode fromDomain = created(client.post("/api/config/brands", "{\"websiteUrl\":\"www.brand-one.invalid\"}"));
+		assertThat(fromDomain.get("name").asString()).isEqualTo("brand-one.invalid");
+		assertError(client.post("/api/config/brands", "{\"name\":\"Go\"}"), 400, "invalid_website");
+		// Editing with an empty name keeps the name.
+		assertThat(json(client.put("/api/config/brands/" + named.get("id").asString(), "{\"websiteUrl\":\"go.invalid\"}"))
+			.get("name").asString()).isEqualTo("Marrakech Go");
+
+		// Fetch again: a site that does not answer gives a clear error, and nothing changes.
+		HttpResponse<String> refetch = client.post("/api/config/brands/" + fromDomain.get("id").asString() + "/refetch",
+				null);
+		assertThat(refetch.statusCode()).isEqualTo(502);
+		assertThat(refetch.body()).contains("\"error\":\"website_unreachable\"");
+		assertError(client.post("/api/config/brands/" + java.util.UUID.randomUUID() + "/refetch", null), 404,
+				"brand_not_found");
+
+		// Requests per quarter: zeros until the booking forms exist, same series shape as channels.
+		JsonNode stats = json(client.get("/api/config/brands/stats?year=2026"));
+		assertThat(stats.get("year").asInt()).isEqualTo(2026);
+		assertThat(stats.get("bucket").asString()).isEqualTo("quarter");
+		JsonNode line = stats.get("brands").get(0);
+		assertThat(line.get("requests").asLong()).isZero();
+		assertThat(line.get("series").toString()).isEqualTo("[{\"start\":\"2026-01-01\",\"quarter\":1,\"requests\":0},"
+				+ "{\"start\":\"2026-04-01\",\"quarter\":2,\"requests\":0},{\"start\":\"2026-07-01\",\"quarter\":3,"
+				+ "\"requests\":0},{\"start\":\"2026-10-01\",\"quarter\":4,\"requests\":0}]");
+		assertThat(stats.get("brands").size()).isEqualTo(2);
+		assertThat(json(client.get("/api/config/brands/stats")).get("year").asInt()).isGreaterThanOrEqualTo(2026);
+		assertError(client.get("/api/config/brands/stats?year=1999"), 400, "invalid_range");
+
+		user("manager@example.com", Role.MANAGER);
+		Client manager = loggedIn("manager@example.com");
+		assertThat(manager.get("/api/config/brands/stats").statusCode()).isEqualTo(403);
+		assertThat(manager.post("/api/config/brands/" + named.get("id").asString() + "/refetch", null).statusCode())
+			.isEqualTo(403);
 	}
 
 	@Test
@@ -341,29 +422,74 @@ class ConfigurationIntegrationTests extends IntegrationTestBase {
 		User owner = user("owner@example.com", Role.OWNER);
 		Client client = loggedIn("owner@example.com");
 
+		// A version 1 save (the old WhatsApp note) is read with the version 2 defaults.
 		JsonNode settings = json(client.get("/api/config/form-settings"));
-		assertThat(settings.get("version").asInt()).isEqualTo(1);
-		assertThat(settings.get("whatsappNote").toString())
-			.isEqualTo("{\"enabled\":true,\"text\":\"We may contact you on WhatsApp at this number.\"}");
+		assertThat(settings.get("version").asInt()).isEqualTo(2);
+		assertThat(settings.get("dates").toString()).isEqualTo("{\"minNoticeHours\":24,\"maxMonthsAhead\":6,"
+				+ "\"firstSlot\":\"08:00\",\"lastSlot\":\"20:00\",\"slotStepMinutes\":15}");
+		assertThat(settings.get("tickets").toString()).isEqualTo("{\"maxPerBooking\":15,\"infantsCountTowardMax\":true}");
+		assertThat(settings.get("contact").toString())
+			.isEqualTo("{\"languages\":[\"en\",\"fr\",\"ar\",\"es\"],\"allowPasteConfirmEmail\":true}");
+		assertThat(settings.get("help").get("whatsappNumber").isNull()).isTrue();
+		assertThat(settings.has("whatsappNote")).isFalse();
 
-		JsonNode saved = json(client.put("/api/config/form-settings",
-				"{\"version\":1,\"whatsappNote\":{\"text\":\"  Nous pouvons vous écrire sur WhatsApp.  \"}}"));
-		assertThat(saved.get("whatsappNote").get("text").asString()).isEqualTo("Nous pouvons vous écrire sur WhatsApp.");
-		assertThat(saved.get("whatsappNote").get("enabled").asBoolean()).isTrue();
+		JsonNode saved = json(client.put("/api/config/form-settings", settings(
+				"\"minNoticeHours\":12,\"maxMonthsAhead\":24,\"firstSlot\":\"07:30\",\"lastSlot\":\"22:00\",\"slotStepMinutes\":60",
+				"\"maxPerBooking\":8,\"infantsCountTowardMax\":false", "[\"fr\",\"en\"]", "false",
+				"\"+212 650-123456\"")));
+		assertThat(saved.get("dates").get("firstSlot").asString()).isEqualTo("07:30");
+		assertThat(saved.get("dates").get("maxMonthsAhead").asInt()).isEqualTo(24);
+		assertThat(saved.get("tickets").get("maxPerBooking").asInt()).isEqualTo(8);
+		assertThat(saved.get("contact").get("languages").toString()).isEqualTo("[\"fr\",\"en\"]");
+		assertThat(saved.get("contact").get("allowPasteConfirmEmail").asBoolean()).isFalse();
+		assertThat(saved.get("help").get("whatsappNumber").asString()).isEqualTo("+212650123456");
 		assertThat(saved.get("updatedBy").get("id").asString()).isEqualTo(owner.getId().toString());
+		assertThat(json(client.get("/api/config/form-settings")).get("dates").get("slotStepMinutes").asInt())
+			.isEqualTo(60);
+		// Saving the same again is not logged twice; an empty number is no number.
+		client.put("/api/config/form-settings", settings(
+				"\"minNoticeHours\":12,\"maxMonthsAhead\":24,\"firstSlot\":\"07:30\",\"lastSlot\":\"22:00\",\"slotStepMinutes\":60",
+				"\"maxPerBooking\":8,\"infantsCountTowardMax\":false", "[\"fr\",\"en\"]", "false",
+				"\"+212650123456\""));
+		String good = "\"minNoticeHours\":24,\"maxMonthsAhead\":6,\"firstSlot\":\"08:00\",\"lastSlot\":\"20:00\","
+				+ "\"slotStepMinutes\":15";
+		String tickets = "\"maxPerBooking\":15,\"infantsCountTowardMax\":true";
+		assertThat(json(client.put("/api/config/form-settings", settings(good, tickets, "[\"en\"]", "true", "\"\"")))
+			.get("help").get("whatsappNumber").isNull()).isTrue();
 
-		assertError(client.put("/api/config/form-settings",
-				"{\"version\":1,\"whatsappNote\":{\"enabled\":false,\"text\":\"x\"}}"), 400, "invalid_form_settings");
-		assertError(client.put("/api/config/form-settings", "{\"version\":1,\"whatsappNote\":{\"text\":\" \"}}"), 400,
+		HttpResponse<String> bad = client.put("/api/config/form-settings", settings(
+				"\"minNoticeHours\":721,\"maxMonthsAhead\":25,\"firstSlot\":\"20:00\",\"lastSlot\":\"08:00\",\"slotStepMinutes\":20",
+				"\"maxPerBooking\":51,\"infantsCountTowardMax\":\"yes\"", "[\"en\",\"en\"]", "1", "\"0600\""));
+		assertThat(bad.statusCode()).isEqualTo(400);
+		assertThat(bad.body()).contains("invalid_form_settings", "dates.minNoticeHours: 0 to 720",
+				"dates.maxMonthsAhead: 1 to 24", "dates.lastSlot: must be after dates.firstSlot",
+				"dates.slotStepMinutes: one of 15, 30, 60", "tickets.maxPerBooking: 1 to 50",
+				"tickets.infantsCountTowardMax: true or false", "contact.languages: no repeats",
+				"contact.allowPasteConfirmEmail: true or false", "help.whatsappNumber");
+		assertError(client.put("/api/config/form-settings", settings(good, tickets, "[]", "true", "null")), 400,
+				"invalid_form_settings");
+		assertError(client.put("/api/config/form-settings", settings(good, tickets, "[\"xx\"]", "true", "null")), 400,
+				"invalid_form_settings");
+		assertError(client.put("/api/config/form-settings", settings("\"minNoticeHours\":24,\"maxMonthsAhead\":6,"
+				+ "\"firstSlot\":\"8:00\",\"lastSlot\":\"24:00\",\"slotStepMinutes\":15", tickets, "[\"en\"]", "true",
+				"null")), 400, "invalid_form_settings");
+		// Removed settings and old versions are refused.
+		assertError(client.put("/api/config/form-settings", settings(good, tickets, "[\"en\"]", "true", "null")
+			.replace("\"contact\":{", "\"contact\":{\"messagingApps\":[\"whatsapp\"],")), 400, "invalid_form_settings");
+		assertError(client.put("/api/config/form-settings", settings(good, tickets, "[\"en\"]", "true", "null")
+			.replace("{\"version\":2,", "{\"version\":2,\"whatsappNote\":{\"text\":\"x\"},")), 400,
 				"invalid_form_settings");
 		assertError(client.put("/api/config/form-settings",
-				"{\"version\":1,\"whatsappNote\":{\"text\":\"x\"},\"currency\":\"MAD\"}"), 400, "invalid_form_settings");
-		assertError(client.put("/api/config/form-settings", "{\"version\":2,\"whatsappNote\":{\"text\":\"x\"}}"), 400,
-				"invalid_form_settings");
+				"{\"version\":1,\"whatsappNote\":{\"text\":\"x\"}}"), 400, "invalid_form_settings");
 
 		assertThat(this.jdbc.queryForList("""
 				SELECT action || ' ' || category FROM audit_log WHERE target_type = 'FORM_SETTINGS' AND actor_id = ?""",
-				String.class, owner.getId())).containsExactly("FORM_SETTINGS_CHANGED CONFIG");
+				String.class, owner.getId())).containsExactly("FORM_SETTINGS_CHANGED CONFIG", "FORM_SETTINGS_CHANGED CONFIG");
+	}
+
+	private static String settings(String dates, String tickets, String languages, String paste, String number) {
+		return "{\"version\":2,\"dates\":{" + dates + "},\"tickets\":{" + tickets + "},\"contact\":{\"languages\":"
+				+ languages + ",\"allowPasteConfirmEmail\":" + paste + "},\"help\":{\"whatsappNumber\":" + number + "}}";
 	}
 
 	/** Actions on this target type since this test started (the action log is never cleaned). */

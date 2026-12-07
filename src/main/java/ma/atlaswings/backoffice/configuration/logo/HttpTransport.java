@@ -17,6 +17,9 @@ public interface HttpTransport {
 
 	Duration TIMEOUT = Duration.ofSeconds(5);
 
+	String USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
+			+ "Chrome/131.0.0.0 Safari/537.36 AtlasWingsBackoffice/1.0";
+
 	/**
 	 * @param maxBytes read at most maxBytes + 1 bytes of the body (more = too large)
 	 */
@@ -37,8 +40,11 @@ public interface HttpTransport {
 		return (uri, maxBytes) -> {
 			HttpRequest request = HttpRequest.newBuilder(uri)
 				.timeout(TIMEOUT)
-				.header("User-Agent", "AtlasWingsBackoffice/1.0 (brand logo)")
-				.header("Accept", "text/html,image/*;q=0.9,*/*;q=0.5")
+				// A normal browser User-Agent: some hosts and bot filters (Cloudflare...) refuse unknown
+				// ones with 403. The token at the end still says who we are.
+				.header("User-Agent", USER_AGENT)
+				.header("Accept", "text/html,application/xhtml+xml,image/avif,image/webp,image/*;q=0.9,*/*;q=0.8")
+				.header("Accept-Language", "en,fr;q=0.9,ar;q=0.8")
 				.GET()
 				.build();
 			try {

@@ -3,9 +3,13 @@ package ma.atlaswings.backoffice.configuration;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 
@@ -14,14 +18,17 @@ import ma.atlaswings.backoffice.audit.AuditLog;
 import ma.atlaswings.backoffice.common.ApiException;
 import ma.atlaswings.backoffice.user.User;
 import ma.atlaswings.backoffice.user.UserRepository;
-import ma.atlaswings.backoffice.user.UserResponse;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * Categories (CFG-03..07). Never deleted, only deactivated (owner decision). Every change
- * goes to the action log (CFG-02).
+ * Categories (CFG-03..07) as a tree with unlimited levels (owner decision): any category can
+ * have sub-categories. Names are unique inside one parent; the order is per parent. An item
+ * can be moved anywhere except under itself or one of its own descendants (no cycles). Never
+ * deleted, only deactivated (owner decision); an inactive ancestor hides everything below it
+ * ({@code visible: false}) without changing their own status. Every change goes to the action
+ * log (CFG-02).
  */
 @Service
 public class CategoryService {
@@ -51,43 +58,50 @@ public class CategoryService {
 		this.clock = clock;
 	}
 
+	/** The whole tree: the top-level categories in order, children in order at every level. */
 	@Transactional(readOnly = true)
 	public List<CategoryResponse> list() {
-		return this.categories.findAllOrdered().stream().map(this::response).toList();
+		Tree tree = tree();
+		return tree.children(null).stream().map((top) -> response(tree, top)).toList();
 	}
 
+	/** One category, with everything below it. */
 	@Transactional(readOnly = true)
 	public CategoryResponse get(UUID id) {
-		return response(find(id));
+		Tree tree = tree();
+		return response(tree, tree.find(id));
 	}
 
-	/** @throws ApiException 400 validation_error, 409 category_name_taken */
+	/** @throws ApiException 400 validation_error / invalid_parent, 409 category_name_taken */
 	@Transactional
 	public CategoryResponse create(UUID actorId, CategoryRequest body) {
 		String name = name(body);
-		if (this.categories.existsByNameIgnoreCase(name)) {
-			throw nameTaken();
+		Tree tree = tree();
+		UUID parentId = body.parentId();
+		if (parentId != null) {
+			tree.requireParent(parentId, null);
 		}
-		int order = (body.displayOrder() != null) ? displayOrder(body.displayOrder())
-				: this.categories.maxDisplayOrder() + 1;
-		Category category = new Category(name, description(body), order, bookingFormKey(body),
+		List<Category> siblings = tree.children(parentId);
+		requireFreeName(siblings, name, null);
+		int order = (body.displayOrder() != null) ? displayOrder(body.displayOrder()) : last(siblings);
+		Category category = new Category(parentId, name, description(body), order, bookingFormKey(body),
 				(body.active() == null) || body.active(), actor(actorId), now());
 		this.categories.saveAndFlush(category);
 		this.auditLog.record(AuditAction.CATEGORY_CREATED, actorId, TARGET, category.getId(), null, category.values());
-		return response(category);
+		return response(tree(), category);
 	}
 
 	/**
-	 * The full category. Left out: displayOrder and active keep their value; description and
-	 * bookingFormKey become empty. @throws ApiException 404, 400, 409 category_name_taken
+	 * The full category (its place does not change here: see {@link #move}). Left out:
+	 * displayOrder and active keep their value; description and bookingFormKey become empty.
+	 * @throws ApiException 404, 400, 409 category_name_taken
 	 */
 	@Transactional
 	public CategoryResponse update(UUID actorId, UUID id, CategoryRequest body) {
-		Category category = find(id);
+		Tree tree = tree();
+		Category category = tree.find(id);
 		String name = name(body);
-		if (this.categories.existsByNameIgnoreCaseAndIdNot(name, id)) {
-			throw nameTaken();
-		}
+		requireFreeName(tree.children(category.getParentId()), name, id);
 		Map<String, Object> before = category.values();
 		int order = (body.displayOrder() != null) ? displayOrder(body.displayOrder()) : category.getDisplayOrder();
 		boolean active = (body.active() != null) ? body.active() : category.isActive();
@@ -96,61 +110,145 @@ public class CategoryService {
 		if (!before.equals(category.values())) {
 			this.auditLog.record(AuditAction.CATEGORY_UPDATED, actorId, TARGET, id, before, category.values());
 		}
-		return response(category);
+		return response(tree, category);
 	}
 
+	/**
+	 * Drag and drop: puts the category under another parent (null: the top level) at a place
+	 * (0 = first; past the end = last), in one go. Both the old and the new list are numbered
+	 * again 1, 2, 3...
+	 * @throws ApiException 400 invalid_parent (unknown, itself, or one of its own children),
+	 * 409 category_name_taken
+	 */
+	@Transactional
+	public CategoryResponse move(UUID actorId, UUID id, UUID parentId, Integer index) {
+		Tree tree = tree();
+		Category category = tree.find(id);
+		if (parentId != null) {
+			tree.requireParent(parentId, id);
+		}
+		UUID oldParentId = category.getParentId();
+		boolean sameParent = Objects.equals(oldParentId, parentId);
+		List<Category> target = new ArrayList<>(tree.children(parentId));
+		if (!sameParent) {
+			requireFreeName(target, category.getName(), id);
+		}
+		target.removeIf((item) -> item.getId().equals(id));
+		int place = (index == null) ? target.size() : Math.clamp(index, 0, target.size());
+		target.add(place, category);
+
+		Map<String, Object> before = new LinkedHashMap<>();
+		before.put("parentId", oldParentId);
+		before.put("displayOrder", category.getDisplayOrder());
+		User actor = actor(actorId);
+		Instant now = now();
+		if (!sameParent) {
+			category.moveTo(parentId, place + 1, actor, now);
+			List<Category> old = new ArrayList<>(tree.children(oldParentId));
+			old.removeIf((item) -> item.getId().equals(id));
+			renumber(old, actor, now);
+		}
+		renumber(target, actor, now);
+		this.categories.flush();
+		Map<String, Object> after = new LinkedHashMap<>();
+		after.put("parentId", parentId);
+		after.put("displayOrder", category.getDisplayOrder());
+		if (!before.equals(after)) {
+			this.auditLog.record(AuditAction.CATEGORY_MOVED, actorId, TARGET, id, before, after);
+		}
+		return response(tree(), category);
+	}
+
+	/** Kept for the first UI: moves to another parent, last in its new list. */
+	@Transactional
+	public CategoryResponse moveToParent(UUID actorId, UUID id, UUID parentId) {
+		return move(actorId, id, parentId, null);
+	}
+
+	/** On or off (the status switch). Turning a category off hides everything below it. */
 	@Transactional
 	public CategoryResponse setActive(UUID actorId, UUID id, boolean active) {
-		Category category = find(id);
+		Tree tree = tree();
+		Category category = tree.find(id);
 		if (category.isActive() != active) {
 			category.setActive(active, actor(actorId), now());
 			this.auditLog.record(active ? AuditAction.CATEGORY_ACTIVATED : AuditAction.CATEGORY_DEACTIVATED, actorId,
 					TARGET, id, Map.of("active", !active), Map.of("active", active));
 		}
-		return response(category);
+		return response(tree, category);
 	}
 
 	/**
-	 * New order: every category id once, first = 1. @throws ApiException 400 invalid_order
+	 * New order inside one parent (parentId null: the top-level categories): every id of that
+	 * list once, first = 1. @throws ApiException 400 invalid_order
 	 */
 	@Transactional
-	public List<CategoryResponse> reorder(UUID actorId, List<UUID> ids) {
-		List<Category> all = this.categories.findAllOrdered();
+	public List<CategoryResponse> reorder(UUID actorId, UUID parentId, List<UUID> ids) {
+		Tree tree = tree();
+		if (parentId != null && !tree.contains(parentId)) {
+			throw invalidOrder();
+		}
+		List<Category> siblings = tree.children(parentId);
 		Set<UUID> known = new HashSet<>();
-		all.forEach((category) -> known.add(category.getId()));
-		if (ids == null || ids.size() != all.size() || !known.equals(new HashSet<>(ids))) {
-			throw ApiException.badRequest("invalid_order", "The order is not valid",
-					List.of("ids: every category id, each once"));
+		siblings.forEach((category) -> known.add(category.getId()));
+		if (ids == null || ids.size() != siblings.size() || !known.equals(new HashSet<>(ids))) {
+			throw invalidOrder();
 		}
-		List<UUID> before = all.stream().map(Category::getId).toList();
-		User actor = actor(actorId);
-		Instant now = now();
+		List<UUID> before = siblings.stream().map(Category::getId).toList();
 		List<Category> ordered = new ArrayList<>();
-		for (int i = 0; i < ids.size(); i++) {
-			UUID id = ids.get(i);
-			Category category = all.stream().filter((candidate) -> candidate.getId().equals(id)).findFirst().orElseThrow();
-			if (category.getDisplayOrder() != i + 1) {
-				category.setDisplayOrder(i + 1, actor, now);
-			}
-			ordered.add(category);
+		for (UUID id : ids) {
+			ordered.add(tree.find(id));
 		}
+		renumber(ordered, actor(actorId), now());
 		if (!before.equals(ids)) {
-			this.auditLog.record(AuditAction.CATEGORIES_REORDERED, actorId, TARGET, null, Map.of("ids", before),
-					Map.of("ids", ids));
+			Map<String, Object> old = new LinkedHashMap<>();
+			old.put("parentId", parentId);
+			old.put("ids", before);
+			Map<String, Object> next = new LinkedHashMap<>();
+			next.put("parentId", parentId);
+			next.put("ids", ids);
+			this.auditLog.record(AuditAction.CATEGORIES_REORDERED, actorId, TARGET, parentId, old, next);
 		}
-		return ordered.stream().map(this::response).toList();
+		Tree after = tree();
+		return ordered.stream().map((category) -> response(after, category)).toList();
 	}
 
-	private CategoryResponse response(Category category) {
-		UserResponse.Inviter by = ConfigRules.person(category.getUpdatedBy());
-		return new CategoryResponse(category.getId(), category.getName(), category.getDescription(),
-				category.getDisplayOrder(), category.isActive(), category.getBookingFormKey(),
-				this.usage.productCount(category.getId()), category.getCreatedAt(), category.getUpdatedAt(), by);
+	/** 1, 2, 3... in this order; only the rows whose place changes are written. */
+	private static void renumber(List<Category> ordered, User actor, Instant now) {
+		for (int i = 0; i < ordered.size(); i++) {
+			if (ordered.get(i).getDisplayOrder() != i + 1) {
+				ordered.get(i).setDisplayOrder(i + 1, actor, now);
+			}
+		}
 	}
 
-	private Category find(UUID id) {
-		return this.categories.findById(id)
-			.orElseThrow(() -> ConfigRules.notFound("category_not_found", "Category not found"));
+	private CategoryResponse response(Tree tree, Category category) {
+		List<CategoryResponse> children = tree.children(category.getId())
+			.stream()
+			.map((child) -> response(tree, child))
+			.toList();
+		return new CategoryResponse(category.getId(), category.getParentId(), category.getName(),
+				category.getDescription(), category.getDisplayOrder(), category.isActive(), tree.visible(category),
+				category.getBookingFormKey(), this.usage.productCount(category.getId()), category.getCreatedAt(),
+				category.getUpdatedAt(), ConfigRules.person(category.getUpdatedBy()), children);
+	}
+
+	/** Every category, loaded once (the table is small). */
+	private Tree tree() {
+		return new Tree(this.categories.findAllOrdered());
+	}
+
+	private static void requireFreeName(List<Category> siblings, String name, UUID self) {
+		String lower = name.toLowerCase(Locale.ROOT);
+		for (Category sibling : siblings) {
+			if (!sibling.getId().equals(self) && sibling.getName().toLowerCase(Locale.ROOT).equals(lower)) {
+				throw ConfigRules.conflict("category_name_taken", "This name is already used here");
+			}
+		}
+	}
+
+	private static int last(List<Category> siblings) {
+		return siblings.stream().mapToInt(Category::getDisplayOrder).max().orElse(0) + 1;
 	}
 
 	private User actor(UUID actorId) {
@@ -176,12 +274,92 @@ public class CategoryService {
 		return value;
 	}
 
-	private static ApiException nameTaken() {
-		return ConfigRules.conflict("category_name_taken", "A category with this name already exists");
+	private static ApiException invalidOrder() {
+		return ApiException.badRequest("invalid_order", "The order is not valid",
+				List.of("ids: every id of that list (the top level, or one parent's sub-categories), each once"));
 	}
 
 	private Instant now() {
 		return this.clock.instant();
+	}
+
+	/** The categories in memory: by id, and the children of each parent in order. */
+	private static final class Tree {
+
+		private final Map<UUID, Category> byId = new HashMap<>();
+
+		private final Map<UUID, List<Category>> children = new HashMap<>();
+
+		private final List<Category> topLevel = new ArrayList<>();
+
+		Tree(List<Category> ordered) {
+			for (Category category : ordered) {
+				this.byId.put(category.getId(), category);
+				if (category.getParentId() == null) {
+					this.topLevel.add(category);
+				}
+				else {
+					this.children.computeIfAbsent(category.getParentId(), (key) -> new ArrayList<>()).add(category);
+				}
+			}
+		}
+
+		boolean contains(UUID id) {
+			return this.byId.containsKey(id);
+		}
+
+		Category find(UUID id) {
+			Category category = this.byId.get(id);
+			if (category == null) {
+				throw ConfigRules.notFound("category_not_found", "Category not found");
+			}
+			return category;
+		}
+
+		/** The children of a parent (null: the top level), in order. */
+		List<Category> children(UUID parentId) {
+			return (parentId == null) ? this.topLevel : this.children.getOrDefault(parentId, List.of());
+		}
+
+		/** Active, and every ancestor active too. */
+		boolean visible(Category category) {
+			Category current = category;
+			Set<UUID> seen = new HashSet<>();
+			while (current != null && seen.add(current.getId())) {
+				if (!current.isActive()) {
+					return false;
+				}
+				current = (current.getParentId() != null) ? this.byId.get(current.getParentId()) : null;
+			}
+			return true;
+		}
+
+		/**
+		 * The parent must exist and not be the item itself or one of its descendants (no cycles).
+		 * @throws ApiException 400 invalid_parent
+		 */
+		void requireParent(UUID parentId, UUID self) {
+			Category parent = this.byId.get(parentId);
+			if (parent == null) {
+				throw invalidParent("parentId: unknown category");
+			}
+			if (self == null) {
+				return;
+			}
+			Category current = parent;
+			Set<UUID> seen = new HashSet<>();
+			while (current != null && seen.add(current.getId())) {
+				if (current.getId().equals(self)) {
+					throw invalidParent("parentId: an item can't go under itself or one of its own sub-categories");
+				}
+				current = (current.getParentId() != null) ? this.byId.get(current.getParentId()) : null;
+			}
+		}
+
+		private static ApiException invalidParent(String reason) {
+			return ApiException.badRequest("invalid_parent", "The parent category is not valid", List.of(reason));
+		}
+
 	}
 
 }

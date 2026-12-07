@@ -9,7 +9,7 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 
 import ma.atlaswings.backoffice.auth.AuthUser;
-import ma.atlaswings.backoffice.configuration.logo.LogoFinder;
+import ma.atlaswings.backoffice.configuration.logo.LiveLogos;
 
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpHeaders;
@@ -38,11 +38,8 @@ public class BrandController {
 
 	private final BrandService service;
 
-	private final LogoFinder logoFinder;
-
-	public BrandController(BrandService service, LogoFinder logoFinder) {
+	public BrandController(BrandService service) {
 		this.service = service;
-		this.logoFinder = logoFinder;
 	}
 
 	@Operation(summary = "All brands", description = "By name.")
@@ -51,33 +48,55 @@ public class BrandController {
 		return this.service.list();
 	}
 
+	@Operation(summary = "Booking requests per brand and quarter",
+			description = "?year=2026 (left out: this year). Same series shape as the channel stats: requests (the "
+					+ "total) and 4 points (start, quarter, requests). Zeros until the booking forms exist (Module 4). "
+					+ "400 invalid_range.")
+	@GetMapping("/stats")
+	public BrandStatsResponse stats(@RequestParam(required = false) Integer year) {
+		return this.service.quarters(year);
+	}
+
 	@Operation(summary = "One brand")
 	@GetMapping("/{id}")
 	public BrandResponse get(@PathVariable UUID id) {
 		return this.service.get(id);
 	}
 
-	@Operation(summary = "New brand", description = "The Brand ID (publicId) is made here and never changes. "
-			+ "400 validation_error or invalid_website, 409 brand_name_taken or website_taken. Optional logoPreviewToken "
-			+ "(from logo-preview) saves that logo; 400 logo_token_invalid when it has expired.")
+	@Operation(summary = "New brand", description = "websiteUrl required; name optional: left empty, it is read "
+			+ "from the site (og:site_name, the title, else the domain). The Brand ID (publicId) is made here and "
+			+ "never changes. The logo is fetched live from the website (GET /{id}/logo), never stored. 400 "
+			+ "validation_error or invalid_website, 409 brand_name_taken or website_taken.")
 	@PostMapping
 	@ResponseStatus(HttpStatus.CREATED)
 	public BrandResponse create(@AuthenticationPrincipal AuthUser actor, @RequestBody BrandRequest body) {
 		return this.service.create(actor.id(), body);
 	}
 
-	@Operation(summary = "Fetch the logo from a website (preview)",
-			description = "Body {\"websiteUrl\"}. Tries apple-touch-icon, then the largest icon, then og:image, then "
-					+ "/favicon.ico. https only, public addresses only (also after redirects, 3 at most), 5 s, 512 KB. "
-					+ "Returns a preview and a token: send it as logoPreviewToken when saving the brand. 400 invalid_website "
-					+ "or website_not_allowed, 404 logo_not_found (ask for an upload).")
+	@Operation(summary = "Fetch the logo from a website (preview, for the brand sheet)",
+			description = "Body {\"websiteUrl\"}. Tries the web app manifest icons, apple-touch-icon, the largest "
+					+ "icon, og:image, then /favicon.ico; a plain background is removed. https only, public addresses "
+					+ "only (also after redirects, 5 at most), 5 s, 512 KB. Returns {contentType, bytes, dataUrl, "
+					+ "sourceUrl, detectedName}. Nothing is kept. 400 invalid_website or website_not_allowed, 404 "
+					+ "logo_not_found (ask for an upload), 502 website_unreachable.")
 	@PostMapping("/logo-preview")
-	public BrandService.LogoPreview logoPreview(@AuthenticationPrincipal AuthUser actor,
-			@RequestBody LogoPreviewRequest body) {
-		return this.service.preview(actor.id(), (body != null) ? body.websiteUrl() : null, this.logoFinder);
+	public BrandService.LogoPreview logoPreview(@RequestBody LogoPreviewRequest body) {
+		return this.service.preview((body != null) ? body.websiteUrl() : null);
 	}
 
-	@Operation(summary = "Edit a brand", description = "name and websiteUrl required; active left out: unchanged.")
+	@Operation(summary = "Fetch again: the logo (and an empty name) from the website, now",
+			description = "No body. Forgets the cached live logo and fetches it again (the brand's logoUrl gets a new "
+					+ "?v=). Fills the name only when it is empty (or still the bare domain). Returns {brand, "
+					+ "logoUpdated, nameUpdated, sourceUrl}. An uploaded logo still wins over the website's: remove it to "
+					+ "show the website's. Logged as BRAND_REFETCHED. 404 brand_not_found or logo_not_found, 502 "
+					+ "website_unreachable, 400 website_not_allowed.")
+	@PostMapping("/{id}/refetch")
+	public BrandService.RefetchResult refetch(@AuthenticationPrincipal AuthUser actor, @PathVariable UUID id) {
+		return this.service.refetch(actor.id(), id);
+	}
+
+	@Operation(summary = "Edit a brand", description = "websiteUrl required; name left empty: unchanged; active left "
+			+ "out: unchanged. A new website: its logo is fetched live next time.")
 	@PutMapping("/{id}")
 	public BrandResponse update(@AuthenticationPrincipal AuthUser actor, @PathVariable UUID id,
 			@RequestBody BrandRequest body) {
@@ -97,9 +116,10 @@ public class BrandController {
 		return this.service.setActive(actor.id(), id, false);
 	}
 
-	@Operation(summary = "Upload or replace the logo",
-			description = "multipart/form-data, part \"file\". PNG, WebP or SVG (plain, no scripts or links), "
-					+ "512 KB at most. 400 invalid_logo, 413 file_too_large.")
+	@Operation(summary = "Upload or replace the logo (the fallback when the website has none)",
+			description = "multipart/form-data, part \"file\". PNG, JPEG, WebP, ICO or SVG (plain, no scripts or "
+					+ "links), 512 KB at most. Stored, kept as it is, and shown instead of the website's logo. 400 "
+					+ "invalid_logo, 413 file_too_large.")
 	@PutMapping(path = "/{id}/logo", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
 	public BrandResponse setLogo(@AuthenticationPrincipal AuthUser actor, @PathVariable UUID id,
 			@RequestParam("file") MultipartFile file) throws IOException {
@@ -109,7 +129,7 @@ public class BrandController {
 		return this.service.setLogo(actor.id(), id, file.getBytes());
 	}
 
-	@Operation(summary = "Remove the logo")
+	@Operation(summary = "Remove the uploaded logo", description = "The website's logo (live) is shown again.")
 	@DeleteMapping("/{id}/logo")
 	public BrandResponse removeLogo(@AuthenticationPrincipal AuthUser actor, @PathVariable UUID id) {
 		return this.service.removeLogo(actor.id(), id);
@@ -118,15 +138,26 @@ public class BrandController {
 	public record LogoPreviewRequest(String websiteUrl) {
 	}
 
-	@Operation(summary = "The logo image", description = "404 logo_not_found when there is none.")
+	@Operation(summary = "The logo image",
+			description = "The uploaded logo, else the one fetched live from the website (plain background removed; "
+					+ "kept in memory 12 h, never stored). Header X-Logo-Source: upload or website. 404 logo_not_found "
+					+ "when there is none (a failed fetch is remembered 5 min, so it answers fast).")
 	@GetMapping("/{id}/logo")
 	public ResponseEntity<byte[]> logo(@PathVariable UUID id) {
-		BrandLogos.Logo logo = this.service.logo(id);
+		return image(this.service.logo(id), false);
+	}
+
+	/** The image answer, for this controller and the public one. */
+	static ResponseEntity<byte[]> image(BrandService.ShownLogo logo, boolean shared) {
+		CacheControl cache = CacheControl.maxAge(BrandService.LOGO_UPLOAD.equals(logo.source()) ? Duration.ofDays(1)
+				: LiveLogos.TTL);
 		return ResponseEntity.ok()
 			.contentType(MediaType.parseMediaType(logo.contentType()))
-			.cacheControl(CacheControl.maxAge(Duration.ofDays(1)).cachePrivate())
+			.cacheControl(shared ? cache.cachePublic() : cache.cachePrivate())
 			// An SVG is a document: never let it run anything, even when opened on its own.
 			.header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox")
+			.header("X-Content-Type-Options", "nosniff")
+			.header("X-Logo-Source", logo.source())
 			.header(HttpHeaders.CONTENT_DISPOSITION, "inline; filename=\"logo\"")
 			.body(logo.bytes());
 	}

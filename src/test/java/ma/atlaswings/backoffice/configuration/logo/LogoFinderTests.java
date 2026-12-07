@@ -32,6 +32,20 @@ class LogoFinderTests {
 	private final LogoFinder finder = new LogoFinder(this.web, this::resolve);
 
 	@Test
+	void aFetchedLogoLosesItsWhiteBackground() throws java.io.IOException {
+		byte[] white = LogoBackgroundTests.png(40, 40,
+				(x, y) -> ((x - 20) * (x - 20) + (y - 20) * (y - 20) <= 144) ? 0xFFD02020 : 0xFFFFFFFF);
+		page("<link rel=\"apple-touch-icon\" href=\"/touch.png\" sizes=\"180x180\">");
+		this.web.ok("https://atlas.ma/touch.png", white);
+
+		LogoFinder.FoundLogo logo = this.finder.find("https://atlas.ma");
+
+		assertThat(logo.contentType()).isEqualTo("image/png");
+		assertThat(logo.bytes()).isNotEqualTo(white);
+		assertThat(logo.sourceUrl()).isEqualTo("https://atlas.ma/touch.png");
+	}
+
+	@Test
 	void prefersTheLargestAppleTouchIcon() {
 		page("""
 				<html><head>
@@ -79,6 +93,23 @@ class LogoFinderTests {
 					assertThat(ex.getStatus().value()).isEqualTo(404);
 					assertThat(ex.getCode()).isEqualTo("logo_not_found");
 				});
+	}
+
+	@Test
+	void unreachableWebsitesSaySo() {
+		// No DNS answer.
+		assertThatThrownBy(() -> this.finder.find("https://nowhere.example")).isInstanceOfSatisfying(ApiException.class,
+				(ex) -> {
+					assertThat(ex.getStatus().value()).isEqualTo(502);
+					assertThat(ex.getCode()).isEqualTo("website_unreachable");
+				});
+		// The page and the favicon both fail (an error page).
+		this.web.missing("https://atlas.ma/");
+		assertThatThrownBy(() -> this.finder.find("https://atlas.ma")).isInstanceOfSatisfying(ApiException.class,
+				(ex) -> assertThat(ex.getCode()).isEqualTo("website_unreachable"));
+		// The page fails but the favicon works: the logo is found.
+		this.web.ok("https://atlas.ma/favicon.ico", ICO);
+		assertThat(this.finder.find("https://atlas.ma").contentType()).isEqualTo("image/x-icon");
 	}
 
 	@Test
@@ -149,16 +180,66 @@ class LogoFinderTests {
 	}
 
 	@Test
-	void atMostThreeRedirects() {
-		this.web.redirect("https://atlas.ma/", "https://atlas.ma/1");
-		this.web.redirect("https://atlas.ma/1", "https://atlas.ma/2");
-		this.web.redirect("https://atlas.ma/2", "https://atlas.ma/3");
-		this.web.redirect("https://atlas.ma/3", "https://atlas.ma/4");
-		this.web.ok("https://atlas.ma/4", bytes("<link rel=\"icon\" href=\"/never.png\">"));
+	void atMostFiveRedirects() {
+		for (int i = 0; i < 6; i++) {
+			this.web.redirect("https://atlas.ma/" + ((i == 0) ? "" : String.valueOf(i)), "https://atlas.ma/" + (i + 1));
+		}
+		this.web.ok("https://atlas.ma/6", bytes("<link rel=\"icon\" href=\"/never.png\">"));
 		this.web.ok("https://atlas.ma/favicon.ico", ICO);
 
 		assertThat(this.finder.find("https://atlas.ma").sourceUrl()).isEqualTo("https://atlas.ma/favicon.ico");
-		assertThat(this.web.requested).doesNotContain("https://atlas.ma/4");
+		assertThat(this.web.requested).contains("https://atlas.ma/5").doesNotContain("https://atlas.ma/6");
+	}
+
+	@Test
+	void followsTheUsualRedirectsToWww() {
+		this.dns.put("www.atlas.ma", "93.184.216.36");
+		this.web.redirect("https://atlas.ma/", "https://www.atlas.ma/");
+		this.web.ok("https://www.atlas.ma/", bytes("<title>Atlas Wings</title><link rel=\"icon\" href=\"img/logo.svg\">"));
+		this.web.ok("https://www.atlas.ma/img/logo.svg", bytes("<svg xmlns=\"http://www.w3.org/2000/svg\"><rect/></svg>"));
+
+		LogoFinder.FoundLogo logo = this.finder.find("https://atlas.ma");
+
+		assertThat(logo.sourceUrl()).isEqualTo("https://www.atlas.ma/img/logo.svg");
+		assertThat(logo.siteName()).isEqualTo("Atlas Wings");
+	}
+
+	@Test
+	void manifestIconsComeFirst() {
+		page("""
+				<link rel="manifest" href="/site.webmanifest">
+				<link rel="apple-touch-icon" href="/touch.png" sizes="180x180">""");
+		this.web.ok("https://atlas.ma/site.webmanifest", bytes("""
+				{"name":"Atlas","icons":[{"src":"icons/192.png","sizes":"192x192"},
+				{"src":"icons/512.png","sizes":"512x512","type":"image/png"}]}"""));
+		this.web.ok("https://atlas.ma/icons/512.png", PNG_BIG);
+		this.web.ok("https://atlas.ma/touch.png", PNG);
+
+		assertThat(this.finder.find("https://atlas.ma").sourceUrl()).isEqualTo("https://atlas.ma/icons/512.png");
+
+		// A missing manifest icon: the next one in the order.
+		this.web.missing("https://atlas.ma/icons/512.png");
+		this.web.missing("https://atlas.ma/icons/192.png");
+		assertThat(this.finder.find("https://atlas.ma").sourceUrl()).isEqualTo("https://atlas.ma/touch.png");
+	}
+
+	@Test
+	void detectsTheSiteName() {
+		URI base = URI.create("https://www.marrakechgo.com/");
+		assertThat(LogoFinder.name("<meta property=\"og:site_name\" content=\"Marrakech Go\"><title>Home</title>", base))
+			.isEqualTo("Marrakech Go");
+		assertThat(LogoFinder.name("<title>Home | Marrakech Go</title>", base)).isEqualTo("Marrakech Go");
+		// The real site: og:site_name with a slogan.
+		assertThat(LogoFinder.name(
+				"<meta property=\"og:site_name\" content=\"Marrakech GO &#8211; Day Trips &amp; Airport Taxi\" />", base))
+			.isEqualTo("Marrakech GO");
+		assertThat(LogoFinder.name("<title>Marrakech Go - Tours &amp; Transfers in Morocco</title>", base))
+			.isEqualTo("Marrakech Go");
+		assertThat(LogoFinder.name("<title>Accueil &#8211; Atlas Tours</title>", base)).isEqualTo("Atlas Tours");
+		assertThat(LogoFinder.name("<title>  </title>", base)).isEqualTo("marrakechgo.com");
+		assertThat(LogoFinder.name("", base)).isEqualTo("marrakechgo.com");
+		// When the page can't be read at all: the domain.
+		assertThat(this.finder.detectName("https://unknown.example")).isEqualTo("unknown.example");
 	}
 
 	@Test

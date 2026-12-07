@@ -170,15 +170,16 @@ class AuditLogIntegrationTests extends IntegrationTestBase {
 	}
 
 	@Test
-	void managerSeesOnlyOperationsAndFleetNothing() throws Exception {
+	void onlyTheOwnerReadsTheActionLog() throws Exception {
 		user("manager@example.com", Role.MANAGER);
 		user("driver@example.com", Role.FLEET);
 		Client manager = loggedIn("manager@example.com");
 
+		// Owner decision: the Workspace (Users, Action log) is OWNER only.
 		HttpResponse<String> mine = manager.get("/api/audit");
-		assertThat(mine.statusCode()).isEqualTo(200);
-		assertThat(mine.body()).contains("\"totalItems\":0");
-		assertThat(manager.get("/api/audit?category=ACCESS").body()).contains("\"totalItems\":0");
+		assertThat(mine.statusCode()).isEqualTo(403);
+		assertThat(mine.body()).contains("\"error\":\"forbidden\"");
+		assertThat(manager.get("/api/audit?category=OPERATIONS").statusCode()).isEqualTo(403);
 
 		assertThat(loggedIn("driver@example.com").get("/api/audit").statusCode()).isEqualTo(403);
 		assertThat(client().get("/api/audit").statusCode()).isEqualTo(401);

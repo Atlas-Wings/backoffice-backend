@@ -65,19 +65,17 @@ class InviteSettingsIntegrationTests extends IntegrationTestBase {
 	}
 
 	@Test
-	void managerMayOnlySendTheDefaults() throws Exception {
+	void managersCannotInviteAtAll() throws Exception {
 		user("owner@example.com", Role.OWNER);
 		user("manager@example.com", Role.MANAGER);
 		Client manager = loggedIn("manager@example.com");
 
+		// Owner decision: only the OWNER invites, with or without these settings.
 		String driver = InvitationIntegrationTests.invite("d1@example.com", "FLEET", "DRIVER");
 		assertThat(manager.post(INVITE, withSettings(driver, "true", "true")).statusCode()).isEqualTo(403);
-		assertThat(manager.post(INVITE, withSettings(driver, "false", "false")).statusCode()).isEqualTo(403);
+		assertThat(manager.post(INVITE, withSettings(driver, "false", "true")).statusCode()).isEqualTo(403);
+		assertThat(manager.post(INVITE, driver).statusCode()).isEqualTo(403);
 		assertThat(this.users.findByEmail("d1@example.com")).isEmpty();
-
-		HttpResponse<String> defaults = manager.post(INVITE, withSettings(driver, "false", "true"));
-		assertThat(defaults.statusCode()).isEqualTo(201);
-		assertThat(defaults.body()).contains("\"twoFactorRequired\":false").contains("\"passwordResetAllowed\":true");
 	}
 
 	@Test
