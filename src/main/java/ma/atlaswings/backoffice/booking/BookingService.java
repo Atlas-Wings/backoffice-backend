@@ -366,6 +366,54 @@ public class BookingService {
 	}
 
 	/**
+	 * A request from the public booking form: a NEW booking, source FORM, not seen, no user. The
+	 * same rules as a manual booking, and a brand stop blocks it (owner). Nothing is saved when
+	 * it is rejected.
+	 * @param in the booking (status ignored; brandId required)
+	 * @param formDetails what the form sent that has no column (see V22)
+	 * @return the reference, or the reasons it was rejected
+	 * @throws ApiException 404 product_not_found
+	 */
+	@Transactional
+	public FormOutcome createFromForm(BookingInput in, Map<String, Object> formDetails) {
+		BookingInput request = new BookingInput(in.productId(), in.optionId(), in.tripDate(), in.startTime(),
+				in.people(), in.extras(), in.pickupAddress(), in.flight(), in.customer(), in.brandId(), in.channelId(),
+				"NEW", null);
+		Draft d = build(request, null, false);
+		if (d.day != null && d.day.brandStopped()) {
+			d.reasons.add("tripDate: this day is stopped");
+		}
+		if (!d.reasons.isEmpty() || d.seatProblem != null) {
+			return new FormOutcome(null, List.copyOf(d.reasons), d.seatProblem != null,
+					(d.day != null) ? Math.max(0, d.day.seatsLimit() - d.taken) : 0);
+		}
+		UUID id = UUID.randomUUID();
+		Timestamp now = now();
+		String reference = newReference();
+		this.jdbc.update("""
+				INSERT INTO bookings (id, reference, product_id, option_id, option_name, trip_date, start_time, status,
+				       payment_status, people, people_count, seats, extras, payment_rule, total, deposit_due, amount_paid,
+				       pickup_address, flight, customer_name, customer_phone, customer_email, source, brand_id,
+				       channel_id, form_details, created_at, updated_at)
+				VALUES (?, ?, ?, ?, ?, ?, ?, 'NEW', 'UNPAID', ?::jsonb, ?, ?, ?::jsonb, ?::jsonb, ?, ?, 0, ?, ?, ?, ?, ?,
+				        'FORM', ?, ?, ?::jsonb, ?, ?)""", id, reference, d.productId, d.option.id(), d.option.name(),
+				Date.valueOf(d.tripDate), d.startTime, write(d.people), d.peopleCount, d.seats, write(d.extras),
+				write(d.paymentRule), d.total, d.depositDue, d.pickupAddress, d.flight, d.customerName, d.customerPhone,
+				d.customerEmail, d.brandId, d.channelId, write(formDetails), now, now);
+		this.auditLog.record(AuditAction.BOOKING_CREATED, null, TARGET, id, null, view(load(id)));
+		return new FormOutcome(reference, List.of(), false, 0);
+	}
+
+	/**
+	 * @param reference set when the booking was saved
+	 * @param reasons the same reasons as a manual booking ("tripDate: ...", "people: ...")
+	 * @param notEnoughSeats the day has fewer seats left than asked
+	 * @param seatsLeft seats left that day (only with notEnoughSeats)
+	 */
+	public record FormOutcome(String reference, List<String> reasons, boolean notEnoughSeats, int seatsLeft) {
+	}
+
+	/**
 	 * BKG-10..12: edit until locked. The status is not changed here.
 	 * @throws ApiException 400 invalid_booking, 404, 409 booking_locked / invalid_status / not_enough_seats
 	 */
@@ -1033,7 +1081,7 @@ public class BookingService {
 				s.seenAt() != null, locked(s, today), s.lockedAt(), toCheck(s, today), s.updatedAt(),
 				ref(s.updatedBy(), s.updatedByName()), cardText(s),
 				(day.brandStopped() && !"CANCELLED".equals(s.status())) ? List.of("brand_stopped") : List.of(),
-				history(s.id()));
+				s.formDetails(), history(s.id()));
 	}
 
 	private Trip trip(Stored s) {
@@ -1199,7 +1247,8 @@ public class BookingService {
 				rs.getString("assigned_name"), rs.getString("assigned_fleet_type"), rs.getString("assigned_phone"),
 				instant(rs, "assigned_at"), instant(rs, "seen_at"), instant(rs, "locked_at"),
 				instant(rs, "created_at"), rs.getObject("created_by", UUID.class), rs.getString("created_by_name"),
-				instant(rs, "updated_at"), rs.getObject("updated_by", UUID.class), rs.getString("updated_by_name"));
+				instant(rs, "updated_at"), rs.getObject("updated_by", UUID.class), rs.getString("updated_by_name"),
+				(rs.getString("form_details") != null) ? node(rs.getString("form_details")) : null);
 	}
 
 	private static Instant instant(ResultSet rs, String column) throws SQLException {
@@ -1224,7 +1273,7 @@ public class BookingService {
 			String cancelReason, String cancelNote, Instant cancelledAt, UUID cancelledBy, String cancelledByName,
 			UUID assignedTo, String assignedName, String assignedFleetType, String assignedPhone, Instant assignedAt,
 			Instant seenAt, Instant lockedAt, Instant createdAt, UUID createdBy, String createdByName,
-			Instant updatedAt, UUID updatedBy, String updatedByName) {
+			Instant updatedAt, UUID updatedBy, String updatedByName, JsonNode formDetails) {
 
 		/** People per type code, in order. */
 		Map<String, Integer> counts() {

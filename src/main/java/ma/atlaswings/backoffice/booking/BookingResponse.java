@@ -68,7 +68,10 @@ public final class BookingResponse {
 			@com.fasterxml.jackson.annotation.JsonProperty("new") JsonNode newValue) {
 	}
 
-	/** The booking details (side panel). */
+	/**
+	 * The booking details (side panel). formDetails: only for source FORM (messaging app, language,
+	 * the product name from the link, tracking, browser), else null.
+	 */
 	public record Booking(UUID id, String reference, Instant createdAt, ProductDetails product, UUID optionId,
 			String optionName, LocalDate tripDate, String startTime, int peopleCount, List<PeopleCount> people,
 			int seats, SeatsThatDay seatsThatDay, String pickupAddress, String flight, Ref vehicleClass,
@@ -77,7 +80,7 @@ public final class BookingResponse {
 			boolean paidBySystem, String source, Ref createdBy, Ref brand, Ref channel, FleetRef assignedTo,
 			Instant assignedAt, String internalNote, CancelInfo cancel, boolean seen, boolean locked, Instant lockedAt,
 			boolean toCheck, Instant updatedAt, Ref updatedBy, String cardText, List<String> warnings,
-			List<HistoryEntry> history) {
+			tools.jackson.databind.JsonNode formDetails, List<HistoryEntry> history) {
 	}
 
 	/**

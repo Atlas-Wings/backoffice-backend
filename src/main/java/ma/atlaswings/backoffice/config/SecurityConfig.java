@@ -2,6 +2,8 @@ package ma.atlaswings.backoffice.config;
 
 import java.io.IOException;
 import java.time.Clock;
+import java.time.Duration;
+import java.util.List;
 import java.util.Map;
 
 import jakarta.servlet.DispatcherType;
@@ -36,6 +38,9 @@ import org.springframework.security.web.csrf.CsrfTokenRepository;
 import org.springframework.security.web.savedrequest.NullRequestCache;
 import org.springframework.session.web.http.CookieSerializer;
 import org.springframework.session.web.http.DefaultCookieSerializer;
+import org.springframework.web.cors.CorsConfiguration;
+import org.springframework.web.cors.CorsConfigurationSource;
+import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 
 /**
  * Deny by default. Public: ping, health, CSRF token, login, logout, forgot and reset
@@ -64,7 +69,8 @@ public class SecurityConfig {
 			CsrfTokenRepository csrfTokenRepository, SecurityContextRepository securityContextRepository,
 			AppProperties properties, Clock clock,
 			@Value("${springdoc.api-docs.enabled:true}") boolean apiDocsEnabled,
-			@Value("${springdoc.swagger-ui.enabled:true}") boolean swaggerUiEnabled) throws Exception {
+			@Value("${springdoc.swagger-ui.enabled:true}") boolean swaggerUiEnabled,
+			@Value("${app.public-form.allowed-origins}") List<String> publicOrigins) throws Exception {
 		// Belt and braces: even if someone turns springdoc on by mistake, prod never opens these paths.
 		boolean openApiDocs = (apiDocsEnabled || swaggerUiEnabled) && !environment.acceptsProfiles(Profiles.of("prod"));
 		http.authorizeHttpRequests((requests) -> {
@@ -78,8 +84,12 @@ public class SecurityConfig {
 				.requestMatchers(HttpMethod.POST, "/api/auth/login", "/api/auth/logout", "/api/auth/forgot-password",
 						"/api/auth/reset-password", "/api/auth/accept-invite")
 				.permitAll()
-				// The public booking form: a brand's logo (read only, no personal data).
-				.requestMatchers(HttpMethod.GET, "/api/public/brands/*/logo")
+				// The public booking form: a brand's logo, the form, the open days (read only, no personal
+				// data) and sending a request (PublicFormController: limited per IP).
+				.requestMatchers(HttpMethod.GET, "/api/public/brands/*/logo", "/api/public/form",
+						"/api/public/availability")
+				.permitAll()
+				.requestMatchers(HttpMethod.POST, "/api/public/requests")
 				.permitAll();
 			if (openApiDocs) {
 				requests.requestMatchers(HttpMethod.GET, API_DOCS_PATHS).permitAll();
@@ -105,7 +115,10 @@ public class SecurityConfig {
 		http.addFilterBefore(new SessionMaxAgeFilter(properties.auth().sessionMaxAge(),
 				properties.twoFactor().pendingTimeout(), clock),
 				SecurityContextHolderFilter.class);
-		http.csrf((csrf) -> csrf.spa().csrfTokenRepository(csrfTokenRepository));
+		// The public form sends no cookies (credentials: omit), so there is nothing for CSRF to protect.
+		http.csrf((csrf) -> csrf.spa().csrfTokenRepository(csrfTokenRepository)
+			.ignoringRequestMatchers("/api/public/**"));
+		http.cors((cors) -> cors.configurationSource(publicCors(publicOrigins)));
 		http.securityContext((context) -> context.securityContextRepository(securityContextRepository));
 		http.requestCache((cache) -> cache.requestCache(new NullRequestCache()));
 		// Login and logout are our own JSON endpoints (AuthController).
@@ -131,6 +144,24 @@ public class SecurityConfig {
 				}
 			}));
 		return http.build();
+	}
+
+	/**
+	 * CORS only for /api/public/** (the booking form): its sites, GET and POST, no cookies. The
+	 * form normally calls through a same-site rewrite (no CORS needed); this is for direct calls
+	 * (local dev). Every other path keeps no CORS (the back office is same-site).
+	 */
+	static CorsConfigurationSource publicCors(List<String> origins) {
+		CorsConfiguration config = new CorsConfiguration();
+		config.setAllowedOrigins(origins.stream().map(String::strip).filter((o) -> !o.isEmpty()).toList());
+		config.setAllowedMethods(List.of("GET", "POST"));
+		config.setAllowedHeaders(List.of("Content-Type", "Accept"));
+		config.setExposedHeaders(List.of("Retry-After"));
+		config.setAllowCredentials(false);
+		config.setMaxAge(Duration.ofHours(1));
+		UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
+		source.registerCorsConfiguration("/api/public/**", config);
+		return source;
 	}
 
 	/** XSRF-TOKEN cookie: readable by JavaScript, SameSite=Lax, path /, Secure in prod. */

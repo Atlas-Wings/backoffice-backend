@@ -316,7 +316,7 @@ public class ProductService {
 			.orElse(null);
 	}
 
-	static BigDecimal priceFrom(ProductRequest product) {
+	public static BigDecimal priceFrom(ProductRequest product) {
 		OptionPrice cheapest = cheapest(product);
 		return (cheapest != null) ? cheapest.price() : null;
 	}

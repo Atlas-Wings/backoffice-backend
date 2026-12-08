@@ -1,0 +1,108 @@
+package ma.atlaswings.backoffice.publicform;
+
+import java.time.Clock;
+import java.time.Duration;
+
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.servlet.http.HttpServletRequest;
+
+import ma.atlaswings.backoffice.audit.ClientIp;
+import ma.atlaswings.backoffice.auth.AttemptLimiter;
+
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+/**
+ * The public booking form API (book.atlaswings.ma): no login, no cookies, no CSRF. Limited per
+ * IP (in memory): 120 reads and 10 sends per IP. Errors:
+ * {@code {"error","message", ...}}; {@code reasons} is an object here (field → code).
+ */
+@Tag(name = "Public")
+@RestController
+@RequestMapping("/api/public")
+public class PublicFormController {
+
+	/** Form and availability calls per IP per 10 minutes. */
+	static final int READS = 120;
+
+	/** Requests sent per IP per hour (wrong ones count too). */
+	static final int SENDS = 10;
+
+	private final PublicFormService service;
+
+	private final AttemptLimiter reads;
+
+	private final AttemptLimiter sends;
+
+	public PublicFormController(PublicFormService service, Clock clock) {
+		this.service = service;
+		this.reads = new AttemptLimiter(READS, Duration.ofMinutes(10), clock);
+		this.sends = new AttemptLimiter(SENDS, Duration.ofHours(1), clock);
+	}
+
+	@Operation(summary = "The booking form: brand, form settings and the product",
+			description = "brand = the brand's public id (aw_brand), product = the product id (aw_product). 400 "
+					+ "brand_required / product_required, 404 brand_not_found / product_not_found, 410 brand_inactive "
+					+ "/ product_inactive (product errors also give the brand), 429 too_many_requests.")
+	@GetMapping("/form")
+	public PublicFormResponse.Form form(@RequestParam(required = false) String brand,
+			@RequestParam(required = false) String product, HttpServletRequest request) {
+		limit(this.reads, request);
+		return this.service.form(brand, product);
+	}
+
+	@Operation(summary = "Open, closed or full days of one month, with the day prices",
+			description = "month YYYY-MM (left out = this month), from this month to the last bookable one. brand "
+					+ "optional: its stops close days too. 400 invalid_month; the brand and product errors of /form.")
+	@GetMapping("/availability")
+	public PublicFormResponse.Availability availability(@RequestParam(required = false) String product,
+			@RequestParam(required = false) String month, @RequestParam(required = false) String brand,
+			HttpServletRequest request) {
+		limit(this.reads, request);
+		return this.service.availability(product, month, brand);
+	}
+
+	@Operation(summary = "Send a booking request (a NEW booking)",
+			description = "201 {reference}. The price is calculated by the server. 400 invalid_request {reasons: "
+					+ "{field: code}}, the brand and product errors of /form, 429 too_many_requests "
+					+ "(Retry-After + retryAfterSeconds).")
+	@PostMapping("/requests")
+	public ResponseEntity<PublicFormResponse.Created> send(@RequestBody(required = false) PublicRequest body,
+			HttpServletRequest request) {
+		limit(this.sends, request);
+		return ResponseEntity.status(HttpStatus.CREATED).body(this.service.request(body));
+	}
+
+	@ExceptionHandler(PublicFormException.class)
+	ResponseEntity<Object> error(PublicFormException ex) {
+		ResponseEntity.BodyBuilder response = ResponseEntity.status(ex.getStatus());
+		if (ex.extra("retryAfterSeconds") != null) {
+			response.header(HttpHeaders.RETRY_AFTER, String.valueOf(ex.extra("retryAfterSeconds")));
+		}
+		return response.body(ex.body());
+	}
+
+	/** Forgets the counts (tests). */
+	void clearLimits() {
+		this.reads.clear();
+		this.sends.clear();
+	}
+
+	private static void limit(AttemptLimiter limiter, HttpServletRequest request) {
+		String ip = ClientIp.of(request).client();
+		if (!limiter.tryAcquire(ip)) {
+			throw new PublicFormException(HttpStatus.TOO_MANY_REQUESTS, "too_many_requests",
+					"Too many requests. Try again later").with("retryAfterSeconds", limiter.secondsLeft(ip));
+		}
+	}
+
+}

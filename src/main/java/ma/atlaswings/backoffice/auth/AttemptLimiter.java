@@ -48,6 +48,16 @@ public class AttemptLimiter {
 		return true;
 	}
 
+	/** Seconds until the key's window ends (at least 1), for Retry-After. */
+	public long secondsLeft(String key) {
+		Window current = this.windows.get(key);
+		Instant now = this.clock.instant();
+		if (current == null || current.isOver(now)) {
+			return 1;
+		}
+		return Math.max(1, Duration.between(now, current.end()).toSeconds());
+	}
+
 	/** Forgets all keys. */
 	public void clear() {
 		this.windows.clear();

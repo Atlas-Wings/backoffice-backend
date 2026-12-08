@@ -30,6 +30,9 @@ server:
 
 app:
   base-url: ${APP_BASE_URL}
+  public-form:
+    # Prod: only the booking form's site (no localhost).
+    allowed-origins: ${APP_PUBLIC_FORM_ORIGINS:https://book.atlaswings.ma}
   mail:
     resend-api-key: ${RESEND_API_KEY}
     # Fail at startup instead of silently not sending reset emails.

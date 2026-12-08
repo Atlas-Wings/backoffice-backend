@@ -79,6 +79,10 @@ app:
   storage:
     # Product images (Module 3). In Docker this must be a volume. R2 comes later behind ImageStorage.
     local-dir: ${APP_STORAGE_LOCAL_DIR:data/uploads}
+  public-form:
+    # Sites allowed to call /api/public/** directly (CORS, no cookies). The form normally goes through
+    # its own /api rewrite (same site); this is for direct calls and local dev (Astro on port 4321).
+    allowed-origins: ${APP_PUBLIC_FORM_ORIGINS:https://book.atlaswings.ma,http://localhost:4321}
   # Frontend address. Password reset links point to <base-url>/reset-password?token=...
   base-url: ${APP_BASE_URL:http://localhost:3000}
   mail:

@@ -1,0 +1,657 @@
+package ma.atlaswings.backoffice.publicform;
+
+import java.math.BigDecimal;
+import java.security.SecureRandom;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.LocalTime;
+import java.time.OffsetDateTime;
+import java.time.YearMonth;
+import java.time.ZoneId;
+import java.time.ZonedDateTime;
+import java.time.format.DateTimeParseException;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.UUID;
+import java.util.regex.Pattern;
+
+import ma.atlaswings.backoffice.booking.BookingInput;
+import ma.atlaswings.backoffice.booking.BookingService;
+import ma.atlaswings.backoffice.booking.BookingService.FormOutcome;
+import ma.atlaswings.backoffice.common.ApiException;
+import ma.atlaswings.backoffice.common.Emails;
+import ma.atlaswings.backoffice.common.PhoneNumbers;
+import ma.atlaswings.backoffice.configuration.FormSettingsService;
+import ma.atlaswings.backoffice.configuration.FormSettingsService.FormSettings;
+import ma.atlaswings.backoffice.product.ProductCalendarService;
+import ma.atlaswings.backoffice.product.ProductCalendarService.FormDay;
+import ma.atlaswings.backoffice.product.ProductCatalog;
+import ma.atlaswings.backoffice.product.ProductRequest;
+import ma.atlaswings.backoffice.product.ProductRequest.Option;
+import ma.atlaswings.backoffice.product.ProductRequest.OptionPrice;
+import ma.atlaswings.backoffice.product.ProductRequest.PeopleType;
+import ma.atlaswings.backoffice.product.ProductService;
+import ma.atlaswings.backoffice.publicform.PublicFormResponse.Availability;
+import ma.atlaswings.backoffice.publicform.PublicFormResponse.Day;
+import ma.atlaswings.backoffice.publicform.PublicFormResponse.Form;
+import ma.atlaswings.backoffice.publicform.PublicFormResponse.Ref;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+/**
+ * The public booking form (book.atlaswings.ma), no login: the form (brand, settings, product),
+ * the open days of a month, and sending a request (a NEW booking, source FORM). The same rules as
+ * the back office: product and day switches, Module 5 stops (the brand's too), seats, day prices.
+ * The price is always calculated here; the form never sends one.
+ */
+@Service
+public class PublicFormService {
+
+	private static final Logger logger = LoggerFactory.getLogger(PublicFormService.class);
+
+	private static final Pattern DATE = Pattern.compile("^\\d{4}-\\d{2}-\\d{2}$");
+
+	private static final Pattern TIME = Pattern.compile("^([01][0-9]|2[0-3]):[0-5][0-9]$");
+
+	private static final Pattern EMAIL = Pattern.compile("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$");
+
+	private static final String REFERENCE_LETTERS = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
+
+	/** A send this soon after the form was ready is a bot. */
+	static final Duration MIN_FILL_TIME = Duration.ofSeconds(3);
+
+	private static final List<String> TRACKING_KEYS = List.of("utm_source", "utm_medium", "utm_campaign", "utm_term",
+			"utm_content", "aw_ch", "firstSeenAt");
+
+	private final JdbcTemplate jdbc;
+
+	private final ProductCalendarService calendar;
+
+	private final FormSettingsService formSettings;
+
+	private final BookingService bookings;
+
+	private final Clock clock;
+
+	private final ZoneId zone;
+
+	private final SecureRandom random = new SecureRandom();
+
+	public PublicFormService(JdbcTemplate jdbc, ProductCalendarService calendar, FormSettingsService formSettings,
+			BookingService bookings, Clock clock, @Value("${app.time-zone}") String timeZone) {
+		this.jdbc = jdbc;
+		this.calendar = calendar;
+		this.formSettings = formSettings;
+		this.bookings = bookings;
+		this.clock = clock;
+		this.zone = ZoneId.of(timeZone);
+	}
+
+	// ---------------------------------------------------------------- GET form
+
+	/**
+	 * @throws PublicFormException 400 brand_required / product_required, 404 brand_not_found /
+	 * product_not_found, 410 brand_inactive / product_inactive (product errors carry the brand)
+	 */
+	@Transactional(readOnly = true)
+	public Form form(String brandParam, String productParam) {
+		BrandRow brand = brand(brandParam);
+		Found found = product(productParam, brand);
+		FormSettings settings = this.formSettings.current();
+		return new Form(brand.view(), new PublicFormResponse.Settings(settings.dates(), settings.tickets(),
+				settings.contact(), settings.help(), FormSettingsService.MESSAGING_APPS),
+				view(found, settings.tickets().infantsCountTowardMax()));
+	}
+
+	// ---------------------------------------------------------------- GET availability
+
+	/**
+	 * The days of one month: open, closed or full, and the day prices of the open days.
+	 * @param month YYYY-MM, left out = this month; this month to the last bookable month
+	 * @param brandParam optional: the brand's stops close days too
+	 * @throws PublicFormException 400 invalid_month, and the brand and product errors of {@link #form}
+	 */
+	@Transactional(readOnly = true)
+	public Availability availability(String productParam, String month, String brandParam) {
+		BrandRow brand = (blank(brandParam)) ? null : brand(brandParam);
+		Found found = product(productParam, brand);
+		FormSettings settings = this.formSettings.current();
+		ZonedDateTime now = ZonedDateTime.now(this.clock.withZone(this.zone));
+		LocalDate today = now.toLocalDate();
+		LocalDate lastDay = today.plusMonths(settings.dates().maxMonthsAhead());
+		YearMonth ym;
+		try {
+			ym = blank(month) ? YearMonth.from(today) : YearMonth.parse(month.strip());
+		}
+		catch (DateTimeParseException ex) {
+			throw new PublicFormException(HttpStatus.BAD_REQUEST, "invalid_month", "month: \"YYYY-MM\"");
+		}
+		if (ym.isBefore(YearMonth.from(today)) || ym.isAfter(YearMonth.from(lastDay))) {
+			throw new PublicFormException(HttpStatus.BAD_REQUEST, "invalid_month",
+					"month: from " + YearMonth.from(today) + " to " + YearMonth.from(lastDay));
+		}
+		ProductRequest product = found.product();
+		Instant earliest = now.plusHours(settings.dates().minNoticeHours()).toInstant();
+		BigDecimal priceFrom = ProductService.priceFrom(product);
+		int minSeats = Math.max(1, product.capacity().minPeople());
+		List<Day> days = new ArrayList<>();
+		for (FormDay day : this.calendar.formDays(found.id(), product, (brand != null) ? brand.id() : null,
+				ym.atDay(1), ym.atEndOfMonth())) {
+			LocalDate date = day.date();
+			boolean bookable = day.open() && !date.isBefore(today) && !date.isAfter(lastDay)
+					&& hasTimeAfter(product, date, earliest);
+			if (!bookable) {
+				days.add(new Day(date, "closed", null, null));
+			}
+			else if (day.seatsLeft() < minSeats) {
+				days.add(new Day(date, "full", null, null));
+			}
+			else {
+				Map<UUID, Map<String, BigDecimal>> prices = new LinkedHashMap<>();
+				for (Option option : product.options()) {
+					Map<String, BigDecimal> byType = new LinkedHashMap<>();
+					for (OptionPrice price : option.prices()) {
+						byType.put(price.peopleType(), day.price(price.price()));
+					}
+					prices.put(option.id(), byType);
+				}
+				days.add(new Day(date, "open", (priceFrom != null) ? day.price(priceFrom) : null, prices));
+			}
+		}
+		return new Availability(found.id().toString(), ym.toString(), today, ProductService.CURRENCY, days);
+	}
+
+	/** At least one start time of the day is after the minimum notice. */
+	private boolean hasTimeAfter(ProductRequest product, LocalDate date, Instant earliest) {
+		for (Option option : product.options()) {
+			for (String time : option.startTimes()) {
+				if (!date.atTime(LocalTime.parse(time)).atZone(this.zone).toInstant().isBefore(earliest)) {
+					return true;
+				}
+			}
+		}
+		return false;
+	}
+
+	// ---------------------------------------------------------------- POST request
+
+	/**
+	 * Checks and saves a request. A filled honeypot or a send under 3 s gets a reference that
+	 * looks real, and nothing is saved.
+	 * @throws PublicFormException 400 invalid_request {reasons: {field: code}}, and the brand and
+	 * product errors of {@link #form}
+	 */
+	public PublicFormResponse.Created request(PublicRequest in) {
+		if (in == null) {
+			throw PublicFormException.invalid(Map.of("body", "required"));
+		}
+		String spam = spam(in);
+		if (spam != null) {
+			logger.info("Public booking form: a request was dropped as spam ({})", spam);
+			return new PublicFormResponse.Created(fakeReference());
+		}
+		BrandRow brand = brand(in.brandId());
+		Found found = product(in.productRef(), brand);
+		ProductRequest product = found.product();
+		FormSettings settings = this.formSettings.current();
+		Map<String, String> reasons = new LinkedHashMap<>();
+
+		// Option, date and time.
+		Option option = option(product, in.optionId(), reasons);
+		ZonedDateTime now = ZonedDateTime.now(this.clock.withZone(this.zone));
+		LocalDate today = now.toLocalDate();
+		LocalDate date = null;
+		if (blank(in.date())) {
+			reasons.put("date", "required");
+		}
+		else {
+			try {
+				date = DATE.matcher(in.date().strip()).matches() ? LocalDate.parse(in.date().strip()) : null;
+			}
+			catch (DateTimeParseException ex) {
+				date = null;
+			}
+			if (date == null) {
+				reasons.put("date", "invalid");
+			}
+			else if (date.isBefore(today)) {
+				reasons.put("date", "too_soon");
+			}
+			else if (date.isAfter(today.plusMonths(settings.dates().maxMonthsAhead()))) {
+				reasons.put("date", "too_far");
+			}
+		}
+		String time = blank(in.time()) ? null : in.time().strip();
+		if (time == null) {
+			reasons.put("time", "required");
+		}
+		else if (!TIME.matcher(time).matches()) {
+			reasons.put("time", "invalid");
+		}
+		else if (option != null && !option.startTimes().contains(time)) {
+			reasons.put("time", "not_offered");
+		}
+		if (date != null && !reasons.containsKey("date") && !reasons.containsKey("time")
+				&& date.atTime(LocalTime.parse(time)).atZone(this.zone)
+					.isBefore(now.plusHours(settings.dates().minNoticeHours()))) {
+			reasons.put("date", "too_soon");
+		}
+
+		// Tickets.
+		Map<String, Integer> people = new LinkedHashMap<>();
+		int counted = tickets(product, in.tickets(), settings, people, reasons);
+
+		// Contact.
+		String fullName = blank(in.fullName()) ? null : in.fullName().strip().replaceAll("\\s+", " ");
+		if (fullName == null || fullName.length() < 2) {
+			reasons.put("fullName", "required");
+		}
+		else if (fullName.length() > 100) {
+			reasons.put("fullName", "too_long");
+		}
+		String phone = (in.phone() == null || blank(in.phone().e164())) ? null : in.phone().e164().strip();
+		if (phone == null) {
+			reasons.put("phone", "required");
+		}
+		else if (PhoneNumbers.toE164(phone).isEmpty()) {
+			reasons.put("phone", "invalid");
+		}
+		String email = blank(in.email()) ? null : Emails.normalize(in.email());
+		if (email == null) {
+			reasons.put("email", "required");
+		}
+		else if (email.length() > 254) {
+			reasons.put("email", "too_long");
+		}
+		else if (!EMAIL.matcher(email).matches()) {
+			reasons.put("email", "invalid");
+		}
+		String app = (in.messaging() != null && !blank(in.messaging().app()))
+				? in.messaging().app().strip().toLowerCase(Locale.ROOT) : null;
+		String handle = (in.messaging() != null && !blank(in.messaging().handle())) ? in.messaging().handle().strip()
+				: null;
+		if (app == null || !FormSettingsService.MESSAGING_APPS.contains(app)) {
+			reasons.put("messaging", "invalid_app");
+		}
+		else if ("other".equals(app) && handle == null) {
+			reasons.put("messaging", "handle_required");
+		}
+		else if (handle != null && handle.length() > 100) {
+			reasons.put("messaging", "too_long");
+		}
+		List<String> offered = settings.contact().languages();
+		String language = blank(in.language()) ? offered.get(0) : in.language().strip().toLowerCase(Locale.ROOT);
+		if (!FormSettingsService.LANGUAGES.contains(language)) {
+			reasons.put("language", "invalid");
+		}
+		else if (!offered.contains(language)) {
+			reasons.put("language", "not_offered");
+		}
+		String pickup = blank(in.pickupAddress()) ? null : in.pickupAddress().strip();
+		if (pickup != null && pickup.length() > 200) {
+			reasons.put("pickupAddress", "too_long");
+		}
+		List<BookingInput.ExtraChoice> extras = extras(in.extras(), reasons);
+
+		// The day: open, seats left (a quick check; the booking checks again with the product locked).
+		if (date != null && option != null && !reasons.containsKey("date") && !reasons.containsKey("tickets")) {
+			FormDay day = this.calendar.formDays(found.id(), product, brand.id(), date, date).get(0);
+			if (!day.open()) {
+				reasons.put("date", "closed");
+			}
+			else if (day.seatsLeft() < Math.max(1, product.capacity().minPeople())) {
+				reasons.put("date", "full");
+			}
+			else if (counted > day.seatsLeft()) {
+				reasons.put("tickets", "not_enough_seats");
+			}
+		}
+		if (!reasons.isEmpty()) {
+			throw PublicFormException.invalid(reasons);
+		}
+
+		Map<String, Object> details = new LinkedHashMap<>();
+		details.put("messaging", (handle != null) ? Map.of("app", app, "handle", handle) : Map.of("app", app));
+		details.put("language", language);
+		if (!blank(in.productName())) {
+			details.put("productName", cut(in.productName().strip().replaceAll("\\s+", " "), 120));
+		}
+		Map<String, String> tracking = tracking(in.channel());
+		if (!tracking.isEmpty()) {
+			details.put("tracking", tracking);
+		}
+		Map<String, String> browser = browser(in.browser());
+		if (!browser.isEmpty()) {
+			details.put("browser", browser);
+		}
+		BookingInput booking = new BookingInput(found.id(), option.id(), date.toString(), time, people, extras, pickup,
+				null, new BookingInput.Customer(fullName, phone, email), brand.id(), channel(tracking), "NEW", null);
+		FormOutcome outcome = this.bookings.createFromForm(booking, details);
+		if (outcome.reference() != null) {
+			return new PublicFormResponse.Created(outcome.reference());
+		}
+		throw rejected(outcome);
+	}
+
+	/** Why the booking rules said no (they run again with the product locked). */
+	private static PublicFormException rejected(FormOutcome outcome) {
+		Map<String, String> reasons = new LinkedHashMap<>();
+		if (outcome.notEnoughSeats()) {
+			reasons.put(outcome.seatsLeft() > 0 ? "tickets" : "date",
+					outcome.seatsLeft() > 0 ? "not_enough_seats" : "full");
+		}
+		for (String reason : outcome.reasons()) {
+			if (reason.startsWith("tripDate")) {
+				reasons.putIfAbsent("date", "closed");
+			}
+			else if (reason.startsWith("startTime")) {
+				reasons.putIfAbsent("time", "not_offered");
+			}
+			else if (reason.startsWith("people")) {
+				reasons.putIfAbsent("tickets", "invalid");
+			}
+			else if (reason.startsWith("extras")) {
+				reasons.putIfAbsent("extras", "invalid");
+			}
+			else {
+				reasons.putIfAbsent("request", "invalid");
+			}
+		}
+		return PublicFormException.invalid(reasons);
+	}
+
+	private static Option option(ProductRequest product, String optionId, Map<String, String> reasons) {
+		if (blank(optionId)) {
+			if (product.options().size() == 1) {
+				return product.options().get(0);
+			}
+			reasons.put("optionId", "required");
+			return null;
+		}
+		for (Option option : product.options()) {
+			if (option.id() != null && option.id().toString().equalsIgnoreCase(optionId.strip())) {
+				return option;
+			}
+		}
+		reasons.put("optionId", "invalid");
+		return null;
+	}
+
+	/**
+	 * People per type. Codes: invalid (unknown type, not a whole number 0 to 500), none,
+	 * under_min / over_max (the type's counts, the product's people per booking, the form's max).
+	 * @return the people that count (infants only when the form settings say so)
+	 */
+	private static int tickets(ProductRequest product, Map<String, Object> given, FormSettings settings,
+			Map<String, Integer> people, Map<String, String> reasons) {
+		boolean infantsCount = settings.tickets().infantsCountTowardMax();
+		if (given == null || given.isEmpty()) {
+			reasons.put("tickets", "none");
+			return 0;
+		}
+		for (Map.Entry<String, Object> entry : given.entrySet()) {
+			PeopleType type = product.peopleTypes()
+				.stream()
+				.filter((t) -> t.code().equals(entry.getKey()) && Boolean.TRUE.equals(t.enabled()))
+				.findFirst()
+				.orElse(null);
+			Integer count = (entry.getValue() instanceof Number n && n.doubleValue() == Math.rint(n.doubleValue())
+					&& n.doubleValue() >= 0 && n.doubleValue() <= 500) ? n.intValue() : null;
+			if (count == null || (type == null && count > 0)) {
+				reasons.put("tickets", "invalid");
+				return 0;
+			}
+			if (count > 0) {
+				people.put(entry.getKey(), count);
+			}
+		}
+		int total = people.values().stream().mapToInt(Integer::intValue).sum();
+		if (total == 0) {
+			reasons.put("tickets", "none");
+			return 0;
+		}
+		int counted = 0;
+		for (Map.Entry<String, Integer> entry : people.entrySet()) {
+			boolean infant = ProductCatalog.peopleType(entry.getKey()).map((d) -> d.infant()).orElse(false);
+			counted += (!infant || infantsCount) ? entry.getValue() : 0;
+		}
+		for (PeopleType type : product.peopleTypes()) {
+			if (!Boolean.TRUE.equals(type.enabled())) {
+				continue;
+			}
+			int count = people.getOrDefault(type.code(), 0);
+			if (type.minCount() != null && count < type.minCount()) {
+				reasons.putIfAbsent("tickets", "under_min");
+			}
+			if (type.maxCount() != null && count > type.maxCount()) {
+				reasons.putIfAbsent("tickets", "over_max");
+			}
+		}
+		if (counted > settings.tickets().maxPerBooking() || counted > product.capacity().maxPeople()) {
+			reasons.putIfAbsent("tickets", "over_max");
+		}
+		if (counted < product.capacity().minPeople()) {
+			reasons.putIfAbsent("tickets", "under_min");
+		}
+		return counted;
+	}
+
+	private static List<BookingInput.ExtraChoice> extras(List<PublicRequest.Extra> given, Map<String, String> reasons) {
+		List<BookingInput.ExtraChoice> extras = new ArrayList<>();
+		if (given == null) {
+			return extras;
+		}
+		for (PublicRequest.Extra extra : given) {
+			try {
+				extras.add(new BookingInput.ExtraChoice(UUID.fromString(extra.id().strip()), extra.quantity()));
+			}
+			catch (RuntimeException ex) {
+				reasons.put("extras", "invalid");
+				return List.of();
+			}
+		}
+		return extras;
+	}
+
+	/** The honeypot is filled, or the form was sent too soon after it was ready. */
+	private String spam(PublicRequest in) {
+		if (!blank(in.website())) {
+			return "honeypot";
+		}
+		if (!blank(in.startedAt())) {
+			try {
+				Duration elapsed = Duration.between(OffsetDateTime.parse(in.startedAt().strip()).toInstant(),
+						this.clock.instant());
+				// A clock ahead of ours gives a negative time: that is not counted as a bot.
+				if (!elapsed.isNegative() && elapsed.compareTo(MIN_FILL_TIME) < 0) {
+					return "too_fast";
+				}
+			}
+			catch (DateTimeParseException ex) {
+				// Not a date: ignored.
+			}
+		}
+		return null;
+	}
+
+	private String fakeReference() {
+		StringBuilder reference = new StringBuilder("AW-");
+		for (int i = 0; i < 5; i++) {
+			reference.append(REFERENCE_LETTERS.charAt(this.random.nextInt(REFERENCE_LETTERS.length())));
+		}
+		return reference.toString();
+	}
+
+	/** The tracking values the form kept from the link (text only, 200 characters each). */
+	private static Map<String, String> tracking(Map<String, Object> channel) {
+		Map<String, String> tracking = new LinkedHashMap<>();
+		if (channel == null) {
+			return tracking;
+		}
+		for (String key : TRACKING_KEYS) {
+			if (channel.get(key) instanceof String value && !value.isBlank()) {
+				tracking.put(key, cut(value.strip(), 200));
+			}
+		}
+		return tracking;
+	}
+
+	private static Map<String, String> browser(Map<String, Object> browser) {
+		Map<String, String> values = new LinkedHashMap<>();
+		if (browser == null) {
+			return values;
+		}
+		if (browser.get("language") instanceof String language && !language.isBlank()) {
+			values.put("language", cut(language.strip(), 35));
+		}
+		if (browser.get("timeZone") instanceof String timeZone && !timeZone.isBlank()) {
+			values.put("timeZone", cut(timeZone.strip(), 64));
+		}
+		return values;
+	}
+
+	/**
+	 * The channel: aw_ch, else utm_source, when it is the code of an active channel. No tracking
+	 * at all = Direct. An unknown code = no channel (the values stay in the form details).
+	 */
+	private UUID channel(Map<String, String> tracking) {
+		String code = tracking.getOrDefault("aw_ch", tracking.get("utm_source"));
+		if (code == null) {
+			return this.jdbc.queryForList("SELECT id FROM channels WHERE code = 'direct'", UUID.class)
+				.stream()
+				.findFirst()
+				.orElse(null);
+		}
+		return this.jdbc
+			.queryForList("SELECT id FROM channels WHERE code = ? AND active", UUID.class,
+					code.toLowerCase(Locale.ROOT))
+			.stream()
+			.findFirst()
+			.orElse(null);
+	}
+
+	// ---------------------------------------------------------------- brand and product
+
+	private BrandRow brand(String publicId) {
+		if (blank(publicId)) {
+			throw new PublicFormException(HttpStatus.BAD_REQUEST, "brand_required", "The link has no brand");
+		}
+		List<BrandRow> found = this.jdbc.query(
+				"SELECT id, public_id, name, website_url, active FROM brands WHERE public_id = ?",
+				(rs, n) -> new BrandRow(rs.getObject("id", UUID.class), rs.getString("public_id"), rs.getString("name"),
+						rs.getString("website_url"), rs.getBoolean("active")),
+				cut(publicId.strip(), 40));
+		if (found.isEmpty()) {
+			throw new PublicFormException(HttpStatus.NOT_FOUND, "brand_not_found", "This booking page does not exist");
+		}
+		if (!found.get(0).active()) {
+			throw new PublicFormException(HttpStatus.GONE, "brand_inactive", "This booking page is not available");
+		}
+		return found.get(0);
+	}
+
+	/**
+	 * The product, if people can book it: the product is on and its category and every category
+	 * above it are on.
+	 */
+	private Found product(String ref, BrandRow brand) {
+		if (blank(ref)) {
+			throw productError(HttpStatus.BAD_REQUEST, "product_required", "The link has no product", brand);
+		}
+		UUID id;
+		try {
+			id = UUID.fromString(ref.strip());
+		}
+		catch (IllegalArgumentException ex) {
+			throw productError(HttpStatus.NOT_FOUND, "product_not_found", "This product does not exist", brand);
+		}
+		ProductRequest product;
+		try {
+			product = this.calendar.product(id);
+		}
+		catch (ApiException ex) {
+			if (ex.getStatus() == HttpStatus.NOT_FOUND) {
+				throw productError(HttpStatus.NOT_FOUND, "product_not_found", "This product does not exist", brand);
+			}
+			throw ex;
+		}
+		List<Ref> path = new ArrayList<>();
+		boolean visible = Boolean.TRUE.equals(product.active());
+		for (Map<String, Object> row : this.jdbc.queryForList("""
+				WITH RECURSIVE path AS (SELECT id, parent_id, name, active, 0 AS depth FROM categories WHERE id = ?
+				  UNION ALL SELECT c.id, c.parent_id, c.name, c.active, path.depth + 1 FROM categories c
+				  JOIN path ON c.id = path.parent_id WHERE path.depth < 20)
+				SELECT id, name, active FROM path ORDER BY depth DESC""", product.categoryId())) {
+			path.add(new Ref((UUID) row.get("id"), (String) row.get("name")));
+			visible &= Boolean.TRUE.equals(row.get("active"));
+		}
+		if (!visible) {
+			throw productError(HttpStatus.GONE, "product_inactive", "This product is not available", brand);
+		}
+		return new Found(id, product, path.isEmpty() ? null : path.get(0),
+				(path.size() > 1) ? path.get(path.size() - 1) : null);
+	}
+
+	/** Product errors carry the brand, so the form can still show it. */
+	private static PublicFormException productError(HttpStatus status, String code, String message, BrandRow brand) {
+		PublicFormException error = new PublicFormException(status, code, message);
+		return (brand != null) ? error.with("brand", brand.view()) : error;
+	}
+
+	private static PublicFormResponse.Product view(Found found, boolean infantsCount) {
+		ProductRequest p = found.product();
+		List<PublicFormResponse.Option> options = p.options()
+			.stream()
+			.map((o) -> new PublicFormResponse.Option(o.id(), o.name(), o.description(), o.durationMinutes(),
+					o.startTimes(), o.included(), o.notIncluded(), o.prices()))
+			.toList();
+		List<PublicFormResponse.PeopleType> types = p.peopleTypes()
+			.stream()
+			.filter((t) -> Boolean.TRUE.equals(t.enabled()))
+			.map((t) -> {
+				ProductCatalog.PeopleTypeDef def = ProductCatalog.peopleType(t.code()).orElse(null);
+				boolean infant = def != null && def.infant();
+				return new PublicFormResponse.PeopleType(t.code(), (def != null) ? def.label() : t.code(), t.minAge(),
+						t.maxAge(), t.minCount(), t.maxCount(), !infant || infantsCount);
+			})
+			.toList();
+		boolean pickup = p.pickup() != null && Boolean.TRUE.equals(p.pickup().available());
+		return new PublicFormResponse.Product(found.id().toString(), p.name(), true, found.category(),
+				found.subCategory(), p.overview(), ProductService.CURRENCY, ProductService.priceFrom(p), options, types,
+				new PublicFormResponse.Capacity(p.capacity().minPeople(), p.capacity().maxPeople()),
+				(p.extras() != null) ? p.extras() : List.of(), p.payment(),
+				new PublicFormResponse.Pickup(pickup, pickup ? p.pickup().note() : null), p.freeCancellationHours());
+	}
+
+	private static boolean blank(String value) {
+		return value == null || value.isBlank();
+	}
+
+	private static String cut(String value, int max) {
+		return (value.length() > max) ? value.substring(0, max) : value;
+	}
+
+	private record BrandRow(UUID id, String publicId, String name, String websiteUrl, boolean active) {
+
+		PublicFormResponse.Brand view() {
+			return new PublicFormResponse.Brand(this.publicId, this.name, "/api/public/brands/" + this.publicId + "/logo",
+					this.websiteUrl);
+		}
+
+	}
+
+	private record Found(UUID id, ProductRequest product, Ref category, Ref subCategory) {
+	}
+
+}

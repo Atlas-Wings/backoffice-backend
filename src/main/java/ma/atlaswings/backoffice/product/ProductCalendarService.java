@@ -278,6 +278,40 @@ public class ProductCalendarService {
 				rules.raise(date), (override != null) ? override.priceChange() : null);
 	}
 
+	/**
+	 * The product as stored, for the public booking form.
+	 * @throws ApiException 404 product_not_found
+	 */
+	@Transactional(readOnly = true)
+	public ProductRequest product(UUID productId) {
+		return this.products.load(productId).product();
+	}
+
+	/**
+	 * The days of the public booking form, from {@code from} to {@code to}: the same rules as
+	 * {@link #productDay} (product switch, day override, Module 5 stops, the brand's stops count
+	 * as stopped here) and the seats taken.
+	 * @param brandId the form's brand (its stops close the day), or null
+	 */
+	@Transactional(readOnly = true)
+	public List<FormDay> formDays(UUID productId, ProductRequest product, UUID brandId, LocalDate from, LocalDate to) {
+		Map<LocalDate, DayOverride> overrides = overrides(productId, from, to);
+		Map<LocalDate, ProductUsage.Taken> taken = this.usage.taken(productId, from, to);
+		CalendarRules.ForProduct rules = this.rules.forProduct(productId, product.categoryId(), brandId, from, to);
+		int productLimit = product.capacity().seatsPerDay();
+		List<FormDay> days = new ArrayList<>();
+		for (LocalDate date = from; !date.isAfter(to); date = date.plusDays(1)) {
+			DayOverride override = overrides.get(date);
+			boolean stopped = rules.stopped(date) || rules.brandStopped(date);
+			boolean open = Boolean.TRUE.equals(product.active()) && (override == null || override.active())
+					&& !stopped;
+			int limit = (override != null && override.seatsLimit() != null) ? override.seatsLimit() : productLimit;
+			days.add(new FormDay(date, open, limit, taken.getOrDefault(date, new ProductUsage.Taken(0, 0)).seats(),
+					rules.raise(date), (override != null) ? override.priceChange() : null));
+		}
+		return days;
+	}
+
 	/** The price of a day: the Module 5 rule first, then the day override on top. 2 decimals, never below 0. */
 	public static BigDecimal dayPrice(BigDecimal base, PriceChange rule, PriceChange override) {
 		BigDecimal price = (rule != null) ? Change.of(rule).apply(base) : base;
@@ -500,6 +534,24 @@ public class ProductCalendarService {
 	}
 
 	public record Days(List<Day> days) {
+	}
+
+	/**
+	 * One day of the public booking form.
+	 * @param open the product is on, the day is on and no stop (brand included) hits it
+	 * @param seatsTaken seats of the bookings of the day (cancelled ones not counted)
+	 */
+	public record FormDay(LocalDate date, boolean open, int seatsLimit, int seatsTaken, PriceChange rule,
+			PriceChange override) {
+
+		public int seatsLeft() {
+			return Math.max(0, this.seatsLimit - this.seatsTaken);
+		}
+
+		public BigDecimal price(BigDecimal base) {
+			return dayPrice(base, this.rule, this.override);
+		}
+
 	}
 
 	/**

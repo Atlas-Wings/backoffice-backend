@@ -1,0 +1,38 @@
+package ma.atlaswings.backoffice.publicform;
+
+import java.util.List;
+import java.util.Map;
+
+/**
+ * POST /api/public/requests: what the booking form sends. Unknown keys are ignored (the form
+ * keeps confirmEmail to itself).
+ * @param productRef the product id from the link (aw_product)
+ * @param productName the readable name from the link (aw_product_name), kept as given, unverified
+ * @param brandId the brand's public id from the link (aw_brand)
+ * @param optionId the option; may be left out when the product has one option only
+ * @param date YYYY-MM-DD (Africa/Casablanca)
+ * @param time HH:mm, one of the option's start times
+ * @param tickets people per type code, e.g. {"adult": 2, "child": 1, "infant": 0}
+ * @param extras optional
+ * @param pickupAddress optional, only kept when the product offers pickup
+ * @param website the honeypot: people never fill it
+ * @param startedAt ISO 8601: when the form was ready
+ */
+public record PublicRequest(String productRef, String productName, String brandId, Map<String, Object> channel,
+		String optionId, String date, String time, Map<String, Object> tickets, List<Extra> extras,
+		String pickupAddress, String fullName, Phone phone, String email, Messaging messaging, String language,
+		Map<String, Object> browser, String website, String startedAt) {
+
+	/** @param e164 the number with its country code, e.g. +212650123456 */
+	public record Phone(String country, String e164) {
+	}
+
+	/** @param app whatsapp, telegram, signal or other; @param handle required for other */
+	public record Messaging(String app, String handle) {
+	}
+
+	/** @param quantity per group extras: 1 to 20 (left out = 1); per person: 1 */
+	public record Extra(String id, Integer quantity) {
+	}
+
+}
