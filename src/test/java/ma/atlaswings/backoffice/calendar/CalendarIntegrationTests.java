@@ -228,6 +228,60 @@ class CalendarIntegrationTests extends IntegrationTestBase {
 	}
 
 	@Test
+	void lowerThePriceForAPromo() throws Exception {
+		user("owner@example.com", Role.OWNER);
+		Client client = loggedIn("owner@example.com");
+		Product ourika = product(client, "Ourika", this.dayTrips, 10);
+		LocalDate day = this.today.plusDays(5);
+		String before = book(client, ourika, day, 1, "08:00", null);
+
+		JsonNode preview = ok(client.post("/api/calendar/rules/preview", raise("ALL", null, day, day, "percent", "-25")));
+		assertThat(preview.get("example").get("price").decimalValue()).isEqualByComparingTo("20");
+		assertThat(preview.get("example").get("raisedPrice").decimalValue()).isEqualByComparingTo("15");
+		JsonNode rule = created(client.post("/api/calendar/rules", raise("ALL", null, day, day, "percent", "-25")));
+		assertThat(rule.get("priceChange").get("value").decimalValue()).isEqualByComparingTo("-25");
+		assertThat(price(client, ourika, day)).isEqualTo("15.00");
+		JsonNode calendarDay = ok(client.get("/api/calendar?from=" + day + "&to=" + day)).get("days").get(0);
+		assertThat(calendarDay.get("raise").get("value").decimalValue()).isEqualByComparingTo("-25");
+		assertThat(ok(client.get("/api/calendar/rules")).get(0).get("priceChange").get("value").decimalValue())
+			.isEqualByComparingTo("-25");
+		assertThat(ok(client.get("/api/products/" + ourika.id() + "/calendar?from=" + day + "&to=" + day)).get("days")
+			.get(0)
+			.get("price")
+			.decimalValue()).isEqualByComparingTo("15");
+		// The public form shows the lowered price.
+		JsonNode publicDay = null;
+		for (JsonNode d : ok(client().get("/api/public/availability?product=" + ourika.id() + "&month="
+				+ java.time.YearMonth.from(day))).get("days")) {
+			if (d.get("date").asString().equals(day.toString())) {
+				publicDay = d;
+			}
+		}
+		assertThat(publicDay.get("status").asString()).isEqualTo("open");
+		assertThat(publicDay.get("priceFrom").decimalValue()).isEqualByComparingTo("15");
+		assertThat(this.jdbc.queryForObject(
+				"SELECT action FROM audit_log WHERE target_type = 'CALENDAR_RULE' AND target_id = ?", String.class,
+				rule.get("id").asString())).isEqualTo("CALENDAR_LOWER_ADDED");
+		// The booking made before keeps its price.
+		assertThat(ok(client.get("/api/bookings/" + before)).get("price").get("total").decimalValue())
+			.isEqualByComparingTo("20");
+
+		// A newer amount rule wins; the price is cut at 0 EUR.
+		created(client.post("/api/calendar/rules", raise("PRODUCT", ourika.id(), day, day, "amount", "-30")));
+		assertThat(price(client, ourika, day)).isEqualTo("0.00");
+
+		// Zero, and lowering by more than 100%, are refused. Raising keeps its max.
+		assertThat(client.post("/api/calendar/rules", raise("ALL", null, day, day, "percent", "0")).body())
+			.contains("not 0");
+		assertThat(client.post("/api/calendar/rules", raise("ALL", null, day, day, "percent", "-100.5")).body())
+			.contains("lower by 100% at most");
+		assertThat(client.post("/api/calendar/rules", raise("ALL", null, day, day, "percent", "1001")).body())
+			.contains("at most 1000%");
+		assertThat(client.post("/api/calendar/rules", raise("ALL", null, day, day, "percent", "-100")).statusCode())
+			.isEqualTo(201);
+	}
+
+	@Test
 	void aBrandStopBlocksItsFormButAManualBookingGetsAWarning() throws Exception {
 		user("owner@example.com", Role.OWNER);
 		Client client = loggedIn("owner@example.com");

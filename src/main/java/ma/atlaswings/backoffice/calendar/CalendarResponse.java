@@ -29,6 +29,7 @@ public final class CalendarResponse {
 	public record Busiest(UUID productId, String productName, int seatsTaken, int seatsLimit, double ratio) {
 	}
 
+	/** The day's price rule. @param value signed: more than 0 = raise, less than 0 = lower (a promo) */
 	public record Raise(UUID ruleId, String type, BigDecimal value) {
 	}
 
@@ -51,6 +52,11 @@ public final class CalendarResponse {
 	public record Ref(UUID id, String name) {
 	}
 
+	/**
+	 * @param type percent or amount (EUR)
+	 * @param value signed, 2 decimals at most, not 0: more than 0 = raise (at most 1000% / 1000000 EUR),
+	 * less than 0 = lower (percent: -100 at most; amount: the price is cut at 0 EUR)
+	 */
 	public record PriceChange(String type, BigDecimal value) {
 	}
 
@@ -59,7 +65,10 @@ public final class CalendarResponse {
 			LocalDate to, PriceChange priceChange, String reason, Instant createdAt, Ref createdBy, boolean past) {
 	}
 
-	/** @param example RAISE: the adult price of the cheapest option of one product, normal → raised; else null */
+	/**
+	 * @param example RAISE: the adult price of the cheapest option of one product, normal → changed
+	 * (raisedPrice is the changed price, lower too); else null
+	 */
 	public record RulePreview(long bookingsKept, long productsAffected, Example example) {
 	}
 

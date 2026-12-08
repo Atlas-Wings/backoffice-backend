@@ -107,6 +107,8 @@ public enum AuditAction {
 	// Calendar quick functions (Module 5, CAL-03), OWNER and MANAGER; target CALENDAR_RULE.
 	CALENDAR_STOP_ADDED(AuditCategory.OPERATIONS),
 	CALENDAR_RAISE_ADDED(AuditCategory.OPERATIONS),
+	/** A price rule with a negative value (a promo): prices go down. */
+	CALENDAR_LOWER_ADDED(AuditCategory.OPERATIONS),
 	/** Reopen (a stop) or remove (a raise): the rule is deleted; {@code oldValue} keeps it. */
 	CALENDAR_RULE_REMOVED(AuditCategory.OPERATIONS);
 

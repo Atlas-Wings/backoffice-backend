@@ -71,6 +71,8 @@ public class CalendarService {
 
 	private static final BigDecimal MAX_AMOUNT = new BigDecimal("1000000");
 
+	private static final BigDecimal HUNDRED = new BigDecimal("100");
+
 	private final JdbcTemplate jdbc;
 
 	private final CalendarRules rules;
@@ -272,7 +274,7 @@ public class CalendarService {
 					dayBookings.stream().mapToInt(DayBooking::peopleCount).sum(), busiest, full,
 					scoped.stream().anyMatch((rule) -> "STOP".equals(rule.kind())),
 					(raise != null) ? new Raise(raise.id(), raise.priceChange().type(),
-							raise.priceChange().value().setScale(2, RoundingMode.HALF_UP)) : null,
+							signed(raise.priceChange()).setScale(2, RoundingMode.HALF_UP)) : null,
 					onDay.stream()
 						.map((rule) -> new RuleRef(rule.id(), rule.kind(), rule.scope(),
 								scopeName(rule.scope(), rule.scopeId(), names)))
@@ -371,11 +373,13 @@ public class CalendarService {
 				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""", id, rule.kind(), rule.scope(), rule.scopeId(),
 				Date.valueOf(rule.from()), Date.valueOf(rule.to()),
 				(rule.change() != null) ? rule.change().type() : null,
-				(rule.change() != null) ? rule.change().value() : null, rule.reason(),
+				(rule.change() != null) ? signed(rule.change()) : null, rule.reason(),
 				Timestamp.from(this.clock.instant()), actorId);
 		Rule created = find(id);
-		this.auditLog.record("STOP".equals(rule.kind()) ? AuditAction.CALENDAR_STOP_ADDED
-				: AuditAction.CALENDAR_RAISE_ADDED, actorId, TARGET, id, null, created);
+		AuditAction action = "STOP".equals(rule.kind()) ? AuditAction.CALENDAR_STOP_ADDED
+				: "lower".equals(rule.change().direction()) ? AuditAction.CALENDAR_LOWER_ADDED
+						: AuditAction.CALENDAR_RAISE_ADDED;
+		this.auditLog.record(action, actorId, TARGET, id, null, created);
 		return created;
 	}
 
@@ -466,18 +470,27 @@ public class CalendarService {
 				if (!percent && !"amount".equals(price.type())) {
 					reasons.add("priceChange.type: percent or amount");
 				}
+				// Signed: more than 0 = raise, less than 0 = lower (a promo). Like the product calendar, a
+				// lowered price is cut at 0 EUR; a percent can't lower by more than 100%.
 				BigDecimal value = price.value();
-				if (value == null || value.signum() <= 0) {
-					reasons.add("priceChange.value: more than 0");
+				if (value == null || value.signum() == 0) {
+					reasons.add("priceChange.value: more than 0 (raise) or less than 0 (lower), not 0");
 				}
 				else if (value.stripTrailingZeros().scale() > 2) {
 					reasons.add("priceChange.value: at most 2 decimals");
 				}
-				else if (value.compareTo(percent ? MAX_PERCENT : MAX_AMOUNT) > 0) {
+				else if (value.signum() > 0 && value.compareTo(percent ? MAX_PERCENT : MAX_AMOUNT) > 0) {
 					reasons.add("priceChange.value: at most " + (percent ? "1000%" : "1000000 EUR"));
 				}
-				change = new ProductCalendarService.PriceChange("raise", price.type(),
-						(value != null) ? value.setScale(2, RoundingMode.HALF_UP) : null);
+				else if (value.signum() < 0 && percent && value.negate().compareTo(HUNDRED) > 0) {
+					reasons.add("priceChange.value: a price can't go below 0 (lower by 100% at most)");
+				}
+				else if (value.signum() < 0 && !percent && value.negate().compareTo(MAX_AMOUNT) > 0) {
+					reasons.add("priceChange.value: at most 1000000 EUR");
+				}
+				change = (value != null && value.signum() != 0) ? new ProductCalendarService.PriceChange(
+						(value.signum() < 0) ? "lower" : "raise", price.type(),
+						value.abs().setScale(2, RoundingMode.HALF_UP)) : null;
 			}
 		}
 		else if ("STOP".equals(kind) && body.priceChange() != null) {
@@ -491,6 +504,11 @@ public class CalendarService {
 			throw ApiException.badRequest("invalid_rule", "The rule is not valid", reasons);
 		}
 		return new Checked(kind, scope, body.scopeId(), from, to, change, (reason != null) ? reason.strip() : null);
+	}
+
+	/** The stored value: less than 0 = lower. */
+	private static BigDecimal signed(ProductCalendarService.PriceChange change) {
+		return "lower".equals(change.direction()) ? change.value().negate() : change.value();
 	}
 
 	/** " AND ..." for the products a rule hits (BRAND and ALL: every product). */

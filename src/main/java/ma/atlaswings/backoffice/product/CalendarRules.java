@@ -46,6 +46,11 @@ public class CalendarRules {
 		return new ForProduct(rules);
 	}
 
+	/** A stored price change: the value is signed (less than 0 = lower). */
+	static PriceChange priceChange(String type, java.math.BigDecimal value) {
+		return new PriceChange((value.signum() < 0) ? "lower" : "raise", type, value.abs());
+	}
+
 	/** Every rule that touches the dates, newest first. */
 	public List<Rule> load(LocalDate from, LocalDate to) {
 		return this.jdbc.query("""
@@ -55,8 +60,7 @@ public class CalendarRules {
 						rs.getObject("scope_id", UUID.class), rs.getDate("date_from").toLocalDate(),
 						rs.getDate("date_to").toLocalDate(),
 						"RAISE".equals(rs.getString("kind"))
-								? new PriceChange("raise", rs.getString("price_change_type"),
-										rs.getBigDecimal("price_change_value"))
+								? priceChange(rs.getString("price_change_type"), rs.getBigDecimal("price_change_value"))
 								: null,
 						rs.getTimestamp("created_at").toInstant()),
 				Date.valueOf(to), Date.valueOf(from));
