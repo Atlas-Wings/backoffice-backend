@@ -87,7 +87,7 @@ public class SecurityConfig {
 				// The public booking form: a brand's logo, the form, the open days (read only, no personal
 				// data) and sending a request (PublicFormController: limited per IP).
 				.requestMatchers(HttpMethod.GET, "/api/public/brands/*/logo", "/api/public/form",
-						"/api/public/availability")
+						"/api/public/availability", "/api/public/products/*/image")
 				.permitAll()
 				.requestMatchers(HttpMethod.POST, "/api/public/requests")
 				.permitAll();

@@ -31,6 +31,7 @@ import ma.atlaswings.backoffice.configuration.FormSettingsService.FormSettings;
 import ma.atlaswings.backoffice.product.ProductCalendarService;
 import ma.atlaswings.backoffice.product.ProductCalendarService.FormDay;
 import ma.atlaswings.backoffice.product.ProductCatalog;
+import ma.atlaswings.backoffice.product.ProductImageService;
 import ma.atlaswings.backoffice.product.ProductRequest;
 import ma.atlaswings.backoffice.product.ProductRequest.Option;
 import ma.atlaswings.backoffice.product.ProductRequest.OptionPrice;
@@ -82,6 +83,8 @@ public class PublicFormService {
 
 	private final BookingService bookings;
 
+	private final ProductImageService images;
+
 	private final Clock clock;
 
 	private final ZoneId zone;
@@ -89,8 +92,10 @@ public class PublicFormService {
 	private final SecureRandom random = new SecureRandom();
 
 	public PublicFormService(JdbcTemplate jdbc, ProductCalendarService calendar, FormSettingsService formSettings,
-			BookingService bookings, Clock clock, @Value("${app.time-zone}") String timeZone) {
+			BookingService bookings, ProductImageService images, Clock clock,
+			@Value("${app.time-zone}") String timeZone) {
 		this.jdbc = jdbc;
+		this.images = images;
 		this.calendar = calendar;
 		this.formSettings = formSettings;
 		this.bookings = bookings;
@@ -111,7 +116,34 @@ public class PublicFormService {
 		FormSettings settings = this.formSettings.current();
 		return new Form(brand.view(), new PublicFormResponse.Settings(settings.dates(), settings.tickets(),
 				settings.contact(), settings.help(), FormSettingsService.MESSAGING_APPS),
-				view(found, settings.tickets().infantsCountTowardMax()));
+				view(found, settings.tickets().infantsCountTowardMax(), imageUrl(found.id(), brand)));
+	}
+
+	/**
+	 * The product's main image (no other image), with the same checks as {@link #form}.
+	 * @throws PublicFormException the brand and product errors of {@link #form}, 404 image_not_found
+	 */
+	@Transactional(readOnly = true)
+	public ProductImageService.Image mainImage(String productParam, String brandParam) {
+		BrandRow brand = brand(brandParam);
+		Found found = product(productParam, brand);
+		UUID imageId = this.images.mainImageId(found.id());
+		if (imageId != null) {
+			try {
+				return this.images.read(found.id(), imageId);
+			}
+			catch (ApiException ex) {
+				// The file is missing from the storage: like no image.
+			}
+		}
+		throw new PublicFormException(HttpStatus.NOT_FOUND, "image_not_found", "This product has no image");
+	}
+
+	/** The public path of the main image; v changes when the main image changes (caches). */
+	private String imageUrl(UUID productId, BrandRow brand) {
+		UUID imageId = this.images.mainImageId(productId);
+		return (imageId != null) ? "/api/public/products/" + productId + "/image?brand=" + brand.publicId() + "&v="
+				+ imageId.toString().substring(0, 8) : null;
 	}
 
 	// ---------------------------------------------------------------- GET availability
@@ -281,7 +313,11 @@ public class PublicFormService {
 				? in.messaging().app().strip().toLowerCase(Locale.ROOT) : null;
 		String handle = (in.messaging() != null && !blank(in.messaging().handle())) ? in.messaging().handle().strip()
 				: null;
-		if (app == null || !FormSettingsService.MESSAGING_APPS.contains(app)) {
+		// Optional (owner): no messaging, or no app = nothing saved. When an app is sent, it is checked.
+		if (app == null) {
+			handle = null;
+		}
+		else if (!FormSettingsService.MESSAGING_APPS.contains(app)) {
 			reasons.put("messaging", "invalid_app");
 		}
 		else if ("other".equals(app) && handle == null) {
@@ -322,7 +358,9 @@ public class PublicFormService {
 		}
 
 		Map<String, Object> details = new LinkedHashMap<>();
-		details.put("messaging", (handle != null) ? Map.of("app", app, "handle", handle) : Map.of("app", app));
+		if (app != null) {
+			details.put("messaging", (handle != null) ? Map.of("app", app, "handle", handle) : Map.of("app", app));
+		}
 		details.put("language", language);
 		if (!blank(in.productName())) {
 			details.put("productName", cut(in.productName().strip().replaceAll("\\s+", " "), 120));
@@ -609,7 +647,7 @@ public class PublicFormService {
 		return (brand != null) ? error.with("brand", brand.view()) : error;
 	}
 
-	private static PublicFormResponse.Product view(Found found, boolean infantsCount) {
+	private static PublicFormResponse.Product view(Found found, boolean infantsCount, String imageUrl) {
 		ProductRequest p = found.product();
 		List<PublicFormResponse.Option> options = p.options()
 			.stream()
@@ -631,7 +669,8 @@ public class PublicFormService {
 				found.subCategory(), p.overview(), ProductService.CURRENCY, ProductService.priceFrom(p), options, types,
 				new PublicFormResponse.Capacity(p.capacity().minPeople(), p.capacity().maxPeople()),
 				(p.extras() != null) ? p.extras() : List.of(), p.payment(),
-				new PublicFormResponse.Pickup(pickup, pickup ? p.pickup().note() : null), p.freeCancellationHours());
+				new PublicFormResponse.Pickup(pickup, pickup ? p.pickup().note() : null), p.freeCancellationHours(),
+				imageUrl);
 	}
 
 	private static boolean blank(String value) {

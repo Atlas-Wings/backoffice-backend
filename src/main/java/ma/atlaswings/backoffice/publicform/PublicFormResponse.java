@@ -38,11 +38,12 @@ public final class PublicFormResponse {
 	 * @param ref the product id: aw_product in the link, productRef in the request
 	 * @param verified always true: the product comes from the back office
 	 * @param priceFrom the Adult price of the cheapest option (the product price, without day changes)
+	 * @param imageUrl the main image (same-site path, public), or null when the product has no image
 	 */
 	public record Product(String ref, String name, boolean verified, Ref category, Ref subCategory, String overview,
 			String currency, BigDecimal priceFrom, List<Option> options, List<PeopleType> peopleTypes,
 			Capacity capacity, List<ProductRequest.Extra> extras, ProductRequest.Payment payment, Pickup pickup,
-			Integer freeCancellationHours) {
+			Integer freeCancellationHours, String imageUrl) {
 	}
 
 	public record Ref(UUID id, String name) {

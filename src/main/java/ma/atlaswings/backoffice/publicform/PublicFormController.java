@@ -9,12 +9,16 @@ import jakarta.servlet.http.HttpServletRequest;
 
 import ma.atlaswings.backoffice.audit.ClientIp;
 import ma.atlaswings.backoffice.auth.AttemptLimiter;
+import ma.atlaswings.backoffice.product.ProductImageService;
 
+import org.springframework.http.CacheControl;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -58,6 +62,23 @@ public class PublicFormController {
 			@RequestParam(required = false) String product, HttpServletRequest request) {
 		limit(this.reads, request);
 		return this.service.form(brand, product);
+	}
+
+	@Operation(summary = "The product's main image",
+			description = "brand = the brand's public id. The same checks as /form (active brand, active product). "
+					+ "Only the main image. Cache-Control public, 1 day. 404 image_not_found when there is none; the "
+					+ "brand and product errors of /form; 429 too_many_requests.")
+	@GetMapping("/products/{product}/image")
+	public ResponseEntity<byte[]> image(@PathVariable String product, @RequestParam(required = false) String brand,
+			HttpServletRequest request) {
+		limit(this.reads, request);
+		ProductImageService.Image image = this.service.mainImage(product, brand);
+		return ResponseEntity.ok()
+			.contentType(MediaType.parseMediaType(image.contentType()))
+			.cacheControl(CacheControl.maxAge(Duration.ofDays(1)).cachePublic())
+			.header("X-Content-Type-Options", "nosniff")
+			.header("Content-Security-Policy", "sandbox")
+			.body(image.bytes());
 	}
 
 	@Operation(summary = "Open, closed or full days of one month, with the day prices",

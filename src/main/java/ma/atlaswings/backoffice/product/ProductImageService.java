@@ -96,6 +96,17 @@ public class ProductImageService {
 		}, productId);
 	}
 
+	/** The main image's id (position 1), or null when the product has no image. */
+	@Transactional(readOnly = true)
+	public UUID mainImageId(UUID productId) {
+		return this.jdbc
+			.queryForList("SELECT id FROM product_images WHERE product_id = ? ORDER BY position, id LIMIT 1",
+					UUID.class, productId)
+			.stream()
+			.findFirst()
+			.orElse(null);
+	}
+
 	/** The image bytes. @throws ApiException 404 image_not_found */
 	@Transactional(readOnly = true)
 	public Image read(UUID productId, UUID imageId) {

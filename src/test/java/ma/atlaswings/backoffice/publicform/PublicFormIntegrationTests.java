@@ -249,6 +249,72 @@ class PublicFormIntegrationTests extends IntegrationTestBase {
 	}
 
 	@Test
+	void messagingIsOptionalButCheckedWhenSent() throws Exception {
+		Client visitor = client();
+		LocalDate day = this.today.plusDays(5);
+		String withApp = request(day, "08:00", "{\"adult\":1}");
+		String[] bodies = { withApp.replace("\"messaging\":{\"app\":\"whatsapp\",\"handle\":\"\"},", ""),
+				withApp.replace("{\"app\":\"whatsapp\",\"handle\":\"\"}", "null"),
+				withApp.replace("{\"app\":\"whatsapp\",\"handle\":\"\"}", "{\"app\":\"\",\"handle\":\"@emma\"}") };
+		for (String body : bodies) {
+			HttpResponse<String> sent = visitor.post("/api/public/requests", body);
+			assertThat(sent.statusCode()).as(sent.body()).isEqualTo(201);
+			String details = this.jdbc.queryForObject("SELECT form_details::text FROM bookings WHERE reference = ?",
+					String.class, JSON.readTree(sent.body()).get("reference").asString());
+			assertThat(details).doesNotContain("messaging").contains("\"language\": \"en\"");
+		}
+		// The back office details still open, without a messaging app.
+		Client manager = loggedIn("manager@example.com");
+		String id = this.jdbc.queryForObject("SELECT id::text FROM bookings LIMIT 1", String.class);
+		JsonNode booking = ok(manager.get("/api/bookings/" + id));
+		assertThat(booking.get("formDetails").has("messaging")).isFalse();
+		// When an app is sent, it is checked as before.
+		assertThat(reasons(visitor.post("/api/public/requests",
+				withApp.replace("\"app\":\"whatsapp\"", "\"app\":\"pigeon\""))).get("messaging").asString())
+			.isEqualTo("invalid_app");
+		assertThat(reasons(visitor.post("/api/public/requests",
+				withApp.replace("\"app\":\"whatsapp\"", "\"app\":\"other\""))).get("messaging").asString())
+			.isEqualTo("handle_required");
+	}
+
+	@Test
+	void theMainImageIsPublicWithTheFormChecks() throws Exception {
+		byte[] png = { (byte) 0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n', 0, 0, 0, 13, 1 };
+		byte[] jpeg = { (byte) 0xFF, (byte) 0xD8, (byte) 0xFF, (byte) 0xE0, 0, 16, 'J', 'F' };
+		Client visitor = client();
+		String form = "/api/public/form?brand=" + BRAND + "&product=" + this.productId;
+		assertThat(ok(visitor.get(form)).get("product").get("imageUrl").isNull()).isTrue();
+		String base = "/api/public/products/" + this.productId + "/image?brand=" + BRAND;
+		assertError(visitor.get(base), 404, "image_not_found");
+
+		Client manager = loggedIn("manager@example.com");
+		created(manager.postFile("/api/products/" + this.productId + "/images", "main.png", png));
+		created(manager.postFile("/api/products/" + this.productId + "/images", "second.jpg", jpeg));
+		String imageUrl = ok(visitor.get(form)).get("product").get("imageUrl").asString();
+		assertThat(imageUrl).startsWith(base + "&v=");
+		HttpResponse<byte[]> image = visitor.getBytes(imageUrl);
+		assertThat(image.statusCode()).isEqualTo(200);
+		assertThat(image.body()).isEqualTo(png);
+		assertThat(image.headers().firstValue("Content-Type")).hasValue("image/png");
+		assertThat(image.headers().firstValue("Cache-Control").orElseThrow()).contains("public", "max-age=86400");
+		assertThat(visitor.cookie("SESSION")).isNull();
+
+		// The same checks as the form: brand required and active, product active.
+		assertError(visitor.get("/api/public/products/" + this.productId + "/image"), 400, "brand_required");
+		assertError(visitor.get("/api/public/products/" + this.productId + "/image?brand=brand_nope"), 404,
+				"brand_not_found");
+		assertError(visitor.get("/api/public/products/" + UUID.randomUUID() + "/image?brand=" + BRAND), 404,
+				"product_not_found");
+		this.jdbc.update("UPDATE products SET active = false");
+		assertError(visitor.get(base), 410, "product_inactive");
+		// The other images stay behind login.
+		String other = this.jdbc.queryForObject(
+				"SELECT id::text FROM product_images WHERE product_id = ?::uuid ORDER BY position DESC LIMIT 1",
+				String.class, this.productId);
+		assertThat(visitor.get("/api/products/" + this.productId + "/images/" + other).statusCode()).isEqualTo(401);
+	}
+
+	@Test
 	void wrongAnswersGetOneCodePerField() throws Exception {
 		Client visitor = client();
 		JsonNode reasons = reasons(visitor.post("/api/public/requests", """
