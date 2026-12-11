@@ -28,20 +28,18 @@ public final class BookingPricing {
 	 */
 	static List<PeopleLine> people(Option option, Map<String, Integer> counts, UnaryOperator<BigDecimal> dayPrice) {
 		List<PeopleLine> lines = new ArrayList<>();
-		for (PeopleTypeDef def : ProductCatalog.PEOPLE_TYPES) {
-			int count = counts.getOrDefault(def.code(), 0);
+		// The option's prices are its codes, in display order (traveler, or adult, senior, youth, child, infant).
+		for (OptionPrice price : option.prices()) {
+			String code = price.peopleType();
+			int count = counts.getOrDefault(code, 0);
 			if (count <= 0) {
 				continue;
 			}
-			BigDecimal base = option.prices()
-				.stream()
-				.filter((price) -> def.code().equals(price.peopleType()))
-				.map(OptionPrice::price)
-				.findFirst()
-				.orElse(BigDecimal.ZERO)
-				.setScale(2, RoundingMode.HALF_UP);
+			String label = ProductCatalog.anyPeopleType(code).map(PeopleTypeDef::label).orElse(code);
+			BigDecimal base = ((price.price() != null) ? price.price() : BigDecimal.ZERO).setScale(2,
+					RoundingMode.HALF_UP);
 			BigDecimal unit = dayPrice.apply(base).setScale(2, RoundingMode.HALF_UP);
-			lines.add(new PeopleLine(def.code(), def.label(), count, base, unit,
+			lines.add(new PeopleLine(code, label, count, base, unit,
 					unit.multiply(BigDecimal.valueOf(count)).setScale(2, RoundingMode.HALF_UP)));
 		}
 		return lines;
@@ -112,7 +110,7 @@ public final class BookingPricing {
 	static int seats(List<PeopleLine> people, boolean infantsCount) {
 		return people.stream()
 			.filter((line) -> infantsCount
-					|| !ProductCatalog.peopleType(line.code()).map(PeopleTypeDef::infant).orElse(false))
+					|| !ProductCatalog.anyPeopleType(line.code()).map(PeopleTypeDef::infant).orElse(false))
 			.mapToInt(PeopleLine::count)
 			.sum();
 	}

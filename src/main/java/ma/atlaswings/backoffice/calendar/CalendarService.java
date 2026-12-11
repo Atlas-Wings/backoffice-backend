@@ -154,7 +154,8 @@ public class CalendarService {
 		List<ProductOption> options = new ArrayList<>();
 		this.jdbc.query("""
 				SELECT p.id, p.name, p.active, p.category_id, p.seats_per_day, o ->> 'id' AS option_id,
-				       o ->> 'name' AS option_name, (o -> 'capacity' ->> 'seatsPerDay')::int AS option_seats
+				       o ->> 'name' AS option_name, (o -> 'capacity' ->> 'seatsPerDay')::int AS option_seats,
+				       (o -> 'schedule' -> 'weekdays')::text AS option_weekdays
 				FROM products p CROSS JOIN LATERAL jsonb_array_elements(p.options) WITH ORDINALITY AS t(o, n)
 				ORDER BY lower(p.name), p.id, t.n""", (rs) -> {
 			UUID id = rs.getObject("id", UUID.class);
@@ -164,8 +165,9 @@ public class CalendarService {
 				Product product = products.computeIfAbsent(id,
 						(key) -> new Product(id, string(rs, "name"), bool(rs, "active"), category));
 				Integer seats = rs.getObject("option_seats", Integer.class);
+				String weekdays = rs.getString("option_weekdays");
 				options.add(new ProductOption(product, UUID.fromString(rs.getString("option_id")),
-						rs.getString("option_name"), (seats != null) ? seats : rs.getInt("seats_per_day")));
+						rs.getString("option_name"), (seats != null) ? seats : rs.getInt("seats_per_day"), weekdays));
 			}
 		});
 		Map<String, int[]> overrides = new HashMap<>();
@@ -254,7 +256,8 @@ public class CalendarService {
 				Set<UUID> productCategories = above(product.categoryId(), parents);
 				boolean stopped = onDay.stream()
 					.anyMatch((rule) -> "STOP".equals(rule.kind()) && hitsProduct(rule, product.id(), productCategories));
-				boolean open = product.active() && (override == null || override[0] == 1) && !stopped;
+				boolean open = product.active() && (override == null || override[0] == 1) && !stopped
+						&& option.runsOn(day);
 				boolean isFull = seatsTaken > 0 && seatsTaken >= limit;
 				if (isFull) {
 					full++;
@@ -657,7 +660,14 @@ public class CalendarService {
 	}
 
 	/** One option of a product, with its seats per day. */
-	private record ProductOption(Product product, UUID id, String name, int seatsPerDay) {
+	/** @param weekdays the schedule's weekdays as JSON text (null = every day) */
+	private record ProductOption(Product product, UUID id, String name, int seatsPerDay, String weekdays) {
+
+		boolean runsOn(LocalDate day) {
+			String code = List.of("mon", "tue", "wed", "thu", "fri", "sat", "sun").get(day.getDayOfWeek().getValue() - 1);
+			return this.weekdays == null || this.weekdays.contains("\"" + code + "\"");
+		}
+
 	}
 
 	private static String string(java.sql.ResultSet rs, String column) {

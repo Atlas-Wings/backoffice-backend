@@ -88,6 +88,12 @@ public enum AuditAction {
 	VEHICLE_CLASS_ACTIVATED(AuditCategory.CONFIG),
 	VEHICLE_CLASS_DEACTIVATED(AuditCategory.CONFIG),
 	VEHICLE_CLASSES_REORDERED(AuditCategory.CONFIG),
+	/** Only a class no booking uses; {@code oldValue} keeps what it was (its image files are deleted). */
+	VEHICLE_CLASS_DELETED(AuditCategory.CONFIG),
+	// Vehicle class images (target VEHICLE_CLASS).
+	VEHICLE_CLASS_IMAGE_ADDED(AuditCategory.CONFIG),
+	VEHICLE_CLASS_IMAGE_REMOVED(AuditCategory.CONFIG),
+	VEHICLE_CLASS_IMAGES_REORDERED(AuditCategory.CONFIG),
 
 	// Products (Module 3), OWNER and MANAGER. old/new values in old_value / new_value.
 	PRODUCT_CREATED(AuditCategory.PRODUCTS),

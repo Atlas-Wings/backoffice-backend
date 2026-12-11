@@ -27,7 +27,8 @@ public record ProductResponse(UUID id, String name, UUID categoryId, List<Catego
 		List<OptionResponse> options, Integer freeCancellationHours, Pickup pickup, Capacity capacity, Payment payment,
 		List<Extra> extras, boolean active, List<ImageResponse> images, int optionCount, BigDecimal priceFrom,
 		String currency, long requestCount, boolean canDelete, Instant createdAt, Instant updatedAt,
-		UserResponse.Inviter updatedBy, List<FaqResponse> faqs, String slug, List<LabelService.LabelRef> labels) {
+		UserResponse.Inviter updatedBy, List<FaqResponse> faqs, String slug, List<LabelService.LabelRef> labels,
+		ProductRequest.Accessibility accessibility, ProductRequest.AdditionalInfo additionalInfo) {
 
 	/** One FAQ item, in order. */
 	public record FaqResponse(UUID id, String question, String answer) {
@@ -45,11 +46,16 @@ public record ProductResponse(UUID id, String name, UUID categoryId, List<Catego
 	 * @param capacity the option's people per booking and seats per day
 	 * @param guide the option's guide ({provided:false} when none)
 	 * @param dropoff the option's drop-off ({mode:"none"} when none)
+	 * @param privacy private, shared or both (null on migrated options until the next save)
+	 * @param itinerary stops and the stored road route ({stops:[], route:null} when none)
+	 * @param schedule weekdays and start times (startTimes = the times it makes)
+	 * @param people travelers or byType with the types and ages
 	 */
 	public record OptionResponse(UUID id, String name, String description, Integer durationMinutes,
 			List<String> startTimes, List<String> included, List<String> notIncluded, List<PriceResponse> prices,
 			ProductRequest.OptionPickup pickup, Capacity capacity, ProductRequest.OptionGuide guide,
-			ProductRequest.OptionDropoff dropoff) {
+			ProductRequest.OptionDropoff dropoff, String privacy, ProductRequest.OptionItinerary itinerary,
+			ProductRequest.OptionSchedule schedule, ProductRequest.OptionPeople people) {
 	}
 
 	/** @param discountPercent null, or round((1 - price / oldPrice) x 100) */

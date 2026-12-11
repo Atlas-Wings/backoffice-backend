@@ -93,6 +93,26 @@ class PublicFormIntegrationTests extends IntegrationTestBase {
 		assertThat(product.get("extras")).hasSize(1);
 		assertThat(product.get("payment").get("depositType").asString()).isEqualTo("percent");
 		assertThat(product.get("pickup").get("available").asBoolean()).isTrue();
+		assertThat(product.get("trustSignals")).isEmpty();
+		// The product's trust signals: display order, label and description (unknown codes left out).
+		this.jdbc.update("""
+				UPDATE products SET trust_signals = '["local_guide","hotel_pickup","private_licensed","gone"]'::jsonb""");
+		JsonNode signals = ok(visitor.get("/api/public/form?brand=" + BRAND + "&product=" + this.productId))
+			.get("product")
+			.get("trustSignals");
+		assertThat(signals.toString()).isEqualTo("[{\"code\":\"private_licensed\",\"label\":\"Private & Licensed\","
+				+ "\"description\":\"Atlas Wings licensed private tours, no shared vehicles.\"},"
+				+ "{\"code\":\"local_guide\",\"label\":\"Licensed Tour Guide\","
+				+ "\"description\":\"Certified local experts for safe, authentic tours.\"},"
+				+ "{\"code\":\"hotel_pickup\",\"label\":\"Door-to-Door\","
+				+ "\"description\":\"Pickup and drop-off at your Marrakech hotel or riad.\"}]");
+		// V37: the 3 removed codes are dropped from products, the rest stay in place.
+		this.jdbc.update("""
+				UPDATE products SET trust_signals = '["licensed_driver","local_guide","air_conditioned","small_group"]'::jsonb""");
+		this.jdbc.execute(new String(java.nio.file.Files.readAllBytes(
+				java.nio.file.Path.of("src/main/resources/db/migration/V37__remove_old_trust_signals.sql"))));
+		assertThat(this.jdbc.queryForObject("SELECT trust_signals::text FROM products", String.class))
+			.isEqualTo("[\"local_guide\"]");
 		// Nothing private: no seats, no counts, no users, no update info.
 		for (String key : new String[] { "seatsPerDay", "requestCount", "updatedBy", "updatedAt", "active",
 				"highlights" }) {
@@ -451,9 +471,9 @@ class PublicFormIntegrationTests extends IntegrationTestBase {
 				 "peopleTypes":[{"code":"adult","enabled":true,"minAge":18,"maxAge":99,"minCount":1,"maxCount":16},
 				                {"code":"child","enabled":true,"minAge":10,"maxAge":17}],
 				 "options":[
-				   {"name":"Group tour","startTimes":["08:00","09:30"],
+				   {"name":"Group tour","privacy":"shared","startTimes":["08:00","09:30"],
 				    "prices":[{"peopleType":"adult","price":20},{"peopleType":"child","price":10}]},
-				   {"name":"Private tour","startTimes":["08:00"],
+				   {"name":"Private tour","privacy":"shared","startTimes":["08:00"],
 				    "prices":[{"peopleType":"adult","price":60},{"peopleType":"child","price":30}]}],
 				 "pickup":{"available":true},
 				 "capacity":{"minPeople":1,"maxPeople":%d,"seatsPerDay":%d},

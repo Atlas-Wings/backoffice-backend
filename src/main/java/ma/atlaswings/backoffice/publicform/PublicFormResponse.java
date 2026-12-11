@@ -41,11 +41,16 @@ public final class PublicFormResponse {
 	 * @param imageUrl the main image (same-site path, public), or null when the product has no image
 	 * @param faqs the product's questions and answers, in order (no ids)
 	 * @param slug the product's website URL name (e.g. valet-eureka)
+	 * @param trustSignals the product's trust signals that are on, in display order, with label and description
+	 * @param accessibility accessibility and fitness, as is (null = not answered)
+	 * @param additionalInfo {html} or null (V43)
 	 */
 	public record Product(String ref, String name, boolean verified, Ref category, Ref subCategory, String overview,
 			String currency, BigDecimal priceFrom, List<Option> options, List<PeopleType> peopleTypes,
 			Capacity capacity, List<ProductRequest.Extra> extras, ProductRequest.Payment payment, Pickup pickup,
-			Integer freeCancellationHours, String imageUrl, List<ProductRequest.Faq> faqs, String slug) {
+			Integer freeCancellationHours, String imageUrl, List<ProductRequest.Faq> faqs, String slug,
+			List<ma.atlaswings.backoffice.product.ProductCatalog.TrustSignalDef> trustSignals,
+			ProductRequest.Accessibility accessibility, AdditionalInfo additionalInfo) {
 	}
 
 	public record Ref(UUID id, String name) {
@@ -58,11 +63,31 @@ public final class PublicFormResponse {
 	 * @param capacity the option's people per booking (V33)
 	 * @param guide the option's guide: included, or "Add a guide" for its price per booking (request guide: true)
 	 * @param dropoff the option's drop-off (free)
+	 * @param privacy private, shared or both (null on migrated options until the next save)
+	 * @param itinerary the stops and the STORED road route (the form never calls the router)
+	 * @param weekdays the days this option runs (mon..sun); availability already closes the others
+	 * @param people travelers or by type (V42)
 	 */
 	public record Option(UUID id, String name, String description, Integer durationMinutes, List<String> startTimes,
 			List<String> included, List<String> notIncluded, List<ProductRequest.OptionPrice> prices,
 			ProductRequest.OptionPickup pickup, Capacity capacity, ProductRequest.OptionGuide guide,
-			ProductRequest.OptionDropoff dropoff) {
+			ProductRequest.OptionDropoff dropoff, String privacy, ProductRequest.OptionItinerary itinerary,
+			List<String> weekdays, OptionPeople people) {
+	}
+
+	/**
+	 * Who the option prices (V42). travelers: the form asks "Travelers: N" (tickets {"traveler": N});
+	 * byType: a count per type (tickets {"adult": 2, ...}).
+	 */
+	public record OptionPeople(String mode, List<OptionPeopleType> types) {
+	}
+
+	/** @param countsInSeats false for infants when the form settings say infants don't count */
+	public record OptionPeopleType(String code, String label, Integer minAge, Integer maxAge, boolean countsInSeats) {
+	}
+
+	/** @param html made by the server (reduced allow-list) */
+	public record AdditionalInfo(String html) {
 	}
 
 	/** @param countsInSeats false for infants when the form settings say infants don't count */

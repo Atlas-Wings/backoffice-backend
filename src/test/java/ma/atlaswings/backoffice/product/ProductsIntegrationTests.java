@@ -69,7 +69,14 @@ class ProductsIntegrationTests extends IntegrationTestBase {
 			.isEqualTo("Ourika valley");
 		JsonNode options = ok(manager.get("/api/products/options"));
 		assertThat(options.get("peopleTypes")).hasSize(3);
-		assertThat(options.get("trustSignals").get(0).get("code").asString()).isEqualTo("licensed_driver");
+		assertThat(options.get("trustSignals")).hasSize(9);
+		assertThat(options.get("trustSignals").get(0).get("code").asString()).isEqualTo("private_licensed");
+		assertThat(options.get("trustSignals").get(0).get("label").asString()).isEqualTo("Private & Licensed");
+		assertThat(options.get("trustSignals").get(0).get("description").asString())
+			.isEqualTo("Atlas Wings licensed private tours, no shared vehicles.");
+		assertThat(options.get("trustSignals").get(8).get("label").asString()).isEqualTo("Door-to-Door");
+		assertThat(options.get("trustSignals").get(7).get("description").asString())
+			.isEqualTo("Dedicated kosher programme \u2014 certified ingredients");
 		assertThat(options.get("freeCancellationHours").toString()).isEqualTo("[24,48,72]");
 		assertThat(options.get("currency").asString()).isEqualTo("EUR");
 
@@ -148,7 +155,7 @@ class ProductsIntegrationTests extends IntegrationTestBase {
 		assertThat(product.get("needToKnow").get("whatToBring").toString()).isEqualTo("[\"Comfortable shoes\"]");
 		assertThat(product.get("needToKnow").get("accessibility")).isEmpty();
 		// Trust signals: in the server order.
-		assertThat(product.get("trustSignals").toString()).isEqualTo("[\"licensed_driver\",\"air_conditioned\"]");
+		assertThat(product.get("trustSignals").toString()).isEqualTo("[\"private_licensed\",\"hotel_pickup\"]");
 		// Every known people type is listed, with its label; infant is off here.
 		JsonNode types = product.get("peopleTypes");
 		assertThat(types).hasSize(3);
@@ -188,8 +195,8 @@ class ProductsIntegrationTests extends IntegrationTestBase {
 			.isEqualTo("{\"minPeople\":1,\"maxPeople\":16,\"seatsPerDay\":30}");
 		assertThat(product.get("payment").get("depositType").asString()).isEqualTo("percent");
 		assertThat(product.get("extras").get(0).get("pricing").asString()).isEqualTo("perGroup");
-		assertThat(product.get("extras").get(1).get("peopleTypePrices")).hasSize(2);
-		assertThat(product.get("extras").get(1).get("price").isNull()).isTrue();
+		assertThat(product.get("extras").get(1).get("peopleTypePrices").isNull()).isTrue();
+		assertThat(product.get("extras").get(1).get("price").decimalValue()).isEqualByComparingTo("12");
 		assertThat(product.get("active").asBoolean()).isTrue();
 		assertThat(product.get("requestCount").asLong()).isZero();
 		assertThat(product.get("canDelete").asBoolean()).isTrue();
@@ -204,7 +211,7 @@ class ProductsIntegrationTests extends IntegrationTestBase {
 		// An edit: one option left, free cancellation and pickup off, payment and active left out.
 		ObjectNodeEdit edit = new ObjectNodeEdit(product);
 		edit.set("options", """
-				[{"id":"%s","name":"Group tour","startTimes":["08:00"],
+				[{"id":"%s","name":"Group tour","privacy":"shared","startTimes":["08:00"],
 				  "prices":[{"peopleType":"adult","price":18.5},{"peopleType":"child","price":0}]}]"""
 			.formatted(group.get("id").asString()));
 		edit.set("freeCancellationHours", "null");
@@ -246,9 +253,9 @@ class ProductsIntegrationTests extends IntegrationTestBase {
 				 "peopleTypes":[{"code":"adult","enabled":true,"minAge":12,"maxAge":99,"minCount":2,"maxCount":1},
 				                {"code":"child","enabled":true,"minAge":2,"maxAge":12},
 				                {"code":"senior","enabled":true}],
-				 "options":[{"name":"Group","durationMinutes":2,"startTimes":["8:00","14:00","14:00"],
+				 "options":[{"name":"Group","durationMinutes":2,"privacy":"shared","startTimes":["8:00","14:00","14:00"],
 				             "prices":[{"peopleType":"adult","price":20,"oldPrice":20},{"peopleType":"infant","price":5}]},
-				            {"name":"group","startTimes":[]}],
+				            {"name":"group","privacy":"shared","startTimes":[]}],
 				 "freeCancellationHours":12,
 				 "capacity":{"minPeople":4,"maxPeople":2,"seatsPerDay":3},
 				 "payment":{"depositType":"percent","depositValue":0},
@@ -260,7 +267,8 @@ class ProductsIntegrationTests extends IntegrationTestBase {
 		assertError(response, 400, "invalid_product");
 		assertThat(response.body()).contains("name: 2 to 120 characters", "overview: 160 characters at most",
 				"options[0].durationMinutes: empty, or 5 to 10080 minutes", "highlights[1]: already in the list",
-				"needToKnow.notAllowed[0]: 1 to 120 characters", "trustSignals[1]: unknown trust signal",
+				"needToKnow.notAllowed[0]: 1 to 120 characters", "trustSignals[0]: unknown trust signal",
+				"trustSignals[1]: unknown trust signal",
 				"peopleTypes[2].code: unknown people type", "peopleTypes[adult].maxCount",
 				"the ages of Child and Adult overlap", "options[0].startTimes[0]: \\\"HH:mm\\\"",
 				"options[0].startTimes[2]: already in the list",
@@ -271,7 +279,7 @@ class ProductsIntegrationTests extends IntegrationTestBase {
 				"freeCancellationHours: null (none), 24, 48 or 72", "capacity.maxPeople: at least minPeople",
 				"capacity.seatsPerDay: at least minPeople", "payment.depositValue: 1 to 100 (%)",
 				"extras[0].type: meal or other (the guide is set per option)",
-				"extras[1].peopleTypePrices: one price for every enabled people type",
+				"extras[1].price: 0 to 1000000 EUR, 2 decimals at most",
 				"extras[2].price: 0 to 1000000 EUR");
 		assertError(client.post("/api/products", "{\"name\":\"Ourika\",\"categoryId\":\"" + tours + "\"}"), 400,
 				"invalid_product");
@@ -617,7 +625,7 @@ class ProductsIntegrationTests extends IntegrationTestBase {
 		return """
 				{"name":"%s","categoryId":"%s",
 				 "peopleTypes":[{"code":"adult","enabled":true,"minAge":18,"maxAge":99}],
-				 "options":[{"name":"Group tour","startTimes":["09:00"],"prices":[{"peopleType":"adult","price":%d}]}],
+				 "options":[{"name":"Group tour","privacy":"shared","startTimes":["09:00"],"prices":[{"peopleType":"adult","price":%d}]}],
 				 "capacity":{"minPeople":1,"maxPeople":8,"seatsPerDay":30}}""".formatted(name, categoryId, adultPrice);
 	}
 
@@ -629,22 +637,21 @@ class ProductsIntegrationTests extends IntegrationTestBase {
 				 "included":["Hotel pickup","Air-conditioned vehicle"],"notIncluded":["Tips"],
 				 "needToKnow":{"whatToBring":["Comfortable shoes"],"notAllowed":["Pets"],
 				               "additionalInfo":["Pickup from 08:00"]},
-				 "trustSignals":["air_conditioned","licensed_driver"],
+				 "trustSignals":["hotel_pickup","private_licensed"],
 				 "peopleTypes":[{"code":"adult","enabled":true,"minAge":18,"maxAge":99,"minCount":1,"maxCount":10},
 				                {"code":"child","enabled":true,"minAge":10,"maxAge":17,"maxCount":9}],
 				 "options":[
-				   {"name":"Group tour","description":"Shared minivan","durationMinutes":480,"startTimes":["09:30","08:00"],
+				   {"name":"Group tour","description":"Shared minivan","durationMinutes":480,"privacy":"shared","startTimes":["09:30","08:00"],
 				    "notIncluded":["Private vehicle"],
 				    "prices":[{"peopleType":"child","price":10},{"peopleType":"adult","price":20,"oldPrice":24}]},
-				   {"name":"Private tour","durationMinutes":600,"startTimes":["08:00"],"included":["Private vehicle"],
+				   {"name":"Private tour","durationMinutes":600,"privacy":"shared","startTimes":["08:00"],"included":["Private vehicle"],
 				    "prices":[{"peopleType":"adult","price":60},{"peopleType":"child","price":30}]}],
 				 "freeCancellationHours":24,
 				 "pickup":{"available":true,"note":"We pick you up at your hotel"},
 				 "capacity":{"minPeople":1,"maxPeople":16,"seatsPerDay":30},
 				 "payment":{"depositType":"percent","depositValue":30,"allowFullPayment":true},
 				 "extras":[{"name":"Guide","type":"other","pricing":"perGroup","price":30},
-				           {"name":"Lunch","type":"meal","pricing":"perPerson","peopleTypePrices":[
-				             {"peopleType":"adult","price":12},{"peopleType":"child","price":6}]},
+				           {"name":"Lunch","type":"meal","pricing":"perPerson","price":12},
 				           {"name":"Quad ride","type":"other","pricing":"perPerson","price":25}]}"""
 			.formatted(categoryId);
 	}

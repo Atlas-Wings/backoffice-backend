@@ -85,7 +85,8 @@ public final class BookingResponse {
 	 * The booking details (side panel). formDetails: only for source FORM (messaging app, language,
 	 * the product name from the link, tracking, browser), else null. pickupZone: the pickup point,
 	 * zone and price copied when booked (null = the option had no pickup zones). guide and dropoff:
-	 * copies of the option's guide (included or added) and drop-off (null = none).
+	 * copies of the option's guide (included or added) and drop-off (null = none). optionPrivacy: the
+	 * option's privacy when booked (private, shared, both; null = not set).
 	 */
 	public record Booking(UUID id, String reference, Instant createdAt, ProductDetails product, UUID optionId,
 			String optionName, LocalDate tripDate, String startTime, int peopleCount, List<PeopleCount> people,
@@ -97,7 +98,7 @@ public final class BookingResponse {
 			boolean toCheck, Instant updatedAt, Ref updatedBy, String cardText, List<String> warnings,
 			tools.jackson.databind.JsonNode formDetails, List<HistoryEntry> history,
 			ma.atlaswings.backoffice.product.PickupZones.Zone pickupZone, GuideCopy guide,
-			ma.atlaswings.backoffice.product.ProductRequest.OptionDropoff dropoff) {
+			ma.atlaswings.backoffice.product.ProductRequest.OptionDropoff dropoff, String optionPrivacy) {
 	}
 
 	/**

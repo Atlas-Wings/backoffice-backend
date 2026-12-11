@@ -111,15 +111,15 @@ class OptionCapacityGuideDropoffIntegrationTests extends IntegrationTestBase {
 	void badCapacityGuideAndDropoffGiveReasonsWithTheirPath() throws Exception {
 		Client owner = loggedIn("owner@example.com");
 		HttpResponse<String> bad = owner.post("/api/products", product("""
-				[{"name":"A tour","startTimes":["09:00"],"prices":[{"peopleType":"adult","price":20}],
+				[{"name":"A tour","privacy":"shared","startTimes":["09:00"],"prices":[{"peopleType":"adult","price":20}],
 				  "capacity":{"minPeople":3,"maxPeople":2,"seatsPerDay":1},
 				  "guide":{"provided":true,"type":"pilot","languages":["en","other","de"],"included":false},
 				  "dropoff":{"mode":"samePickup"}},
-				 {"name":"B tour","startTimes":["09:00"],"prices":[{"peopleType":"adult","price":20}],
+				 {"name":"B tour","privacy":"shared","startTimes":["09:00"],"prices":[{"peopleType":"adult","price":20}],
 				  "capacity":{"minPeople":1,"maxPeople":1000,"seatsPerDay":10001},
 				  "guide":{"provided":true,"type":"driver","languages":[],"included":null},
 				  "dropoff":{"mode":"other","address":"Here","place":{"name":"There","lat":1,"lng":1}}},
-				 {"name":"C tour","startTimes":["09:00"],"prices":[{"peopleType":"adult","price":20}],
+				 {"name":"C tour","privacy":"shared","startTimes":["09:00"],"prices":[{"peopleType":"adult","price":20}],
 				  "guide":{"provided":true,"type":"certified","languages":["other"],"included":true},
 				  "dropoff":{"mode":"other","place":{"name":"","lat":95,"lng":1}}}]"""));
 		assertError(bad, 400, "invalid_product");
@@ -140,7 +140,7 @@ class OptionCapacityGuideDropoffIntegrationTests extends IntegrationTestBase {
 		assertThat(extra.body()).contains("extras[0].type: meal or other (the guide is set per option)");
 		// Not provided: the rest is dropped.
 		JsonNode none = created(owner.post("/api/products", product("""
-				[{"name":"A tour","startTimes":["09:00"],"prices":[{"peopleType":"adult","price":20}],
+				[{"name":"A tour","privacy":"shared","startTimes":["09:00"],"prices":[{"peopleType":"adult","price":20}],
 				  "capacity":{"minPeople":1,"maxPeople":2,"seatsPerDay":3},
 				  "guide":{"provided":false,"type":"local","languages":["en"],"included":false,"price":5}}]""")
 			.replace("Ourika valley", "Other valley")));
@@ -348,12 +348,12 @@ class OptionCapacityGuideDropoffIntegrationTests extends IntegrationTestBase {
 	// ---------------------------------------------------------------- helpers
 
 	private static final String OPTIONS = """
-			[{"name":"Small group","startTimes":["09:00"],"prices":[{"peopleType":"adult","price":20}],
+			[{"name":"Small group","privacy":"shared","startTimes":["09:00"],"prices":[{"peopleType":"adult","price":20}],
 			  "capacity":{"minPeople":1,"maxPeople":4,"seatsPerDay":2},
 			  "guide":{"provided":true,"type":"local","languages":["other","en","en"],"otherLanguage":" Tamazight ",
 			           "included":false,"price":30},
 			  "dropoff":{"mode":"other","address":" Riad Yasmine, Medina "}},
-			 {"name":"Big group","startTimes":["09:00"],"prices":[{"peopleType":"adult","price":20}],
+			 {"name":"Big group","privacy":"shared","startTimes":["09:00"],"prices":[{"peopleType":"adult","price":20}],
 			  "capacity":{"minPeople":1,"maxPeople":5,"seatsPerDay":5},
 			  "guide":{"provided":true,"type":"certified","languages":["fr","en"],"included":true,"price":10},
 			  "pickup":{"mode":"places","places":[{"name":"Medina","lat":31.6258,"lng":-7.9892}]},

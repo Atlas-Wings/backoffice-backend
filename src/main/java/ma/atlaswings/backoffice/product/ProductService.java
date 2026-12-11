@@ -13,6 +13,7 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -105,10 +106,14 @@ public class ProductService {
 
 	private final LabelService labels;
 
+	private final ma.atlaswings.backoffice.routing.RoutingService routing;
+
 	public ProductService(JdbcTemplate jdbc, JsonMapper json, CategoryRepository categories,
 			FormSettingsService formSettings, ProductUsage usage, ImageStorage storage, AuditLog auditLog, Clock clock,
-			@Value("${app.time-zone}") String timeZone, LabelService labels) {
+			@Value("${app.time-zone}") String timeZone, LabelService labels,
+			ma.atlaswings.backoffice.routing.RoutingService routing) {
 		this.labels = labels;
+		this.routing = routing;
 		this.jdbc = jdbc;
 		this.json = json;
 		this.categories = categories;
@@ -231,7 +236,11 @@ public class ProductService {
 		}
 		String slug = (checked.slug() != null) ? checked.slug()
 				: Slugs.fromName(checked.name(), (candidate) -> slugTaken(candidate, null));
-		ProductRequest product = checked.withFaqs((checked.faqs() != null) ? checked.faqs() : List.of()).withSlug(slug);
+		ProductRequest product = routes(checked.withFaqs((checked.faqs() != null) ? checked.faqs() : List.of())
+			.withSlug(slug)
+			.withAccessibility((checked.accessibility() != null) ? checked.accessibility()
+					: ProductRules.NO_ACCESSIBILITY)
+			.withAdditionalInfo(info(checked.additionalInfo(), null)), null);
 		UUID id = UUID.randomUUID();
 		Instant now = this.clock.instant();
 		this.jdbc.update("""
@@ -239,15 +248,16 @@ public class ProductService {
 				                      included, not_included, need_to_know, trust_signals, people_types, options,
 				                      free_cancellation_hours, pickup, min_people, max_people, seats_per_day,
 				                      price_from, price_from_old_price, payment, extras, active, created_at, updated_at,
-				                      updated_by, slug)
+				                      updated_by, slug, accessibility, additional_info)
 				VALUES (?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?::jsonb, ?::jsonb, ?::jsonb, ?::jsonb, ?::jsonb, ?,
-				        ?::jsonb, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?, ?, ?, ?, ?)""", id, product.name(),
+				        ?::jsonb, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb)""", id, product.name(),
 				product.categoryId(), product.overview(), product.description(), write(product.highlights()), write(product.included()), write(product.notIncluded()),
 				write(product.needToKnow()), write(product.trustSignals()), write(product.peopleTypes()),
 				write(product.options()), product.freeCancellationHours(), write(product.pickup()),
 				product.capacity().minPeople(), product.capacity().maxPeople(), product.capacity().seatsPerDay(),
 				priceFrom(product), priceFromOldPrice(product), write(product.payment()), write(product.extras()),
-				product.active(), Timestamp.from(now), Timestamp.from(now), actorId, slug);
+				product.active(), Timestamp.from(now), Timestamp.from(now), actorId, slug, write(product.accessibility()),
+				infoJson(product.additionalInfo()));
 		writeFaqs(id, product.faqs());
 		this.auditLog.record(AuditAction.PRODUCT_CREATED, actorId, TARGET, id, null, product);
 		if (body.labelIds() != null) {
@@ -279,8 +289,10 @@ public class ProductService {
 		if (checked.slug() != null && slugTaken(checked.slug(), id)) {
 			throw ProductRules.invalid(List.of("slug: already taken"));
 		}
-		ProductRequest product = checked.withFaqs((checked.faqs() != null) ? checked.faqs() : before.faqs())
-			.withSlug((checked.slug() != null) ? checked.slug() : before.slug());
+		ProductRequest product = routes(checked.withFaqs((checked.faqs() != null) ? checked.faqs() : before.faqs())
+			.withSlug((checked.slug() != null) ? checked.slug() : before.slug())
+			.withAccessibility((checked.accessibility() != null) ? checked.accessibility() : before.accessibility())
+			.withAdditionalInfo(info(checked.additionalInfo(), before.additionalInfo())), before);
 		if (!product.equals(before)) {
 			if (!product.slug().equals(before.slug())) {
 				this.jdbc.update("UPDATE products SET slug = ? WHERE id = ?", product.slug(), id);
@@ -293,7 +305,7 @@ public class ProductService {
 					       trust_signals = ?::jsonb, people_types = ?::jsonb, options = ?::jsonb,
 					       free_cancellation_hours = ?, pickup = ?::jsonb, min_people = ?, max_people = ?,
 					       seats_per_day = ?, price_from = ?, price_from_old_price = ?, payment = ?::jsonb, extras = ?::jsonb, active = ?,
-					       updated_at = ?, updated_by = ?
+					       updated_at = ?, updated_by = ?, accessibility = ?::jsonb, additional_info = ?::jsonb
 					WHERE id = ?""", product.name(), product.categoryId(), product.overview(), product.description(),
 					write(product.highlights()), write(product.included()),
 					write(product.notIncluded()), write(product.needToKnow()), write(product.trustSignals()),
@@ -301,13 +313,91 @@ public class ProductService {
 					write(product.pickup()), product.capacity().minPeople(), product.capacity().maxPeople(),
 					product.capacity().seatsPerDay(), priceFrom(product), priceFromOldPrice(product),
 					write(product.payment()),
-					write(product.extras()), product.active(), Timestamp.from(this.clock.instant()), actorId, id);
+					write(product.extras()), product.active(), Timestamp.from(this.clock.instant()), actorId,
+					write(product.accessibility()), infoJson(product.additionalInfo()), id);
 			this.auditLog.record(AuditAction.PRODUCT_UPDATED, actorId, TARGET, id, before, product);
 		}
 		if (body.labelIds() != null) {
 			this.labels.setForProduct(actorId, id, body.labelIds());
 		}
 		return get(id);
+	}
+
+	/**
+	 * The road routes of the options' itineraries. A route is made again only when the stops' points
+	 * changed (or it was missing); otherwise the stored one stays.
+	 * @param before the product as stored (null on create)
+	 */
+	private ProductRequest routes(ProductRequest product, ProductRequest before) {
+		List<ProductRequest.Option> options = new ArrayList<>();
+		for (ProductRequest.Option option : product.options()) {
+			ProductRequest.OptionItinerary itinerary = OptionDefaults.itinerary(option.itinerary());
+			ProductRequest.ItineraryRoute route = null;
+			if (itinerary.stops().size() >= 2) {
+				ProductRequest.Option old = (before != null) ? OptionDefaults.option(before, option.id()) : null;
+				ProductRequest.OptionItinerary oldItinerary = (old != null) ? old.itinerary() : null;
+				route = (oldItinerary != null && oldItinerary.route() != null
+						&& points(oldItinerary.stops()).equals(points(itinerary.stops()))) ? oldItinerary.route()
+								: this.routing.route(points(itinerary.stops()), true);
+			}
+			options.add(option.withItinerary(new ProductRequest.OptionItinerary(itinerary.stops(), route)));
+		}
+		return product.withOptions(options);
+	}
+
+	private static List<ma.atlaswings.backoffice.routing.RouteClient.Point> points(
+			List<ProductRequest.ItineraryStop> stops) {
+		return (stops == null) ? List.of()
+				: stops.stream()
+					.map((s) -> new ma.atlaswings.backoffice.routing.RouteClient.Point(s.lat(), s.lng()))
+					.toList();
+	}
+
+	/**
+	 * Asks the router again for one option (the "Retry" after a straight-line route).
+	 * @return the option's itinerary with its new route
+	 * @throws ApiException 404 product_not_found / option_not_found
+	 */
+	@Transactional
+	public ProductRequest.OptionItinerary recomputeRoute(UUID actorId, UUID id, UUID optionId) {
+		this.jdbc.queryForList("SELECT id FROM products WHERE id = ? FOR UPDATE", UUID.class, id);
+		ProductRequest before = load(id).product();
+		ProductRequest.Option option = OptionDefaults.option(before, optionId);
+		if (option == null) {
+			throw new ApiException(HttpStatus.NOT_FOUND, "option_not_found", "Option not found");
+		}
+		ProductRequest.OptionItinerary itinerary = OptionDefaults.itinerary(option.itinerary());
+		ProductRequest.ItineraryRoute route = this.routing.route(points(itinerary.stops()), false);
+		ProductRequest.OptionItinerary next = new ProductRequest.OptionItinerary(itinerary.stops(), route);
+		if (!java.util.Objects.equals(itinerary.route(), route)) {
+			List<ProductRequest.Option> options = before.options()
+				.stream()
+				.map((o) -> o.id().equals(optionId) ? o.withItinerary(next) : o)
+				.toList();
+			this.jdbc.update("UPDATE products SET options = ?::jsonb, updated_at = ?, updated_by = ? WHERE id = ?",
+					write(options), Timestamp.from(this.clock.instant()), actorId, id);
+			Map<String, Object> oldValue = new LinkedHashMap<>();
+			oldValue.put("option", option.name());
+			oldValue.put("route", itinerary.route());
+			Map<String, Object> newValue = new LinkedHashMap<>();
+			newValue.put("option", option.name());
+			newValue.put("route", route);
+			this.auditLog.record(AuditAction.PRODUCT_UPDATED, actorId, TARGET, id, oldValue, newValue);
+		}
+		return next;
+	}
+
+	/** Left out (null): the stored one (create: none). Sent without content: cleared. */
+	private static ProductRequest.AdditionalInfo info(ProductRequest.AdditionalInfo given,
+			ProductRequest.AdditionalInfo before) {
+		if (given == null) {
+			return before;
+		}
+		return (given.content() == null) ? null : given;
+	}
+
+	private String infoJson(ProductRequest.AdditionalInfo info) {
+		return (info != null) ? write(info) : null;
 	}
 
 	/** The switch: off hides the product from the booking forms (PRD-32); its requests stay. */
@@ -363,8 +453,10 @@ public class ProductService {
 	 */
 	static OptionPrice cheapest(ProductRequest product) {
 		List<OptionPrice> prices = product.options().stream().flatMap((option) -> option.prices().stream()).toList();
+		// Adult, or the one traveler price (V42); else any type.
 		List<OptionPrice> adult = prices.stream()
-			.filter((price) -> ProductCatalog.ADULT.equals(price.peopleType()))
+			.filter((price) -> ProductCatalog.ADULT.equals(price.peopleType())
+					|| ProductCatalog.TRAVELER.equals(price.peopleType()))
 			.toList();
 		return (adult.isEmpty() ? prices : adult).stream()
 			.min(Comparator.comparing(OptionPrice::price))
@@ -491,7 +583,10 @@ public class ProductService {
 				this.json.readValue(rs.getString("pickup"), Pickup.class),
 				new Capacity(rs.getInt("min_people"), rs.getInt("max_people"), rs.getInt("seats_per_day")),
 				this.json.readValue(rs.getString("payment"), Payment.class), read(rs.getString("extras"), EXTRAS),
-				rs.getBoolean("active"));
+				rs.getBoolean("active"))
+			.withAccessibility(this.json.readValue(rs.getString("accessibility"), ProductRequest.Accessibility.class))
+			.withAdditionalInfo((rs.getString("additional_info") != null)
+					? this.json.readValue(rs.getString("additional_info"), ProductRequest.AdditionalInfo.class) : null);
 		UUID byId = rs.getObject("by_id", UUID.class);
 		return new Stored(id, product, rs.getTimestamp("created_at").toInstant(),
 				rs.getTimestamp("updated_at").toInstant(),
@@ -516,7 +611,8 @@ public class ProductService {
 								discountPercent(price.price(), price.oldPrice())))
 						.toList(),
 					PickupZones.of(option.pickup()), OptionDefaults.capacity(p, option), OptionDefaults.guide(option.guide()),
-					OptionDefaults.dropoff(option.dropoff())))
+					OptionDefaults.dropoff(option.dropoff()), option.privacy(), OptionDefaults.itinerary(option.itinerary()),
+					OptionDefaults.schedule(option), OptionDefaults.people(p, option)))
 			.toList();
 		List<ImageResponse> images = this.jdbc.query("""
 				SELECT id, content_type, size_bytes, position FROM product_images WHERE product_id = ?
@@ -531,7 +627,8 @@ public class ProductService {
 				p.trustSignals(), peopleTypes, options, p.freeCancellationHours(), p.pickup(), p.capacity(),
 				p.payment(), p.extras(), p.active(), images, options.size(), priceFrom(p), CURRENCY, requests,
 				requests == 0, stored.createdAt(), stored.updatedAt(), stored.updatedBy(), faqRows(stored.id()),
-				p.slug(), this.labels.ofProduct(stored.id()));
+				p.slug(), this.labels.ofProduct(stored.id()),
+				(p.accessibility() != null) ? p.accessibility() : ProductRules.NO_ACCESSIBILITY, p.additionalInfo());
 	}
 
 

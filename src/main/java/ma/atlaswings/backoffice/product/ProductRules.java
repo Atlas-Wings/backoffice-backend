@@ -17,7 +17,11 @@ import java.util.regex.Pattern;
 
 import ma.atlaswings.backoffice.common.ApiException;
 import ma.atlaswings.backoffice.product.ProductCatalog.PeopleTypeDef;
+import ma.atlaswings.backoffice.product.ProductRequest.Accessibility;
 import ma.atlaswings.backoffice.product.ProductRequest.Capacity;
+import ma.atlaswings.backoffice.product.ProductRequest.ItineraryStop;
+import ma.atlaswings.backoffice.product.ProductRequest.NotSuitableFor;
+import ma.atlaswings.backoffice.product.ProductRequest.OptionItinerary;
 import ma.atlaswings.backoffice.product.ProductRequest.Extra;
 import ma.atlaswings.backoffice.product.ProductRequest.NeedToKnow;
 import ma.atlaswings.backoffice.product.ProductRequest.DropoffPlace;
@@ -87,6 +91,37 @@ final class ProductRules {
 	static final BigDecimal PICKUP_RADIUS_MAX = new BigDecimal("300");
 
 	static final int OPTION_PEOPLE_MAX = 999;
+
+	static final List<String> PRIVACY = List.of("private", "shared", "both");
+
+	static final List<String> WEEKDAYS = List.of("mon", "tue", "wed", "thu", "fri", "sat", "sun");
+
+	static final int WINDOWS_MAX = 6;
+
+	static final List<Integer> EVERY_MINUTES = List.of(15, 30, 45, 60);
+
+	static final int TIMES_PER_DAY_MAX = 96;
+
+	static final int AGE_MAX_OPTION = 99;
+
+	static final int INFO_MAX_BYTES = 100 * 1024;
+
+	/** additionalInfo sent with no content: cleared. */
+	static final ProductRequest.AdditionalInfo CLEAR_INFO = new ProductRequest.AdditionalInfo(null, null);
+
+	static final int STOPS_MAX = 25;
+
+	static final int STOP_ACTIVITY_MAX = 300;
+
+	static final int STOP_MINUTES_MAX = 1440;
+
+	static final List<String> ADMISSIONS = List.of("included", "free", "notIncluded");
+
+	static final List<String> DIFFICULTIES = List.of("easy", "moderate", "challenging");
+
+	/** Not answered yet (create without the block, and products from before V39). */
+	public static final Accessibility NO_ACCESSIBILITY = new Accessibility(null, null, null, null,
+			new NotSuitableFor(null, false, false, false), null);
 
 	static final List<String> GUIDE_TYPES = List.of("driver", "local", "certified", "cookingInstructor");
 
@@ -172,7 +207,7 @@ final class ProductRules {
 			.toList();
 		// Capacity per option (V33): an option without its own takes a copy of the product's.
 		Capacity productCapacity = (body.capacity() != null) ? capacity(body.capacity(), reasons) : null;
-		List<Option> options = options(body.options(), enabled, productCapacity, reasons);
+		List<Option> options = options(body.options(), peopleTypes, productCapacity, reasons);
 		Integer cancellation = body.freeCancellationHours();
 		if (cancellation != null && !ProductCatalog.FREE_CANCELLATION_HOURS.contains(cancellation)) {
 			reasons.add("freeCancellationHours: null (none), 24, 48 or 72");
@@ -185,12 +220,17 @@ final class ProductRules {
 		List<Extra> extras = extras(body.extras(), enabled, reasons);
 		List<ProductRequest.Faq> faqs = faqs(body.faqs(), reasons);
 		String slug = slug(body.slug(), reasons);
+		// Left out: null here (the service keeps it on edit, or sets "not answered" on create).
+		Accessibility accessibility = (body.accessibility() != null) ? accessibility(body.accessibility(), reasons)
+				: null;
+		ProductRequest.AdditionalInfo additionalInfo = additionalInfo(body.additionalInfo(), reasons);
 		if (!reasons.isEmpty()) {
 			throw invalid(reasons);
 		}
 		return new ProductRequest(name, body.categoryId(), overview, description, highlights, included,
 				notIncluded, needToKnow, trustSignals, peopleTypes, options, cancellation, pickup, capacity, payment,
-				extras, (body.active() != null) ? body.active() : active, faqs, slug, null);
+				extras, (body.active() != null) ? body.active() : active, faqs, slug, null, accessibility,
+				additionalInfo);
 	}
 
 	/** Cleaned and checked (format, reserved); null or empty = null (made or kept by the service). */
@@ -374,10 +414,10 @@ final class ProductRules {
 	}
 
 	private static String label(String code) {
-		return ProductCatalog.peopleType(code).map(PeopleTypeDef::label).orElse(code);
+		return ProductCatalog.anyPeopleType(code).map(PeopleTypeDef::label).orElse(code);
 	}
 
-	private static List<Option> options(List<Option> values, List<String> enabled, Capacity productCapacity,
+	private static List<Option> options(List<Option> values, List<PeopleType> productTypes, Capacity productCapacity,
 			List<String> reasons) {
 		List<Option> clean = new ArrayList<>();
 		if (values == null || values.isEmpty() || values.size() > OPTIONS_MAX) {
@@ -402,18 +442,313 @@ final class ProductRules {
 				reasons.add(at + ".id: already used");
 			}
 			OptionPickup pickup = optionPickup(option.pickup(), at + ".pickup", reasons);
+			ProductRequest.OptionSchedule schedule = schedule(option.schedule(), option.startTimes(), at, reasons);
+			ProductRequest.OptionPeople people = people(option.people(), productTypes, at + ".people", reasons);
 			clean.add(new Option(id, name,
 					text(option.description(), at + ".description", 0, OPTION_DESCRIPTION_MAX, false, reasons),
-					duration(option.durationMinutes(), at + ".durationMinutes", reasons),
-					startTimes(option.startTimes(), at + ".startTimes", reasons),
+					duration(option.durationMinutes(), at + ".durationMinutes", reasons), startTimes(schedule),
 					items(option.included(), at + ".included", LIST_MAX, reasons),
 					items(option.notIncluded(), at + ".notIncluded", LIST_MAX, reasons),
-					prices(option.prices(), at + ".prices", enabled, reasons), pickup,
+					prices(option.prices(), at + ".prices", priceCodes(people), reasons), pickup,
 					optionCapacity(option.capacity(), productCapacity, at + ".capacity", reasons),
 					guide(option.guide(), at + ".guide", reasons),
-					dropoff(option.dropoff(), pickup, at + ".dropoff", reasons)));
+					dropoff(option.dropoff(), pickup, at + ".dropoff", reasons),
+					privacy(option.privacy(), at + ".privacy", reasons),
+					itinerary(option.itinerary(), at + ".itinerary", reasons), schedule, people));
 		}
 		return clean;
+	}
+
+	// ---------------------------------------------------------------- schedule (V41)
+
+	/**
+	 * The option's schedule. Left out: made from startTimes (every day, fixed), checked as before
+	 * ("options[i].startTimes: ..."). Fixed times are sorted; repeating windows make the times.
+	 */
+	static ProductRequest.OptionSchedule schedule(ProductRequest.OptionSchedule value, List<String> startTimes,
+			String at, List<String> reasons) {
+		if (value == null) {
+			return new ProductRequest.OptionSchedule(WEEKDAYS, "fixed", startTimes(startTimes, at + ".startTimes", reasons),
+					List.of(), null);
+		}
+		String path = at + ".schedule";
+		List<String> days = new ArrayList<>();
+		if (value.weekdays() == null || value.weekdays().isEmpty()) {
+			reasons.add(path + ".weekdays: 1 to 7 days");
+		}
+		else {
+			for (String day : value.weekdays()) {
+				if (day == null || !WEEKDAYS.contains(day)) {
+					reasons.add(path + ".weekdays: each one of " + String.join(", ", WEEKDAYS));
+					break;
+				}
+				if (!days.contains(day)) {
+					days.add(day);
+				}
+			}
+			days.sort(Comparator.comparingInt(WEEKDAYS::indexOf));
+		}
+		if ("fixed".equals(value.mode())) {
+			return new ProductRequest.OptionSchedule(days, "fixed", startTimes(value.times(), path + ".times", reasons),
+					List.of(), null);
+		}
+		if (!"repeating".equals(value.mode())) {
+			reasons.add(path + ".mode: fixed or repeating");
+			return new ProductRequest.OptionSchedule(days, "fixed", List.of(), List.of(), null);
+		}
+		List<ProductRequest.TimeWindow> windows = new ArrayList<>();
+		if (value.windows() == null || value.windows().isEmpty() || value.windows().size() > WINDOWS_MAX) {
+			reasons.add(path + ".windows: 1 to " + WINDOWS_MAX + " windows");
+		}
+		else {
+			for (int i = 0; i < value.windows().size(); i++) {
+				ProductRequest.TimeWindow window = value.windows().get(i);
+				String w = path + ".windows[" + i + "]";
+				String from = (window != null && window.from() != null) ? window.from().strip() : "";
+				String to = (window != null && window.to() != null) ? window.to().strip() : "";
+				if (!HH_MM.matcher(from).matches() || !HH_MM.matcher(to).matches()) {
+					reasons.add(w + ": from and to \"HH:mm\"");
+				}
+				else if (from.compareTo(to) >= 0) {
+					reasons.add(w + ".to: after from");
+				}
+				else {
+					windows.add(new ProductRequest.TimeWindow(from, to));
+				}
+			}
+			windows.sort(Comparator.comparing(ProductRequest.TimeWindow::from));
+			for (int i = 1; i < windows.size(); i++) {
+				if (windows.get(i).from().compareTo(windows.get(i - 1).to()) <= 0) {
+					reasons.add(path + ".windows: they overlap");
+					break;
+				}
+			}
+		}
+		Integer every = value.everyMinutes();
+		if (every == null || !EVERY_MINUTES.contains(every)) {
+			reasons.add(path + ".everyMinutes: 15, 30, 45 or 60");
+			every = null;
+		}
+		ProductRequest.OptionSchedule clean = new ProductRequest.OptionSchedule(days, "repeating", List.of(), windows,
+				every);
+		if (every != null && generated(clean).size() > TIMES_PER_DAY_MAX) {
+			reasons.add(path + ": " + TIMES_PER_DAY_MAX + " start times a day at most");
+		}
+		return clean;
+	}
+
+	/** The start times a schedule makes: fixed = its times; repeating = from, from + every, ... up to to. */
+	static List<String> generated(ProductRequest.OptionSchedule schedule) {
+		if (schedule == null) {
+			return List.of();
+		}
+		if (!"repeating".equals(schedule.mode())) {
+			return (schedule.times() != null) ? schedule.times() : List.of();
+		}
+		java.util.TreeSet<String> times = new java.util.TreeSet<>();
+		if (schedule.everyMinutes() == null || schedule.windows() == null) {
+			return List.of();
+		}
+		for (ProductRequest.TimeWindow window : schedule.windows()) {
+			int from = minutes(window.from());
+			int to = minutes(window.to());
+			for (int m = from; m <= to && times.size() <= TIMES_PER_DAY_MAX; m += schedule.everyMinutes()) {
+				times.add(String.format("%02d:%02d", m / 60, m % 60));
+			}
+		}
+		return List.copyOf(times);
+	}
+
+	private static List<String> startTimes(ProductRequest.OptionSchedule schedule) {
+		return generated(schedule);
+	}
+
+	private static int minutes(String hhmm) {
+		return Integer.parseInt(hhmm.substring(0, 2)) * 60 + Integer.parseInt(hhmm.substring(3, 5));
+	}
+
+	// ---------------------------------------------------------------- people (V42)
+
+	/**
+	 * The option's people. Left out: byType with the product's enabled types (their ages). byType:
+	 * 1 to 5 of adult, senior, youth, child, infant, adult required, ages 0..99, no overlap.
+	 */
+	static ProductRequest.OptionPeople people(ProductRequest.OptionPeople value, List<PeopleType> productTypes,
+			String path, List<String> reasons) {
+		if (value == null) {
+			List<ProductRequest.OptionPeopleType> types = new ArrayList<>();
+			for (PeopleType type : productTypes) {
+				if (Boolean.TRUE.equals(type.enabled())) {
+					PeopleTypeDef def = ProductCatalog.anyPeopleType(type.code()).orElse(null);
+					types.add(new ProductRequest.OptionPeopleType(type.code(),
+							(type.minAge() != null) ? type.minAge() : (def != null) ? def.minAge() : 0,
+							(type.maxAge() != null) ? type.maxAge() : (def != null) ? def.maxAge() : 99));
+				}
+			}
+			return new ProductRequest.OptionPeople("byType", types);
+		}
+		if ("travelers".equals(value.mode())) {
+			return new ProductRequest.OptionPeople("travelers", List.of());
+		}
+		if (!"byType".equals(value.mode())) {
+			reasons.add(path + ".mode: travelers or byType");
+			return new ProductRequest.OptionPeople("travelers", List.of());
+		}
+		List<ProductRequest.OptionPeopleType> types = new ArrayList<>();
+		if (value.types() == null || value.types().isEmpty() || value.types().size() > ProductCatalog.OPTION_PEOPLE_TYPES.size()) {
+			reasons.add(path + ".types: 1 to " + ProductCatalog.OPTION_PEOPLE_TYPES.size() + " types");
+			return new ProductRequest.OptionPeople("byType", types);
+		}
+		Set<String> seen = new HashSet<>();
+		for (int i = 0; i < value.types().size(); i++) {
+			ProductRequest.OptionPeopleType type = value.types().get(i);
+			String at = path + ".types[" + i + "]";
+			PeopleTypeDef def = (type != null) ? ProductCatalog.optionPeopleType(type.code()).orElse(null) : null;
+			if (def == null) {
+				reasons.add(at + ".code: one of adult, senior, youth, child, infant");
+				continue;
+			}
+			if (!seen.add(def.code())) {
+				reasons.add(at + ".code: already in the list");
+				continue;
+			}
+			int min = (type.minAge() != null) ? type.minAge() : def.minAge();
+			int max = (type.maxAge() != null) ? type.maxAge() : def.maxAge();
+			if (min < 0 || max > AGE_MAX_OPTION || min > max) {
+				reasons.add(at + ": ages 0 to " + AGE_MAX_OPTION + ", minAge at most maxAge");
+				continue;
+			}
+			types.add(new ProductRequest.OptionPeopleType(def.code(), min, max));
+		}
+		if (!seen.contains(ProductCatalog.ADULT)) {
+			reasons.add(path + ".types: Adult is required");
+		}
+		types.sort(Comparator.comparingInt((ProductRequest.OptionPeopleType t) -> t.minAge()));
+		for (int i = 1; i < types.size(); i++) {
+			if (types.get(i).minAge() <= types.get(i - 1).maxAge()) {
+				reasons.add(path + ".types: the ages of " + label(types.get(i - 1).code()) + " and "
+						+ label(types.get(i).code()) + " overlap");
+			}
+		}
+		types.sort(Comparator.comparingInt((ProductRequest.OptionPeopleType t) -> ProductCatalog.peopleIndex(t.code())));
+		return new ProductRequest.OptionPeople("byType", types);
+	}
+
+	/** The price codes an option needs: traveler, or one per type. */
+	static List<String> priceCodes(ProductRequest.OptionPeople people) {
+		return "travelers".equals(people.mode()) ? List.of(ProductCatalog.TRAVELER)
+				: people.types().stream().map(ProductRequest.OptionPeopleType::code).toList();
+	}
+
+	// ---------------------------------------------------------------- additional info (V43)
+
+	/**
+	 * Left out = null (kept on edit). content null or an empty document = clear (content null).
+	 * Else cleaned with the reduced allow-list and the html made.
+	 */
+	static ProductRequest.AdditionalInfo additionalInfo(ProductRequest.AdditionalInfo value, List<String> reasons) {
+		if (value == null) {
+			return null;
+		}
+		if (value.content() == null || value.content().isNull()) {
+			return CLEAR_INFO;
+		}
+		if (ma.atlaswings.backoffice.legal.LegalContent.bytes(value.content()) > INFO_MAX_BYTES) {
+			reasons.add("additionalInfo.content: 100 KB at most");
+			return CLEAR_INFO;
+		}
+		try {
+			tools.jackson.databind.node.ObjectNode clean = ma.atlaswings.backoffice.legal.LegalContent
+				.cleanInfo(value.content());
+			if (clean.get("content").isEmpty()) {
+				return CLEAR_INFO;
+			}
+			return new ProductRequest.AdditionalInfo(clean, ma.atlaswings.backoffice.legal.LegalContent.htmlInfo(clean));
+		}
+		catch (IllegalArgumentException ex) {
+			reasons.add("additionalInfo." + ex.getMessage());
+			return CLEAR_INFO;
+		}
+	}
+
+	/** Required (owner, Update 2): migrated options have null and must get one on the next save. */
+	static String privacy(String value, String at, List<String> reasons) {
+		if (value == null || !PRIVACY.contains(value)) {
+			reasons.add(at + ": private, shared or both");
+			return null;
+		}
+		return value;
+	}
+
+	/**
+	 * The option's stops (design/option-itinerary). The route is never taken from the body: the
+	 * service makes it (null here).
+	 */
+	static OptionItinerary itinerary(OptionItinerary value, String at, List<String> reasons) {
+		List<ItineraryStop> clean = new ArrayList<>();
+		if (value == null || value.stops() == null) {
+			return new OptionItinerary(clean, null);
+		}
+		if (value.stops().size() > STOPS_MAX) {
+			reasons.add(at + ".stops: " + STOPS_MAX + " stops at most");
+			return new OptionItinerary(clean, null);
+		}
+		Set<UUID> ids = new HashSet<>();
+		for (int i = 0; i < value.stops().size(); i++) {
+			ItineraryStop stop = value.stops().get(i);
+			String path = at + ".stops[" + i + "]";
+			if (stop == null) {
+				reasons.add(path + ": required");
+				continue;
+			}
+			String name = oneLine(stop.name(), path + ".name", 1, PICKUP_NAME_MAX, true, reasons);
+			point(stop.lat(), stop.lng(), path, reasons);
+			String activity = text(stop.activity(), path + ".activity", 0, STOP_ACTIVITY_MAX, false, reasons);
+			Integer minutes = stop.durationMinutes();
+			if (minutes != null && (minutes < 0 || minutes > STOP_MINUTES_MAX)) {
+				reasons.add(path + ".durationMinutes: 0 to " + STOP_MINUTES_MAX);
+				minutes = null;
+			}
+			String admission = stop.admission();
+			if (admission != null && !ADMISSIONS.contains(admission)) {
+				reasons.add(path + ".admission: included, free, notIncluded or null");
+				admission = null;
+			}
+			UUID id = (stop.id() != null) ? stop.id() : UUID.randomUUID();
+			if (!ids.add(id)) {
+				reasons.add(path + ".id: already used");
+			}
+			clean.add(new ItineraryStop(id, name, stop.lat(), stop.lng(), activity, minutes, admission));
+		}
+		return new OptionItinerary(clean, null);
+	}
+
+	/** Accessibility and fitness (all optional; null = not answered). */
+	static Accessibility accessibility(Accessibility value, List<String> reasons) {
+		if (value == null) {
+			return NO_ACCESSIBILITY;
+		}
+		Boolean surfaces = value.allSurfacesAccessible();
+		if (surfaces != null && !Boolean.TRUE.equals(value.wheelchair())) {
+			reasons.add("accessibility.allSurfacesAccessible: only when wheelchair accessible");
+			surfaces = null;
+		}
+		NotSuitableFor not = (value.notSuitableFor() != null) ? value.notSuitableFor()
+				: NO_ACCESSIBILITY.notSuitableFor();
+		Integer babies = not.babiesUnderAge();
+		if (babies != null && (babies < 0 || babies > 17)) {
+			reasons.add("accessibility.notSuitableFor.babiesUnderAge: 0 to 17");
+			babies = null;
+		}
+		String difficulty = value.difficulty();
+		if (difficulty != null && !DIFFICULTIES.contains(difficulty)) {
+			reasons.add("accessibility.difficulty: easy, moderate or challenging");
+			difficulty = null;
+		}
+		return new Accessibility(value.wheelchair(), surfaces, value.stroller(), value.serviceAnimals(),
+				new NotSuitableFor(babies, Boolean.TRUE.equals(not.backProblems()), Boolean.TRUE.equals(not.pregnant()),
+						Boolean.TRUE.equals(not.heartProblems())),
+				difficulty);
 	}
 
 	/** The option's capacity; left out = a copy of the product's (required when that is left out too). */
@@ -694,7 +1029,7 @@ final class ProductRules {
 				reasons.add(field + ": a price for " + label(code) + " is required");
 			}
 		}
-		clean.sort(Comparator.comparingInt((OptionPrice price) -> ProductCatalog.peopleTypeIndex(price.peopleType())));
+		clean.sort(Comparator.comparingInt((OptionPrice price) -> ProductCatalog.peopleIndex(price.peopleType())));
 		return clean;
 	}
 
@@ -795,22 +1130,12 @@ final class ProductRules {
 			if (pricing == null || !PRICINGS.contains(pricing)) {
 				reasons.add(at + ".pricing: perPerson or perGroup");
 			}
-			boolean perType = "meal".equals(type) && "perPerson".equals(pricing);
-			BigDecimal price = null;
-			List<PeopleTypePrice> typePrices = null;
-			if (perType) {
-				if (extra.price() != null) {
-					reasons.add(at + ".price: leave it out; a meal per person has peopleTypePrices");
-				}
-				typePrices = typePrices(extra.peopleTypePrices(), enabled, at, reasons);
+			// One price per person for every extra (V42: people types are per option now).
+			if (extra.peopleTypePrices() != null && !extra.peopleTypePrices().isEmpty()) {
+				reasons.add(at + ".peopleTypePrices: no longer used; give one price (per person or per group)");
 			}
-			else {
-				if (extra.peopleTypePrices() != null && !extra.peopleTypePrices().isEmpty()) {
-					reasons.add(at + ".peopleTypePrices: only for a meal per person");
-				}
-				price = money(extra.price(), at + ".price", reasons);
-			}
-			clean.add(new Extra(id, name, type, pricing, price, typePrices));
+			BigDecimal price = money(extra.price(), at + ".price", reasons);
+			clean.add(new Extra(id, name, type, pricing, price, null));
 		}
 		return clean;
 	}

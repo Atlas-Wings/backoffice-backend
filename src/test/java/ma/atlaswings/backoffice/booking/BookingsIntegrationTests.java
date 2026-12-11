@@ -132,7 +132,7 @@ class BookingsIntegrationTests extends IntegrationTestBase {
 		assertThat(adult.get("unitPrice").decimalValue()).isEqualByComparingTo("24");
 		assertThat(adult.get("amount").decimalValue()).isEqualByComparingTo("48");
 		assertThat(price.get("people").get(1).get("amount").decimalValue()).isEqualByComparingTo("12");
-		// Lunch per person: 12 x 2 adults + 6 x 1 child = 30. Guide per group x 2 = 60.
+		// Lunch per person (one price since V42): 10 x 3 people = 30. Guide per group x 2 = 60.
 		assertThat(price.get("extras").get(0).get("amount").decimalValue()).isEqualByComparingTo("30");
 		assertThat(price.get("extras").get(1).get("amount").decimalValue()).isEqualByComparingTo("60");
 		assertThat(price.get("total").decimalValue()).isEqualByComparingTo("150");
@@ -181,8 +181,9 @@ class BookingsIntegrationTests extends IntegrationTestBase {
 				this.groupOption, day, this.lunch));
 		assertError(bad, 400, "invalid_booking");
 		assertThat(bad.body()).contains("startTime: not a start time of this option",
-				"people.infant: not a people type of this product",
-				"people.senior: not a people type of this product", "people.adult: at least 1",
+				// V42: people are per option (no per-type min/max counts any more).
+				"people.infant: not a people type of this option",
+				"people.senior: not a people type of this option",
 				"people: at least 1 person", "extras[0].quantity: 1 for a per person extra",
 				"customer.fullName: 2 to 100 characters", "customer.phone", "customer.email",
 				"status: CONFIRMED or NEW");
@@ -454,15 +455,14 @@ class BookingsIntegrationTests extends IntegrationTestBase {
 				 "peopleTypes":[{"code":"adult","enabled":true,"minAge":18,"maxAge":99,"minCount":1,"maxCount":16},
 				                {"code":"child","enabled":true,"minAge":10,"maxAge":17}],
 				 "options":[
-				   {"name":"Group tour","startTimes":["08:00","09:30"],
+				   {"name":"Group tour","privacy":"shared","startTimes":["08:00","09:30"],
 				    "prices":[{"peopleType":"adult","price":20},{"peopleType":"child","price":10}]},
-				   {"name":"Private tour","startTimes":["08:00"],
+				   {"name":"Private tour","privacy":"shared","startTimes":["08:00"],
 				    "prices":[{"peopleType":"adult","price":60},{"peopleType":"child","price":30}]}],
 				 "pickup":{"available":true},
 				 "capacity":{"minPeople":1,"maxPeople":16,"seatsPerDay":30},
 				 "payment":{"depositType":"percent","depositValue":30,"allowFullPayment":true},
-				 "extras":[{"name":"Lunch","type":"meal","pricing":"perPerson","peopleTypePrices":[
-				             {"peopleType":"adult","price":12},{"peopleType":"child","price":6}]},
+				 "extras":[{"name":"Lunch","type":"meal","pricing":"perPerson","price":10},
 				           {"name":"Guide","type":"other","pricing":"perGroup","price":30}]}""".formatted(dayTrips)));
 		this.productId = product.get("id").asString();
 		this.groupOption = product.get("options").get(0).get("id").asString();

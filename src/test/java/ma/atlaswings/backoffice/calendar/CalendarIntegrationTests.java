@@ -318,7 +318,7 @@ class CalendarIntegrationTests extends IntegrationTestBase {
 		JsonNode product = created(client.post("/api/products", """
 				{"name":"%s","categoryId":"%s",
 				 "peopleTypes":[{"code":"adult","enabled":true,"minAge":18,"maxAge":99}],
-				 "options":[{"name":"Standard","startTimes":["08:00","09:30"],"prices":[{"peopleType":"adult","price":20}]}],
+				 "options":[{"name":"Standard","privacy":"shared","startTimes":["08:00","09:30"],"prices":[{"peopleType":"adult","price":20}]}],
 				 "capacity":{"minPeople":1,"maxPeople":10,"seatsPerDay":%d}}""".formatted(name, categoryId, seats)));
 		return new Product(product.get("id").asString(), product.get("options").get(0).get("id").asString());
 	}

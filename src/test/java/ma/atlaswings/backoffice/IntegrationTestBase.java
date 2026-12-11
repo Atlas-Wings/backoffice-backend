@@ -228,6 +228,27 @@ public abstract class IntegrationTestBase {
 				.method(method, HttpRequest.BodyPublishers.ofByteArray(body.toByteArray())));
 		}
 
+		/** POST multipart/form-data with one part per file, each named {@code name}. */
+		public HttpResponse<String> postFiles(String path, String name, java.util.List<byte[]> files) throws Exception {
+			if (cookie("XSRF-TOKEN") == null) {
+				get("/api/auth/csrf");
+			}
+			String boundary = "----test" + System.nanoTime();
+			java.io.ByteArrayOutputStream body = new java.io.ByteArrayOutputStream();
+			for (int i = 0; i < files.size(); i++) {
+				body.write(("--" + boundary + "\r\nContent-Disposition: form-data; name=\"" + name + "\"; filename=\"f" + i
+						+ "\"\r\nContent-Type: application/octet-stream\r\n\r\n")
+					.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+				body.write(files.get(i));
+				body.write("\r\n".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+			}
+			body.write(("--" + boundary + "--\r\n").getBytes(java.nio.charset.StandardCharsets.UTF_8));
+			return send(HttpRequest.newBuilder(uri(path))
+				.header("Content-Type", "multipart/form-data; boundary=" + boundary)
+				.header("X-XSRF-TOKEN", cookie("XSRF-TOKEN"))
+				.method("POST", HttpRequest.BodyPublishers.ofByteArray(body.toByteArray())));
+		}
+
 		/** GET returning the raw bytes (images). */
 		public HttpResponse<byte[]> getBytes(String path) throws Exception {
 			HttpRequest.Builder request = HttpRequest.newBuilder(uri(path)).GET();
@@ -355,6 +376,13 @@ public abstract class IntegrationTestBase {
 		@Primary
 		FakeTurnstile fakeTurnstile() {
 			return new FakeTurnstile();
+		}
+
+		/** No network: OSRM faked (see FakeRouteClient); tests never call the real router. */
+		@Bean
+		@Primary
+		FakeRouteClient fakeRouteClient() {
+			return new FakeRouteClient();
 		}
 
 	}

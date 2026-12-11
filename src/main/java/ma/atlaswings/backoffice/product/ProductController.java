@@ -165,6 +165,16 @@ public class ProductController {
 		return this.calendar.reset(actor.id(), id, body);
 	}
 
+	@Operation(summary = "Make an option's road route again (Retry)",
+			description = "Asks the router again (no cache) for the option's itinerary stops; a straight-line "
+					+ "route when it still fails. Returns {stops, route}. 404 product_not_found / option_not_found.")
+	@RequiresPermission("products.edit")
+	@PostMapping("/{id}/options/{optionId}/itinerary/route")
+	public ProductRequest.OptionItinerary recomputeRoute(@AuthenticationPrincipal AuthUser actor,
+			@PathVariable UUID id, @PathVariable UUID optionId) {
+		return this.products.recomputeRoute(actor.id(), id, optionId);
+	}
+
 	@Operation(summary = "Add an image (last)", description = "Multipart part \"file\": JPG, PNG or WebP, 5 MB at "
 			+ "most, 20 per product. 400 invalid_image, 413 file_too_large, 409 too_many_images.")
 	@RequiresPermission({ "products.create", "products.edit" })

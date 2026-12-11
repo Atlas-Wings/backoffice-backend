@@ -366,13 +366,13 @@ public class BookingService {
 				       payment_status, people, people_count, seats, extras, payment_rule, total, deposit_due, amount_paid,
 				       pickup_address, flight, customer_name, customer_phone, customer_email, source, brand_id,
 				       channel_id, internal_note, seen_at, created_at, created_by, updated_at, updated_by, pickup_zone,
-				       guide, dropoff)
+				       guide, dropoff, option_privacy)
 				VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'UNPAID', ?::jsonb, ?, ?, ?::jsonb, ?::jsonb, ?, ?, 0, ?, ?, ?, ?, ?,
-				        'MANUAL', ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?::jsonb)""", id, newReference(), d.productId, d.option.id(),
+				        'MANUAL', ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?::jsonb, ?)""", id, newReference(), d.productId, d.option.id(),
 				d.option.name(), Date.valueOf(d.tripDate), d.startTime, d.status, write(d.people), d.peopleCount,
 				d.seats, write(d.extras), write(d.paymentRule), d.total, d.depositDue, d.pickupAddress, d.flight,
 				d.customerName, d.customerPhone, d.customerEmail, d.brandId, d.channelId, d.internalNote, now, now,
-				actorId, now, actorId, zoneJson(d.pickupZone), json(d.guide), json(d.dropoff));
+				actorId, now, actorId, zoneJson(d.pickupZone), json(d.guide), json(d.dropoff), d.optionPrivacy);
 		Stored created = load(id);
 		this.auditLog.record(AuditAction.BOOKING_CREATED, actorId, TARGET, id, null, view(created));
 		return details(created);
@@ -411,13 +411,13 @@ public class BookingService {
 				INSERT INTO bookings (id, reference, product_id, option_id, option_name, trip_date, start_time, status,
 				       payment_status, people, people_count, seats, extras, payment_rule, total, deposit_due, amount_paid,
 				       pickup_address, flight, customer_name, customer_phone, customer_email, source, brand_id,
-				       channel_id, form_details, created_at, updated_at, pickup_zone, guide, dropoff)
+				       channel_id, form_details, created_at, updated_at, pickup_zone, guide, dropoff, option_privacy)
 				VALUES (?, ?, ?, ?, ?, ?, ?, 'NEW', 'UNPAID', ?::jsonb, ?, ?, ?::jsonb, ?::jsonb, ?, ?, 0, ?, ?, ?, ?, ?,
-				        'FORM', ?, ?, ?::jsonb, ?, ?, ?::jsonb, ?::jsonb, ?::jsonb)""", id, reference, d.productId, d.option.id(), d.option.name(),
+				        'FORM', ?, ?, ?::jsonb, ?, ?, ?::jsonb, ?::jsonb, ?::jsonb, ?)""", id, reference, d.productId, d.option.id(), d.option.name(),
 				Date.valueOf(d.tripDate), d.startTime, write(d.people), d.peopleCount, d.seats, write(d.extras),
 				write(d.paymentRule), d.total, d.depositDue, d.pickupAddress, d.flight, d.customerName, d.customerPhone,
 				d.customerEmail, d.brandId, d.channelId, write(formDetails), now, now, zoneJson(d.pickupZone),
-				json(d.guide), json(d.dropoff));
+				json(d.guide), json(d.dropoff), d.optionPrivacy);
 		this.auditLog.record(AuditAction.BOOKING_CREATED, null, TARGET, id, null, view(load(id)));
 		return new FormOutcome(reference, List.of(), false, 0);
 	}
@@ -449,11 +449,11 @@ public class BookingService {
 				       people = ?::jsonb, people_count = ?, seats = ?, extras = ?::jsonb, payment_rule = ?::jsonb,
 				       total = ?, deposit_due = ?, amount_paid = least(amount_paid, ?), pickup_address = ?, flight = ?,
 				       customer_name = ?, customer_phone = ?, customer_email = ?, brand_id = ?, channel_id = ?,
-				       internal_note = ?, pickup_zone = ?::jsonb, guide = ?::jsonb, dropoff = ?::jsonb
+				       internal_note = ?, pickup_zone = ?::jsonb, guide = ?::jsonb, dropoff = ?::jsonb, option_privacy = ?
 				WHERE id = ?""", d.productId, d.option.id(), d.option.name(), Date.valueOf(d.tripDate), d.startTime,
 				write(d.people), d.peopleCount, d.seats, write(d.extras), write(d.paymentRule), d.total, d.depositDue,
 				d.total, d.pickupAddress, d.flight, d.customerName, d.customerPhone, d.customerEmail, d.brandId,
-				d.channelId, d.internalNote, zoneJson(d.pickupZone), json(d.guide), json(d.dropoff), id);
+				d.channelId, d.internalNote, zoneJson(d.pickupZone), json(d.guide), json(d.dropoff), d.optionPrivacy, id);
 		return logChange(actorId, AuditAction.BOOKING_UPDATED, before);
 	}
 
@@ -799,32 +799,20 @@ public class BookingService {
 		}
 		d.option = option;
 
-		// People per type (PRD-14, 34).
+		// People (V42): the option's codes: "traveler", or its types. Min/max people = the option's capacity.
+		List<String> codes = (option != null) ? OptionDefaults.peopleCodes(product, option) : List.of();
 		Map<String, Integer> counts = new LinkedHashMap<>();
-		Map<String, Integer> given = (in.people() != null) ? in.people() : Map.of();
+		Map<String, Integer> given = OptionDefaults.travelersCompat(product, option,
+				(in.people() != null) ? in.people() : Map.of(), (n) -> n);
 		for (Map.Entry<String, Integer> entry : given.entrySet()) {
-			PeopleType type = enabledType(product, entry.getKey());
-			if (type == null) {
-				d.reasons.add("people." + entry.getKey() + ": not a people type of this product");
+			if (option != null && !codes.contains(entry.getKey())) {
+				d.reasons.add("people." + entry.getKey() + ": not a people type of this option");
 			}
 			else if (entry.getValue() == null || entry.getValue() < 0 || entry.getValue() > 500) {
 				d.reasons.add("people." + entry.getKey() + ": 0 to 500");
 			}
 			else if (entry.getValue() > 0) {
 				counts.put(entry.getKey(), entry.getValue());
-			}
-		}
-		for (PeopleType type : product.peopleTypes()) {
-			if (!Boolean.TRUE.equals(type.enabled())) {
-				continue;
-			}
-			int count = counts.getOrDefault(type.code(), 0);
-			int min = (type.minCount() != null) ? type.minCount() : 0;
-			if (count < min) {
-				d.reasons.add("people." + type.code() + ": at least " + min);
-			}
-			if (type.maxCount() != null && count > type.maxCount()) {
-				d.reasons.add("people." + type.code() + ": at most " + type.maxCount());
 			}
 		}
 		int peopleCount = counts.values().stream().mapToInt(Integer::intValue).sum();
@@ -981,6 +969,8 @@ public class BookingService {
 					included ? null : ((guide.price() != null) ? guide.price() : BigDecimal.ZERO)
 						.setScale(2, RoundingMode.HALF_UP));
 		}
+		// Privacy: copied when booked (or when the option changes), like the drop-off.
+		d.optionPrivacy = sameOption ? existing.optionPrivacy() : option.privacy();
 		if (sameOption) {
 			d.dropoff = existing.dropoff();
 		}
@@ -1051,14 +1041,6 @@ public class BookingService {
 		}
 	}
 
-	private static PeopleType enabledType(ProductRequest product, String code) {
-		return product.peopleTypes()
-			.stream()
-			.filter((t) -> t.code().equals(code) && Boolean.TRUE.equals(t.enabled()))
-			.findFirst()
-			.orElse(null);
-	}
-
 	private static boolean sameExtras(List<ExtraLine> stored, List<BookingInput.ExtraChoice> chosen) {
 		if (stored.size() != chosen.size()) {
 			return false;
@@ -1121,6 +1103,7 @@ public class BookingService {
 		view.put("pickupZone", (s.pickupZone() != null) ? zoneText(s.pickupZone()) : null);
 		view.put("guide", (s.guide() != null) ? guideText(s.guide()) : null);
 		view.put("dropoff", (s.dropoff() != null) ? dropoffText(s.dropoff()) : null);
+		view.put("optionPrivacy", s.optionPrivacy());
 		view.put("flight", s.flight());
 		view.put("brand", s.brandName());
 		view.put("channel", s.channelName());
@@ -1227,7 +1210,7 @@ public class BookingService {
 				s.seenAt() != null, locked(s, today), s.lockedAt(), toCheck(s, today), s.updatedAt(),
 				ref(s.updatedBy(), s.updatedByName()), cardText(s),
 				(day.brandStopped() && !"CANCELLED".equals(s.status())) ? List.of("brand_stopped") : List.of(),
-				s.formDetails(), history(s.id()), s.pickupZone(), s.guide(), s.dropoff());
+				s.formDetails(), history(s.id()), s.pickupZone(), s.guide(), s.dropoff(), s.optionPrivacy());
 	}
 
 	private Trip trip(Stored s) {
@@ -1410,7 +1393,8 @@ public class BookingService {
 						? this.json.readValue(rs.getString("pickup_zone"), PickupZones.Zone.class) : null,
 				(rs.getString("guide") != null) ? this.json.readValue(rs.getString("guide"), GuideCopy.class) : null,
 				(rs.getString("dropoff") != null)
-						? this.json.readValue(rs.getString("dropoff"), ProductRequest.OptionDropoff.class) : null);
+						? this.json.readValue(rs.getString("dropoff"), ProductRequest.OptionDropoff.class) : null,
+				rs.getString("option_privacy"));
 	}
 
 	private static Instant instant(ResultSet rs, String column) throws SQLException {
@@ -1436,7 +1420,7 @@ public class BookingService {
 			UUID assignedTo, String assignedName, String assignedFleetType, String assignedPhone, Instant assignedAt,
 			Instant seenAt, Instant lockedAt, Instant createdAt, UUID createdBy, String createdByName,
 			Instant updatedAt, UUID updatedBy, String updatedByName, JsonNode formDetails,
-			PickupZones.Zone pickupZone, GuideCopy guide, ProductRequest.OptionDropoff dropoff) {
+			PickupZones.Zone pickupZone, GuideCopy guide, ProductRequest.OptionDropoff dropoff, String optionPrivacy) {
 
 		/** People per type code, in order. */
 		Map<String, Integer> counts() {
@@ -1495,6 +1479,9 @@ public class BookingService {
 
 		/** The drop-off copy (options with a drop-off only). */
 		ProductRequest.OptionDropoff dropoff;
+
+		/** The option's privacy when booked (private, shared, both; null = not set). */
+		String optionPrivacy;
 
 		String flight;
 

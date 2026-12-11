@@ -127,10 +127,10 @@ class PickupZonesIntegrationTests extends IntegrationTestBase {
 	void badZonesGiveReasonsWithTheirPath() throws Exception {
 		Client owner = loggedIn("owner@example.com");
 		HttpResponse<String> bad = owner.post("/api/products", product("""
-				[{"name":"Group tour","startTimes":["09:00"],"prices":[{"peopleType":"adult","price":20}],
+				[{"name":"Group tour","privacy":"shared","startTimes":["09:00"],"prices":[{"peopleType":"adult","price":20}],
 				  "pickup":{"mode":"radius","center":{"lat":31.63,"lng":-8.0},
 				            "rings":[{"radiusKm":5},{"radiusKm":5},{"radiusKm":0},{"radiusKm":8,"price":10.555}]}},
-				 {"name":"Private","startTimes":["09:00"],"prices":[{"peopleType":"adult","price":20}],
+				 {"name":"Private","privacy":"shared","startTimes":["09:00"],"prices":[{"peopleType":"adult","price":20}],
 				  "pickup":{"mode":"places","places":[{"name":"","lat":100,"lng":-8.0}]}}]"""));
 		assertError(bad, 400, "invalid_product");
 		assertThat(bad.body()).contains("options[0].pickup.rings[1].radiusKm: must be bigger than the ring before",
@@ -243,15 +243,15 @@ class PickupZonesIntegrationTests extends IntegrationTestBase {
 	// ---------------------------------------------------------------- helpers
 
 	private static final String OPTIONS = """
-			[{"name":"Group tour","startTimes":["09:00"],"prices":[{"peopleType":"adult","price":20}],
+			[{"name":"Group tour","privacy":"shared","startTimes":["09:00"],"prices":[{"peopleType":"adult","price":20}],
 			  "pickup":{"mode":"places","note":" We wait at the gate ",
 			            "places":[{"name":"Medina","lat":31.6258,"lng":-7.9892},
 			                      {"name":"Airport","lat":31.6069,"lng":-8.0363,"price":50}],
 			            "rings":[{"radiusKm":5}]}},
-			 {"name":"Private tour","startTimes":["09:00"],"prices":[{"peopleType":"adult","price":20}],
+			 {"name":"Private tour","privacy":"shared","startTimes":["09:00"],"prices":[{"peopleType":"adult","price":20}],
 			  "pickup":{"mode":"radius","center":{"lat":31.63,"lng":-8.0,"label":"Hotel X"},
 			            "rings":[{"radiusKm":5,"price":null},{"radiusKm":8,"price":100}]}},
-			 {"name":"Self drive","startTimes":["09:00"],"prices":[{"peopleType":"adult","price":20}],
+			 {"name":"Self drive","privacy":"shared","startTimes":["09:00"],"prices":[{"peopleType":"adult","price":20}],
 			  "pickup":{"mode":"none","places":[{"name":"X","lat":1,"lng":1}],"center":{"lat":1,"lng":1}}}]""";
 
 	private String product(String options) {

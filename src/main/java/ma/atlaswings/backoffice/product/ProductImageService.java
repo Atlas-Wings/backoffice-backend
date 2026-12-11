@@ -170,7 +170,7 @@ public class ProductImageService {
 	 * @return image/jpeg, image/png or image/webp
 	 * @throws ApiException 413 file_too_large, 400 invalid_image
 	 */
-	static String contentType(byte[] bytes) {
+	public static String contentType(byte[] bytes) {
 		if (bytes == null || bytes.length == 0) {
 			throw invalidImage();
 		}
@@ -190,7 +190,7 @@ public class ProductImageService {
 		throw invalidImage();
 	}
 
-	private static String extension(String contentType) {
+	public static String extension(String contentType) {
 		return switch (contentType) {
 			case "image/jpeg" -> ".jpg";
 			case "image/png" -> ".png";
@@ -223,7 +223,7 @@ public class ProductImageService {
 				Timestamp.from(this.clock.instant()), actorId, productId);
 	}
 
-	static ApiException tooLarge() {
+	public static ApiException tooLarge() {
 		return new ApiException(HttpStatus.PAYLOAD_TOO_LARGE, "file_too_large", "The image is larger than 5 MB");
 	}
 

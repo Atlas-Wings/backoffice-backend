@@ -523,19 +523,23 @@ public class PublicFormService {
 			Map<String, Integer> people, Map<String, String> reasons) {
 		ProductRequest.Capacity capacity = OptionDefaults.capacity(product, option);
 		boolean infantsCount = settings.tickets().infantsCountTowardMax();
+		// The public booking site may still send {"adult": 2, "child": 1} for a travelers option.
+		given = OptionDefaults.travelersCompat(product, option, given, (n) -> n);
 		if (given == null || given.isEmpty()) {
 			reasons.put("tickets", "none");
 			return 0;
 		}
+		// The option's codes (V42): "traveler", or its types.
+		List<String> codes = (option != null) ? OptionDefaults.peopleCodes(product, option)
+				: product.peopleTypes()
+					.stream()
+					.filter((t) -> Boolean.TRUE.equals(t.enabled()))
+					.map(PeopleType::code)
+					.toList();
 		for (Map.Entry<String, Object> entry : given.entrySet()) {
-			PeopleType type = product.peopleTypes()
-				.stream()
-				.filter((t) -> t.code().equals(entry.getKey()) && Boolean.TRUE.equals(t.enabled()))
-				.findFirst()
-				.orElse(null);
 			Integer count = (entry.getValue() instanceof Number n && n.doubleValue() == Math.rint(n.doubleValue())
 					&& n.doubleValue() >= 0 && n.doubleValue() <= 500) ? n.intValue() : null;
-			if (count == null || (type == null && count > 0)) {
+			if (count == null || (!codes.contains(entry.getKey()) && count > 0)) {
 				reasons.put("tickets", "invalid");
 				return 0;
 			}
@@ -550,20 +554,8 @@ public class PublicFormService {
 		}
 		int counted = 0;
 		for (Map.Entry<String, Integer> entry : people.entrySet()) {
-			boolean infant = ProductCatalog.peopleType(entry.getKey()).map((d) -> d.infant()).orElse(false);
+			boolean infant = ProductCatalog.anyPeopleType(entry.getKey()).map((d) -> d.infant()).orElse(false);
 			counted += (!infant || infantsCount) ? entry.getValue() : 0;
-		}
-		for (PeopleType type : product.peopleTypes()) {
-			if (!Boolean.TRUE.equals(type.enabled())) {
-				continue;
-			}
-			int count = people.getOrDefault(type.code(), 0);
-			if (type.minCount() != null && count < type.minCount()) {
-				reasons.putIfAbsent("tickets", "under_min");
-			}
-			if (type.maxCount() != null && count > type.maxCount()) {
-				reasons.putIfAbsent("tickets", "over_max");
-			}
 		}
 		if (counted > settings.tickets().maxPerBooking() || counted > capacity.maxPeople()) {
 			reasons.putIfAbsent("tickets", "over_max");
@@ -742,7 +734,9 @@ public class PublicFormService {
 			.stream()
 			.map((o) -> new PublicFormResponse.Option(o.id(), o.name(), o.description(), o.durationMinutes(),
 					o.startTimes(), o.included(), o.notIncluded(), o.prices(), PickupZones.of(o.pickup()),
-					capacityOf(p, o), OptionDefaults.guide(o.guide()), OptionDefaults.dropoff(o.dropoff())))
+					capacityOf(p, o), OptionDefaults.guide(o.guide()), OptionDefaults.dropoff(o.dropoff()), o.privacy(),
+					OptionDefaults.itinerary(o.itinerary()), OptionDefaults.schedule(o).weekdays(),
+					peopleOf(p, o, infantsCount)))
 			.toList();
 		List<PublicFormResponse.PeopleType> types = p.peopleTypes()
 			.stream()
@@ -760,7 +754,26 @@ public class PublicFormService {
 				new PublicFormResponse.Capacity(p.capacity().minPeople(), p.capacity().maxPeople()),
 				(p.extras() != null) ? p.extras() : List.of(), p.payment(),
 				new PublicFormResponse.Pickup(pickup, pickup ? p.pickup().note() : null), p.freeCancellationHours(),
-				imageUrl, (p.faqs() != null) ? p.faqs() : List.of(), p.slug());
+				imageUrl, (p.faqs() != null) ? p.faqs() : List.of(), p.slug(),
+				ProductCatalog.trustSignals(p.trustSignals()),
+				OptionDefaults.accessibility(p.accessibility()),
+				(p.additionalInfo() != null) ? new PublicFormResponse.AdditionalInfo(p.additionalInfo().html()) : null);
+	}
+
+	/** The option's people (V42): travelers or its types with label, ages and whether they count in seats. */
+	private static PublicFormResponse.OptionPeople peopleOf(ProductRequest product, Option option,
+			boolean infantsCount) {
+		ProductRequest.OptionPeople people = OptionDefaults.people(product, option);
+		List<PublicFormResponse.OptionPeopleType> types = people.types()
+			.stream()
+			.map((t) -> {
+				ProductCatalog.PeopleTypeDef def = ProductCatalog.anyPeopleType(t.code()).orElse(null);
+				boolean infant = def != null && def.infant();
+				return new PublicFormResponse.OptionPeopleType(t.code(), (def != null) ? def.label() : t.code(),
+						t.minAge(), t.maxAge(), !infant || infantsCount);
+			})
+			.toList();
+		return new PublicFormResponse.OptionPeople(people.mode(), types);
 	}
 
 	/** The option's people per booking (the form's people pickers use it). */

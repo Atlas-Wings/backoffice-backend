@@ -20,12 +20,16 @@ import java.util.UUID;
  * @param slug the website URL name (Slugs); left out = made from the name (create) or unchanged (edit)
  * @param labelIds the product's labels (LabelService): left out = none (create) or unchanged (edit);
  * never part of the stored shape (labels have their own table and log entry)
+ * @param accessibility accessibility and fitness (V39): left out = all unanswered (create) or unchanged (edit)
+ * @param additionalInfo rich text (V43): left out = none (create) or unchanged (edit); content null or an
+ * empty document clears it
  */
 public record ProductRequest(String name, UUID categoryId, String overview, String description,
 		List<String> highlights, List<String> included, List<String> notIncluded,
 		NeedToKnow needToKnow, List<String> trustSignals, List<PeopleType> peopleTypes, List<Option> options,
 		Integer freeCancellationHours, Pickup pickup, Capacity capacity, Payment payment, List<Extra> extras,
-		Boolean active, List<Faq> faqs, String slug, List<UUID> labelIds) {
+		Boolean active, List<Faq> faqs, String slug, List<UUID> labelIds, Accessibility accessibility,
+		AdditionalInfo additionalInfo) {
 
 	/** Without the FAQ (the rules and the stored columns; the FAQ is added from its table). */
 	public ProductRequest(String name, UUID categoryId, String overview, String description, List<String> highlights,
@@ -33,7 +37,8 @@ public record ProductRequest(String name, UUID categoryId, String overview, Stri
 			List<PeopleType> peopleTypes, List<Option> options, Integer freeCancellationHours, Pickup pickup,
 			Capacity capacity, Payment payment, List<Extra> extras, Boolean active) {
 		this(name, categoryId, overview, description, highlights, included, notIncluded, needToKnow, trustSignals,
-				peopleTypes, options, freeCancellationHours, pickup, capacity, payment, extras, active, null, null, null);
+				peopleTypes, options, freeCancellationHours, pickup, capacity, payment, extras, active, null, null, null,
+				null, null);
 	}
 
 	/** The same product with this FAQ list. */
@@ -41,7 +46,7 @@ public record ProductRequest(String name, UUID categoryId, String overview, Stri
 		return new ProductRequest(this.name, this.categoryId, this.overview, this.description, this.highlights,
 				this.included, this.notIncluded, this.needToKnow, this.trustSignals, this.peopleTypes, this.options,
 				this.freeCancellationHours, this.pickup, this.capacity, this.payment, this.extras, this.active, list,
-				this.slug, this.labelIds);
+				this.slug, this.labelIds, this.accessibility, this.additionalInfo);
 	}
 
 	/** The same product with this product-level capacity. */
@@ -49,7 +54,7 @@ public record ProductRequest(String name, UUID categoryId, String overview, Stri
 		return new ProductRequest(this.name, this.categoryId, this.overview, this.description, this.highlights,
 				this.included, this.notIncluded, this.needToKnow, this.trustSignals, this.peopleTypes, this.options,
 				this.freeCancellationHours, this.pickup, value, this.payment, this.extras, this.active, this.faqs,
-				this.slug, this.labelIds);
+				this.slug, this.labelIds, this.accessibility, this.additionalInfo);
 	}
 
 	/** The same product with this slug. */
@@ -57,7 +62,31 @@ public record ProductRequest(String name, UUID categoryId, String overview, Stri
 		return new ProductRequest(this.name, this.categoryId, this.overview, this.description, this.highlights,
 				this.included, this.notIncluded, this.needToKnow, this.trustSignals, this.peopleTypes, this.options,
 				this.freeCancellationHours, this.pickup, this.capacity, this.payment, this.extras, this.active,
-				this.faqs, value, this.labelIds);
+				this.faqs, value, this.labelIds, this.accessibility, this.additionalInfo);
+	}
+
+	/** The same product with these options. */
+	public ProductRequest withOptions(List<Option> value) {
+		return new ProductRequest(this.name, this.categoryId, this.overview, this.description, this.highlights,
+				this.included, this.notIncluded, this.needToKnow, this.trustSignals, this.peopleTypes, value,
+				this.freeCancellationHours, this.pickup, this.capacity, this.payment, this.extras, this.active,
+				this.faqs, this.slug, this.labelIds, this.accessibility, this.additionalInfo);
+	}
+
+	/** The same product with this accessibility block. */
+	public ProductRequest withAccessibility(Accessibility value) {
+		return new ProductRequest(this.name, this.categoryId, this.overview, this.description, this.highlights,
+				this.included, this.notIncluded, this.needToKnow, this.trustSignals, this.peopleTypes, this.options,
+				this.freeCancellationHours, this.pickup, this.capacity, this.payment, this.extras, this.active,
+				this.faqs, this.slug, this.labelIds, value, this.additionalInfo);
+	}
+
+	/** The same product with this additional information. */
+	public ProductRequest withAdditionalInfo(AdditionalInfo value) {
+		return new ProductRequest(this.name, this.categoryId, this.overview, this.description, this.highlights,
+				this.included, this.notIncluded, this.needToKnow, this.trustSignals, this.peopleTypes, this.options,
+				this.freeCancellationHours, this.pickup, this.capacity, this.payment, this.extras, this.active,
+				this.faqs, this.slug, this.labelIds, this.accessibility, value);
 	}
 
 	/**
@@ -92,23 +121,49 @@ public record ProductRequest(String name, UUID categoryId, String overview, Stri
 	 * the product's capacity
 	 * @param guide the option's guide (V33); left out = no guide
 	 * @param dropoff the option's drop-off (V33); left out = mode "none"
+	 * @param privacy private, shared or both; required on save (null only on migrated options, V38)
+	 * @param itinerary ordered stops; the road route is made by the server (V40)
+	 * @param schedule weekdays and start times (V41); startTimes = the times it makes (kept by the server)
+	 * @param people travelers (one price) or byType (V42); left out = byType with the product's enabled types
 	 */
 	public record Option(UUID id, String name, String description, Integer durationMinutes, List<String> startTimes,
 			List<String> included, List<String> notIncluded, List<OptionPrice> prices, OptionPickup pickup,
-			Capacity capacity, OptionGuide guide, OptionDropoff dropoff) {
+			Capacity capacity, OptionGuide guide, OptionDropoff dropoff, String privacy, OptionItinerary itinerary,
+			OptionSchedule schedule, OptionPeople people) {
+
+		public Option(UUID id, String name, String description, Integer durationMinutes, List<String> startTimes,
+				List<String> included, List<String> notIncluded, List<OptionPrice> prices, OptionPickup pickup,
+				Capacity capacity, OptionGuide guide, OptionDropoff dropoff, String privacy, OptionItinerary itinerary) {
+			this(id, name, description, durationMinutes, startTimes, included, notIncluded, prices, pickup, capacity,
+					guide, dropoff, privacy, itinerary, null, null);
+		}
+
+		public Option(UUID id, String name, String description, Integer durationMinutes, List<String> startTimes,
+				List<String> included, List<String> notIncluded, List<OptionPrice> prices, OptionPickup pickup,
+				Capacity capacity, OptionGuide guide, OptionDropoff dropoff) {
+			this(id, name, description, durationMinutes, startTimes, included, notIncluded, prices, pickup, capacity,
+					guide, dropoff, null, null);
+		}
+
+		/** The same option with this itinerary. */
+		public Option withItinerary(OptionItinerary value) {
+			return new Option(this.id, this.name, this.description, this.durationMinutes, this.startTimes,
+					this.included, this.notIncluded, this.prices, this.pickup, this.capacity, this.guide, this.dropoff,
+					this.privacy, value, this.schedule, this.people);
+		}
 
 		/** Without pickup zones, own capacity, guide or drop-off. */
 		public Option(UUID id, String name, String description, Integer durationMinutes, List<String> startTimes,
 				List<String> included, List<String> notIncluded, List<OptionPrice> prices) {
 			this(id, name, description, durationMinutes, startTimes, included, notIncluded, prices, null, null, null,
-					null);
+					null, null, null);
 		}
 
 		/** Without own capacity, guide or drop-off. */
 		public Option(UUID id, String name, String description, Integer durationMinutes, List<String> startTimes,
 				List<String> included, List<String> notIncluded, List<OptionPrice> prices, OptionPickup pickup) {
 			this(id, name, description, durationMinutes, startTimes, included, notIncluded, prices, pickup, null, null,
-					null);
+					null, null, null);
 		}
 
 	}
@@ -136,6 +191,81 @@ public record ProductRequest(String name, UUID categoryId, String overview, Stri
 
 	/** @param name 1 to 80 characters */
 	public record DropoffPlace(String name, Double lat, Double lng) {
+	}
+
+	/**
+	 * When an option runs (V41). The same times on every ticked weekday.
+	 * @param weekdays mon..sun, 1 to 7; unticked days are closed for this option
+	 * @param mode fixed (times) or repeating (windows stepped by everyMinutes)
+	 * @param times fixed: 1 to 48, HH:mm, unique, sorted
+	 * @param windows repeating: 1 to 6, from before to, no overlap
+	 * @param everyMinutes repeating: 15, 30, 45 or 60
+	 */
+	public record OptionSchedule(List<String> weekdays, String mode, List<String> times, List<TimeWindow> windows,
+			Integer everyMinutes) {
+	}
+
+	/** @param from HH:mm; @param to HH:mm, after from (included in the times it makes) */
+	public record TimeWindow(String from, String to) {
+	}
+
+	/**
+	 * Who the option prices (V42).
+	 * @param mode travelers (one price, peopleType "traveler") or byType
+	 * @param types byType: 1 to 5 of adult, senior, youth, child, infant (adult required), ages 0..99, no overlap
+	 */
+	public record OptionPeople(String mode, List<OptionPeopleType> types) {
+	}
+
+	public record OptionPeopleType(String code, Integer minAge, Integer maxAge) {
+	}
+
+	/**
+	 * Additional information (V43): rich text. The server cleans content (reduced Legal allow-list) and makes html.
+	 * @param html made by the server; a value sent is ignored
+	 */
+	public record AdditionalInfo(tools.jackson.databind.JsonNode content, String html) {
+	}
+
+	/**
+	 * The itinerary of one option (design/option-itinerary).
+	 * @param stops 0 to 25, in order
+	 * @param route made by the server from the stops (null with 0 or 1 stop); a route sent is ignored
+	 */
+	public record OptionItinerary(List<ItineraryStop> stops, ItineraryRoute route) {
+	}
+
+	/**
+	 * @param id kept for an existing stop; a new one may send none
+	 * @param name 1 to 80 characters
+	 * @param activity what you'll do, 0 to 300 characters
+	 * @param durationMinutes time there, 0 to 1440, optional
+	 * @param admission included, free, notIncluded or null
+	 */
+	public record ItineraryStop(UUID id, String name, Double lat, Double lng, String activity, Integer durationMinutes,
+			String admission) {
+	}
+
+	/**
+	 * @param geometry encoded polyline (precision 5)
+	 * @param durationMinutes null for a straight-line route
+	 * @param source osrm (roads) or straight (OSRM failed: straight segments)
+	 */
+	public record ItineraryRoute(String geometry, BigDecimal distanceKm, Integer durationMinutes, String source) {
+	}
+
+	/**
+	 * Accessibility and fitness (design/product-accessibility). null = not answered.
+	 * @param allSurfacesAccessible only when wheelchair is true (else null)
+	 * @param difficulty easy, moderate, challenging or null
+	 */
+	public record Accessibility(Boolean wheelchair, Boolean allSurfacesAccessible, Boolean stroller,
+			Boolean serviceAnimals, NotSuitableFor notSuitableFor, String difficulty) {
+	}
+
+	/** @param babiesUnderAge null (not checked) or 0 to 17 */
+	public record NotSuitableFor(Integer babiesUnderAge, Boolean backProblems, Boolean pregnant,
+			Boolean heartProblems) {
 	}
 
 	/**

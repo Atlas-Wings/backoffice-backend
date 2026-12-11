@@ -22,6 +22,86 @@ public final class OptionDefaults {
 		return (dropoff == null || dropoff.mode() == null) ? ProductRules.NO_DROPOFF : dropoff;
 	}
 
+	/** The option's schedule; null (before V41) = every day, its startTimes. */
+	public static ProductRequest.OptionSchedule schedule(Option option) {
+		if (option.schedule() != null) {
+			return option.schedule();
+		}
+		return new ProductRequest.OptionSchedule(ProductRules.WEEKDAYS, "fixed",
+				(option.startTimes() != null) ? option.startTimes() : java.util.List.of(), java.util.List.of(), null);
+	}
+
+	/** The option runs on this day (its schedule's weekdays). */
+	public static boolean runsOn(Option option, java.time.LocalDate date) {
+		if (option == null || option.schedule() == null || option.schedule().weekdays() == null) {
+			return true;
+		}
+		return option.schedule().weekdays().contains(ProductRules.WEEKDAYS.get(date.getDayOfWeek().getValue() - 1));
+	}
+
+	/** The option's people; null (before V42) = byType with the codes of its prices and the product's ages. */
+	public static ProductRequest.OptionPeople people(ProductRequest product, Option option) {
+		if (option.people() != null) {
+			return option.people();
+		}
+		boolean traveler = option.prices().stream().anyMatch((p) -> ProductCatalog.TRAVELER.equals(p.peopleType()));
+		if (traveler) {
+			return new ProductRequest.OptionPeople("travelers", java.util.List.of());
+		}
+		java.util.List<ProductRequest.OptionPeopleType> types = new java.util.ArrayList<>();
+		for (ProductRequest.OptionPrice price : option.prices()) {
+			ProductRequest.PeopleType type = (product.peopleTypes() != null) ? product.peopleTypes()
+				.stream()
+				.filter((t) -> price.peopleType().equals(t.code()))
+				.findFirst()
+				.orElse(null) : null;
+			ProductCatalog.PeopleTypeDef def = ProductCatalog.anyPeopleType(price.peopleType()).orElse(null);
+			types.add(new ProductRequest.OptionPeopleType(price.peopleType(),
+					(type != null && type.minAge() != null) ? type.minAge() : (def != null) ? def.minAge() : 0,
+					(type != null && type.maxAge() != null) ? type.maxAge() : (def != null) ? def.maxAge() : 99));
+		}
+		return new ProductRequest.OptionPeople("byType", types);
+	}
+
+	/**
+	 * Compatibility (old clients, the public booking site): on a travelers option, counts sent by
+	 * people type codes (adult, child...) become one traveler count, their sum. A map that already
+	 * has "traveler", or has an unknown code, is given back unchanged (the normal checks answer).
+	 */
+	public static <V> java.util.Map<String, V> travelersCompat(ProductRequest product, Option option,
+			java.util.Map<String, V> counts, java.util.function.Function<Integer, V> wrap) {
+		if (option == null || counts == null || counts.isEmpty() || counts.containsKey(ProductCatalog.TRAVELER)
+				|| !"travelers".equals(people(product, option).mode())) {
+			return counts;
+		}
+		int sum = 0;
+		for (java.util.Map.Entry<String, V> entry : counts.entrySet()) {
+			if (ProductCatalog.anyPeopleType(entry.getKey()).isEmpty()
+					|| !(entry.getValue() instanceof Number n) || n.doubleValue() != Math.rint(n.doubleValue())
+					|| n.intValue() < 0) {
+				return counts;
+			}
+			sum += n.intValue();
+		}
+		return java.util.Map.of(ProductCatalog.TRAVELER, wrap.apply(sum));
+	}
+
+	/** The people codes a booking of this option counts: traveler, or its types. */
+	public static java.util.List<String> peopleCodes(ProductRequest product, Option option) {
+		return ProductRules.priceCodes(people(product, option));
+	}
+
+	/** The product's accessibility; null = not answered at all. */
+	public static ProductRequest.Accessibility accessibility(ProductRequest.Accessibility accessibility) {
+		return (accessibility != null) ? accessibility : ProductRules.NO_ACCESSIBILITY;
+	}
+
+	/** The option's itinerary; null (stored before V40) = no stops. */
+	public static ProductRequest.OptionItinerary itinerary(ProductRequest.OptionItinerary itinerary) {
+		return (itinerary == null || itinerary.stops() == null)
+				? new ProductRequest.OptionItinerary(java.util.List.of(), null) : itinerary;
+	}
+
 	/** The option's capacity, else the product's. */
 	public static Capacity capacity(ProductRequest product, Option option) {
 		return (option != null && option.capacity() != null) ? option.capacity() : product.capacity();

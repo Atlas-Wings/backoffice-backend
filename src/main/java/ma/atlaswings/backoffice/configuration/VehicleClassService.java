@@ -44,23 +44,65 @@ public class VehicleClassService {
 
 	private final Clock clock;
 
-	public VehicleClassService(JdbcTemplate jdbc, AuditLog auditLog, Clock clock) {
+	private final VehicleClassImageService images;
+
+	public VehicleClassService(JdbcTemplate jdbc, AuditLog auditLog, Clock clock, VehicleClassImageService images) {
 		this.jdbc = jdbc;
 		this.auditLog = auditLog;
 		this.clock = clock;
+		this.images = images;
 	}
 
+	/** Every class with its images (cover first). */
 	@Transactional(readOnly = true)
 	public List<VehicleClassResponse> list() {
-		return this.jdbc.query(SELECT + " ORDER BY v.display_order, lower(v.name)", VehicleClassService::row);
+		return withImages(
+				this.jdbc.query(SELECT + " ORDER BY v.display_order, lower(v.name)", VehicleClassService::row));
 	}
 
 	@Transactional(readOnly = true)
 	public VehicleClassResponse get(UUID id) {
-		return this.jdbc.query(SELECT + " WHERE v.id = ?", VehicleClassService::row, id)
+		return withImages(this.jdbc.query(SELECT + " WHERE v.id = ?", VehicleClassService::row, id))
 			.stream()
 			.findFirst()
-			.orElseThrow(() -> ConfigRules.notFound("vehicle_class_not_found", "Vehicle class not found"));
+			.orElseThrow(VehicleClassService::notFound);
+	}
+
+	/**
+	 * Deletes a class no booking uses, with its images (the files go after the commit).
+	 * @throws ApiException 404 vehicle_class_not_found, 409 vehicle_class_in_use
+	 */
+	@Transactional
+	public void delete(UUID actorId, UUID id) {
+		if (this.jdbc.queryForList("SELECT id FROM vehicle_classes WHERE id = ? FOR UPDATE", UUID.class, id).isEmpty()) {
+			throw notFound();
+		}
+		VehicleClassResponse before = get(id);
+		Integer used = this.jdbc.queryForObject("SELECT count(*) FROM bookings WHERE vehicle_class_id = ?",
+				Integer.class, id);
+		if (used != null && used > 0) {
+			throw ConfigRules.conflict("vehicle_class_in_use",
+					"Bookings use this vehicle class (" + used + "). Turn it off instead.");
+		}
+		List<String> keys = this.images.keys(id);
+		this.jdbc.update("DELETE FROM vehicle_classes WHERE id = ?", id);
+		Map<String, Object> old = values(before);
+		old.put("images", keys.size());
+		this.auditLog.record(AuditAction.VEHICLE_CLASS_DELETED, actorId, TARGET, id, old, null);
+		this.images.deleteAfterCommit(keys);
+	}
+
+	private List<VehicleClassResponse> withImages(List<VehicleClassResponse> classes) {
+		Map<UUID, List<VehicleClassImageService.ImageResponse>> found = this.images
+			.images(classes.stream().map(VehicleClassResponse::id).toList());
+		return classes.stream()
+			.map((c) -> new VehicleClassResponse(c.id(), c.name(), c.description(), c.displayOrder(), c.active(),
+					c.createdAt(), c.updatedAt(), c.updatedBy(), found.getOrDefault(c.id(), List.of())))
+			.toList();
+	}
+
+	static ApiException notFound() {
+		return ConfigRules.notFound("vehicle_class_not_found", "Vehicle class not found");
 	}
 
 	/** @throws ApiException 400 validation_error, 409 vehicle_class_name_taken */
@@ -93,7 +135,7 @@ public class VehicleClassService {
 		requireFreeName(name, id);
 		boolean active = (body.active() != null) ? body.active() : before.active();
 		VehicleClassResponse probe = new VehicleClassResponse(id, name, description, before.displayOrder(), active,
-				null, null, null);
+				null, null, null, List.of());
 		if (!values(before).equals(values(probe))) {
 			this.jdbc.update("""
 					UPDATE vehicle_classes SET name = ?, description = ?, active = ?, updated_at = ?, updated_by = ?
@@ -168,7 +210,7 @@ public class VehicleClassService {
 				rs.getString("description"), rs.getInt("display_order"), rs.getBoolean("active"),
 				rs.getTimestamp("created_at").toInstant(),
 				rs.getTimestamp("updated_at").toInstant(),
-				(byId != null) ? new UserResponse.Inviter(byId, rs.getString("by_name")) : null);
+				(byId != null) ? new UserResponse.Inviter(byId, rs.getString("by_name")) : null, List.of());
 	}
 
 	/**
@@ -179,8 +221,10 @@ public class VehicleClassService {
 	public record VehicleClassRequest(String name, String description, Boolean active) {
 	}
 
+	/** @param images cover first (design/vehicle-class-images) */
 	public record VehicleClassResponse(UUID id, String name, String description, int displayOrder, boolean active,
-			Instant createdAt, Instant updatedAt, UserResponse.Inviter updatedBy) {
+			Instant createdAt, Instant updatedAt, UserResponse.Inviter updatedBy,
+			List<VehicleClassImageService.ImageResponse> images) {
 	}
 
 }

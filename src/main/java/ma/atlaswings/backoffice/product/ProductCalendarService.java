@@ -253,7 +253,9 @@ public class ProductCalendarService {
 			ProductUsage.Taken t = taken.getOrDefault(date, new ProductUsage.Taken(0, 0));
 			int limit = (override != null && override.seatsLimit() != null) ? override.seatsLimit() : productLimit;
 			PriceChange change = (override != null) ? override.priceChange() : null;
-			boolean active = (override == null || override.active()) && !rules.stopped(date);
+			// An unticked weekday of the option's schedule is closed (V41).
+			boolean active = (override == null || override.active()) && !rules.stopped(date)
+					&& OptionDefaults.runsOn(option, date);
 			days.add(new Day(date, active, limit, t.seats(), t.reservations(), ProductService.full(t, limit),
 					date.isBefore(today), basePrice, dayPrice(basePrice, rules.raise(date), change),
 					override != null, override));
@@ -296,7 +298,7 @@ public class ProductCalendarService {
 				date, date);
 		boolean stopped = rules.stopped(date);
 		boolean open = Boolean.TRUE.equals(stored.product().active()) && (override == null || override.active())
-				&& !stopped;
+				&& !stopped && OptionDefaults.runsOn(option, date);
 		return new ProductDay(productId, stored.product(), open, stopped, rules.brandStopped(date),
 				(override != null && override.seatsLimit() != null) ? override.seatsLimit() : capacity.seatsPerDay(),
 				rules.raise(date), (override != null) ? override.priceChange() : null);
@@ -330,7 +332,7 @@ public class ProductCalendarService {
 			DayOverride override = overrides.get(date);
 			boolean stopped = rules.stopped(date) || rules.brandStopped(date);
 			boolean open = Boolean.TRUE.equals(product.active()) && (override == null || override.active())
-					&& !stopped;
+					&& !stopped && OptionDefaults.runsOn(option, date);
 			int limit = (override != null && override.seatsLimit() != null) ? override.seatsLimit() : productLimit;
 			days.add(new FormDay(date, open, limit, taken.getOrDefault(date, new ProductUsage.Taken(0, 0)).seats(),
 					rules.raise(date), (override != null) ? override.priceChange() : null));
@@ -386,11 +388,11 @@ public class ProductCalendarService {
 		return found.isEmpty() ? product.options() : found;
 	}
 
-	/** The "from" price of one option: its Adult price (if adult is off: its lowest price). */
+	/** The "from" price of one option: its Adult or traveler price (else its lowest price). */
 	static BigDecimal optionPriceFrom(Option option) {
 		return option.prices()
 			.stream()
-			.filter((price) -> "adult".equals(price.peopleType()))
+			.filter((price) -> "adult".equals(price.peopleType()) || ProductCatalog.TRAVELER.equals(price.peopleType()))
 			.map(OptionPrice::price)
 			.findFirst()
 			.orElse(option.prices().stream().map(OptionPrice::price).min(BigDecimal::compareTo).orElse(null));

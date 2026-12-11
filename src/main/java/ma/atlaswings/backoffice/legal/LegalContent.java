@@ -309,6 +309,118 @@ public final class LegalContent {
 				: "rgb(" + rgb.group(1) + ", " + rgb.group(2) + ", " + rgb.group(3) + ")";
 	}
 
+	// ---------------------------------------------------------------- reduced mode (product additional info)
+
+	private static final List<String> INFO_NODES = List.of("paragraph", "bulletList", "orderedList", "listItem",
+			"table", "tableRow", "tableHeader", "tableCell", "text");
+
+	private static final List<String> INFO_MARKS = List.of("bold", "italic", "link");
+
+	/**
+	 * The product "additional information" body: the Legal allow-list reduced to paragraph, lists,
+	 * table, text with bold, italic and link. No attributes except the link's href.
+	 * @throws IllegalArgumentException not a Tiptap document, or nested too deep
+	 */
+	public static ObjectNode cleanInfo(JsonNode doc) {
+		ObjectNode full = clean(doc);
+		ObjectNode reduced = empty();
+		reduceChildren(full, (ArrayNode) reduced.get("content"));
+		return reduced;
+	}
+
+	/** The HTML of a reduced document ({@link #cleanInfo}): p ul ol li table thead tbody tr th td strong em a. */
+	public static String htmlInfo(JsonNode doc) {
+		StringBuilder html = new StringBuilder();
+		JsonNode content = doc.get("content");
+		if (content != null && content.isArray()) {
+			for (JsonNode child : content) {
+				renderReduced(child, html);
+			}
+		}
+		return html.toString();
+	}
+
+	private static void reduceChildren(JsonNode node, ArrayNode into) {
+		JsonNode content = node.get("content");
+		if (content == null || !content.isArray()) {
+			return;
+		}
+		for (JsonNode child : content) {
+			String type = text(child.get("type"));
+			if (type == null || !INFO_NODES.contains(type)) {
+				continue;
+			}
+			ObjectNode kept = NODES.objectNode();
+			kept.put("type", type);
+			if ("text".equals(type)) {
+				kept.put("text", text(child.get("text")));
+				ArrayNode marks = NODES.arrayNode();
+				for (JsonNode mark : child.path("marks")) {
+					if (INFO_MARKS.contains(text(mark.get("type")))) {
+						marks.add(mark.deepCopy());
+					}
+				}
+				if (!marks.isEmpty()) {
+					kept.set("marks", marks);
+				}
+			}
+			else {
+				reduceChildren(child, kept.putArray("content"));
+			}
+			into.add(kept);
+		}
+	}
+
+	/** Like {@link #render} without attributes, colgroup or the tags the reduced list leaves out. */
+	private static void renderReduced(JsonNode node, StringBuilder html) {
+		String type = text(node.get("type"));
+		if (type == null) {
+			return;
+		}
+		switch (type) {
+			case "text" -> renderText(node, html);
+			case "table" -> {
+				List<JsonNode> head = new ArrayList<>();
+				List<JsonNode> body = new ArrayList<>();
+				for (JsonNode row : node.path("content")) {
+					(body.isEmpty() && headerRow(row) ? head : body).add(row);
+				}
+				html.append("<table>");
+				if (!head.isEmpty()) {
+					html.append("<thead>");
+					head.forEach((row) -> renderReduced(row, html));
+					html.append("</thead>");
+				}
+				if (!body.isEmpty()) {
+					html.append("<tbody>");
+					body.forEach((row) -> renderReduced(row, html));
+					html.append("</tbody>");
+				}
+				html.append("</table>");
+			}
+			default -> {
+				String tag = switch (type) {
+					case "paragraph" -> "p";
+					case "bulletList" -> "ul";
+					case "orderedList" -> "ol";
+					case "listItem" -> "li";
+					case "tableRow" -> "tr";
+					case "tableHeader" -> "th";
+					case "tableCell" -> "td";
+					default -> null;
+				};
+				if (tag == null) {
+					return;
+				}
+				html.append('<').append(tag).append('>');
+				for (JsonNode child : node.path("content")) {
+					renderReduced(child, html);
+				}
+				html.append("</").append(tag).append('>');
+			}
+		}
+	}
+
 	/** The size of a JSON value, in UTF-8 bytes. */
 	public static int bytes(JsonNode value) {
 		return value.toString().getBytes(StandardCharsets.UTF_8).length;
