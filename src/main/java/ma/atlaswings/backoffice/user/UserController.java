@@ -14,6 +14,7 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 
+import ma.atlaswings.backoffice.permission.RequiresPermission;
 import ma.atlaswings.backoffice.auth.AuthUser;
 import ma.atlaswings.backoffice.common.ApiError;
 import ma.atlaswings.backoffice.common.ApiException;
@@ -38,10 +39,11 @@ import org.springframework.web.bind.annotation.RestController;
  * and FLEET get 403. {@link UserAccess} still checks each target user as a second line.
  */
 @Tag(name = "Users", description = "Invite, list, disable, enable, change role, two-factor, details. "
-		+ "OWNER only: MANAGER and FLEET get 403.")
+		+ "OWNER, and MANAGERs with the users.* keys (they see and manage FLEET users only). Role, two-factor "
+		+ "and password-reset settings: OWNER only.")
 @RestController
 @RequestMapping("/api/users")
-@PreAuthorize("hasRole('OWNER')")
+@PreAuthorize("hasAnyRole('OWNER', 'MANAGER')")
 public class UserController {
 
 	private final UserAdminService service;
@@ -63,6 +65,7 @@ public class UserController {
 					+ "(default) or desc. counts: per status, for the same q and role (not the status filter).")
 	@ApiResponse(responseCode = "400", description = "bad_request (unknown status, role or sort)",
 			content = @Content(schema = @Schema(implementation = ApiError.class)))
+	@RequiresPermission("users.view")
 	@GetMapping
 	public UserListResponse list(@AuthenticationPrincipal AuthUser actor,
 			@RequestParam(required = false) Role role, @RequestParam(required = false) List<UserStatus> status,
@@ -82,6 +85,7 @@ public class UserController {
 					+ "entries by or to this user. Last login IP and browser and backup codes left: OWNER only.")
 	@ApiResponse(responseCode = "404", description = "user_not_found",
 			content = @Content(schema = @Schema(implementation = ApiError.class)))
+	@RequiresPermission("users.view")
 	@GetMapping("/{id}/details")
 	public UserDetailsResponse details(@AuthenticationPrincipal AuthUser actor, @PathVariable UUID id) {
 		return this.details.details(actor.id(), id);
@@ -90,6 +94,7 @@ public class UserController {
 	@Operation(summary = "One user")
 	@ApiResponse(responseCode = "404", description = "user_not_found",
 			content = @Content(schema = @Schema(implementation = ApiError.class)))
+	@RequiresPermission("users.view")
 	@GetMapping("/{id}")
 	public UserResponse get(@AuthenticationPrincipal AuthUser actor, @PathVariable UUID id) {
 		return this.service.get(actor.id(), id);
@@ -110,12 +115,13 @@ public class UserController {
 			content = @Content(schema = @Schema(implementation = ApiError.class)))
 	@ApiResponse(responseCode = "409", description = "email_taken",
 			content = @Content(schema = @Schema(implementation = ApiError.class)))
+	@RequiresPermission("users.invite")
 	@PostMapping("/invitations")
 	public ResponseEntity<UserResponse> invite(@AuthenticationPrincipal AuthUser actor,
 			@Valid @RequestBody InviteRequest body) {
 		return ResponseEntity.status(HttpStatus.CREATED)
 			.body(this.service.invite(actor.id(), body.email(), body.displayName(), body.role(), body.fleetType(),
-					body.twoFactorRequired(), body.passwordResetAllowed(), body.phone()));
+					body.twoFactorRequired(), body.passwordResetAllowed(), body.phone(), body.permissions()));
 	}
 
 	@Operation(summary = "Send the invite again",
@@ -124,6 +130,7 @@ public class UserController {
 	@ApiResponse(responseCode = "204", description = "Sent")
 	@ApiResponse(responseCode = "409", description = "not_pending (already accepted)",
 			content = @Content(schema = @Schema(implementation = ApiError.class)))
+	@RequiresPermission("users.invite")
 	@PostMapping("/{id}/invitation/resend")
 	public ResponseEntity<Void> resendInvite(@AuthenticationPrincipal AuthUser actor, @PathVariable UUID id) {
 		this.service.resendInvite(actor.id(), id);
@@ -135,6 +142,7 @@ public class UserController {
 	@ApiResponse(responseCode = "204", description = "Cancelled")
 	@ApiResponse(responseCode = "409", description = "not_pending (already accepted: disable instead)",
 			content = @Content(schema = @Schema(implementation = ApiError.class)))
+	@RequiresPermission("users.invite")
 	@DeleteMapping("/{id}/invitation")
 	public ResponseEntity<Void> cancelInvite(@AuthenticationPrincipal AuthUser actor, @PathVariable UUID id) {
 		this.service.cancelInvite(actor.id(), id);
@@ -145,12 +153,14 @@ public class UserController {
 			+ "The OWNER can never be disabled; nobody disables themself.")
 	@ApiResponse(responseCode = "403", description = "forbidden",
 			content = @Content(schema = @Schema(implementation = ApiError.class)))
+	@RequiresPermission("users.toggle")
 	@PostMapping("/{id}/disable")
 	public UserResponse disable(@AuthenticationPrincipal AuthUser actor, @PathVariable UUID id) {
 		return this.service.disable(actor.id(), id);
 	}
 
 	@Operation(summary = "Enable a user again")
+	@RequiresPermission("users.toggle")
 	@PostMapping("/{id}/enable")
 	public UserResponse enable(@AuthenticationPrincipal AuthUser actor, @PathVariable UUID id) {
 		return this.service.enable(actor.id(), id);
@@ -160,6 +170,7 @@ public class UserController {
 			description = "Not on the OWNER, never to OWNER. fleetType required for FLEET only. Ends the user's sessions.")
 	@ApiResponse(responseCode = "403", description = "forbidden",
 			content = @Content(schema = @Schema(implementation = ApiError.class)))
+	@RequiresPermission(ownerOnly = true)
 	@PutMapping("/{id}/role")
 	@PreAuthorize("hasRole('OWNER')")
 	public UserResponse changeRole(@AuthenticationPrincipal AuthUser actor, @PathVariable UUID id,
@@ -170,6 +181,7 @@ public class UserController {
 	@Operation(summary = "Require 2FA for a user (OWNER only)",
 			description = "On: the user must set up 2FA at the next login. Off: their 2FA is removed too (app, "
 					+ "backup codes), so they log in with the password only. Works for the OWNER too.")
+	@RequiresPermission(ownerOnly = true)
 	@PutMapping("/{id}/two-factor")
 	@PreAuthorize("hasRole('OWNER')")
 	public UserResponse twoFactorRequired(@AuthenticationPrincipal AuthUser actor, @PathVariable UUID id,
@@ -182,6 +194,7 @@ public class UserController {
 					+ "Their sessions end. Not on the OWNER.")
 	@ApiResponse(responseCode = "403", description = "forbidden",
 			content = @Content(schema = @Schema(implementation = ApiError.class)))
+	@RequiresPermission(ownerOnly = true)
 	@PostMapping("/{id}/two-factor/reset")
 	@PreAuthorize("hasRole('OWNER')")
 	public UserResponse resetTwoFactor(@AuthenticationPrincipal AuthUser actor, @PathVariable UUID id) {
@@ -193,6 +206,7 @@ public class UserController {
 					+ "answer stays the same. Logged in the action log. Not on your own account.")
 	@ApiResponse(responseCode = "403", description = "forbidden (not OWNER, or your own account)",
 			content = @Content(schema = @Schema(implementation = ApiError.class)))
+	@RequiresPermission(ownerOnly = true)
 	@PutMapping("/{id}/password-reset")
 	@PreAuthorize("hasRole('OWNER')")
 	public UserResponse passwordResetAllowed(@AuthenticationPrincipal AuthUser actor, @PathVariable UUID id,
@@ -208,7 +222,7 @@ public class UserController {
 
 	public record InviteRequest(@NotBlank @Email @Size(max = 320) String email,
 			@NotBlank @Size(max = 100) String displayName, @NotNull Role role, FleetType fleetType,
-			Boolean twoFactorRequired, Boolean passwordResetAllowed, String phone) {
+			Boolean twoFactorRequired, Boolean passwordResetAllowed, String phone, List<String> permissions) {
 	}
 
 	public record ChangeRoleRequest(@NotNull Role role, FleetType fleetType) {

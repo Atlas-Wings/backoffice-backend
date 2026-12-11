@@ -39,19 +39,30 @@ public final class PublicFormResponse {
 	 * @param verified always true: the product comes from the back office
 	 * @param priceFrom the Adult price of the cheapest option (the product price, without day changes)
 	 * @param imageUrl the main image (same-site path, public), or null when the product has no image
+	 * @param faqs the product's questions and answers, in order (no ids)
+	 * @param slug the product's website URL name (e.g. valet-eureka)
 	 */
 	public record Product(String ref, String name, boolean verified, Ref category, Ref subCategory, String overview,
 			String currency, BigDecimal priceFrom, List<Option> options, List<PeopleType> peopleTypes,
 			Capacity capacity, List<ProductRequest.Extra> extras, ProductRequest.Payment payment, Pickup pickup,
-			Integer freeCancellationHours, String imageUrl) {
+			Integer freeCancellationHours, String imageUrl, List<ProductRequest.Faq> faqs, String slug) {
 	}
 
 	public record Ref(UUID id, String name) {
 	}
 
-	/** @param prices the product prices; the day price is in GET /api/public/availability */
+	/**
+	 * @param prices the product prices; the day price is in GET /api/public/availability
+	 * @param pickup the option's pickup zones (mode "none" when it has none); the booking sends
+	 * the place id (places) or the point (radius)
+	 * @param capacity the option's people per booking (V33)
+	 * @param guide the option's guide: included, or "Add a guide" for its price per booking (request guide: true)
+	 * @param dropoff the option's drop-off (free)
+	 */
 	public record Option(UUID id, String name, String description, Integer durationMinutes, List<String> startTimes,
-			List<String> included, List<String> notIncluded, List<ProductRequest.OptionPrice> prices) {
+			List<String> included, List<String> notIncluded, List<ProductRequest.OptionPrice> prices,
+			ProductRequest.OptionPickup pickup, Capacity capacity, ProductRequest.OptionGuide guide,
+			ProductRequest.OptionDropoff dropoff) {
 	}
 
 	/** @param countsInSeats false for infants when the form settings say infants don't count */
@@ -71,11 +82,17 @@ public final class PublicFormResponse {
 	}
 
 	/**
-	 * @param status open, closed or full
+	 * @param status open (at least one option is open), full (none open, one full) or closed
 	 * @param priceFrom the day price of priceFrom (null unless open)
-	 * @param prices the day prices: option id → people type → price (null unless open)
+	 * @param prices the day prices of the open options: option id → people type → price (null unless open)
+	 * @param options per option (seats are per option since V34): its status and seats left
 	 */
-	public record Day(LocalDate date, String status, BigDecimal priceFrom, Map<UUID, Map<String, BigDecimal>> prices) {
+	public record Day(LocalDate date, String status, BigDecimal priceFrom, Map<UUID, Map<String, BigDecimal>> prices,
+			Map<UUID, OptionDay> options) {
+	}
+
+	/** @param status open, closed or full; @param seatsLeft 0 unless open */
+	public record OptionDay(String status, int seatsLeft) {
 	}
 
 	/** POST /api/public/requests → 201 */

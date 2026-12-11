@@ -5,6 +5,8 @@ import java.util.UUID;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 
+import ma.atlaswings.backoffice.permission.RequiresPermission;
+
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -13,7 +15,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 @Tag(name = "Configuration")
 @RestController
-@PreAuthorize("hasRole('OWNER')")
+@PreAuthorize("hasAnyRole('OWNER', 'MANAGER')")
 public class TrackingLinkController {
 
 	private final BrandService brands;
@@ -30,6 +32,7 @@ public class TrackingLinkController {
 					+ "&utm_campaign={campaign}&aw_brand={brand ID}. 400 validation_error, invalid_path or "
 					+ "invalid_campaign; 404 brand_not_found or channel_not_found; 409 brand_inactive, "
 					+ "channel_inactive or channel_built_in.")
+	@RequiresPermission("channels.view")
 	@GetMapping("/api/config/tracking-link")
 	@Transactional(readOnly = true)
 	public TrackingLinkResponse link(@RequestParam(required = false) UUID brandId,

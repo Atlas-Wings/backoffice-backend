@@ -177,7 +177,8 @@ class ProductsIntegrationTests extends IntegrationTestBase {
 		JsonNode row = ok(client.get("/api/products")).get("items").get(0);
 		assertThat(row.get("priceFrom").decimalValue()).isEqualByComparingTo("20");
 		assertThat(row.get("priceFromOldPrice").decimalValue()).isEqualByComparingTo("24");
-		assertThat(row.get("seatsPerDay").asInt()).isEqualTo(30);
+		// Seats per option (V33): the list shows both options together (2 x 30).
+		assertThat(row.get("seatsPerDay").asInt()).isEqualTo(60);
 		assertThat(row.get("pickupAvailable").asBoolean()).isTrue();
 		assertThat(product.get("currency").asString()).isEqualTo("EUR");
 		assertThat(product.get("freeCancellationHours").asInt()).isEqualTo(24);
@@ -269,7 +270,7 @@ class ProductsIntegrationTests extends IntegrationTestBase {
 				"options[1].startTimes: 1 to 48 times", "options[1].prices: a price for Adult is required",
 				"freeCancellationHours: null (none), 24, 48 or 72", "capacity.maxPeople: at least minPeople",
 				"capacity.seatsPerDay: at least minPeople", "payment.depositValue: 1 to 100 (%)",
-				"extras[0].pricing: a guide is always perGroup",
+				"extras[0].type: meal or other (the guide is set per option)",
 				"extras[1].peopleTypePrices: one price for every enabled people type",
 				"extras[2].price: 0 to 1000000 EUR");
 		assertError(client.post("/api/products", "{\"name\":\"Ourika\",\"categoryId\":\"" + tours + "\"}"), 400,
@@ -528,8 +529,9 @@ class ProductsIntegrationTests extends IntegrationTestBase {
 		assertThat(month.get("days").get(1).get("custom").asBoolean()).isFalse();
 		assertThat(month.get("days").get(1).get("seatsLimit").asInt()).isEqualTo(30);
 		assertThat(month.get("days").get(14).get("price").decimalValue()).isEqualByComparingTo("24");
+		// One row per option (V34): no optionIds = both options.
 		assertThat(this.jdbc.queryForObject("SELECT count(*) FROM product_day_overrides WHERE product_id = ?::uuid",
-				Integer.class, id)).isEqualTo(3);
+				Integer.class, id)).isEqualTo(6);
 
 		// A day made plain again has no row; a call that changes nothing is not logged.
 		String d4 = today.plusDays(25).toString();
@@ -538,8 +540,9 @@ class ProductsIntegrationTests extends IntegrationTestBase {
 		assertThat(plain.get("custom").asBoolean()).isFalse();
 		ok(client.put(days, "{\"dates\":[\"" + d1 + "\"],\"active\":false}"));
 		ok(client.put(days, "{\"dates\":[\"" + d3 + "\"],\"price\":{\"direction\":\"raise\",\"type\":\"percent\",\"value\":20.00}}"));
+		// One row per option (V34): no optionIds = both options.
 		assertThat(this.jdbc.queryForObject("SELECT count(*) FROM product_day_overrides WHERE product_id = ?::uuid",
-				Integer.class, id)).isEqualTo(3);
+				Integer.class, id)).isEqualTo(6);
 
 		// Rules.
 		assertError(client.put(days, "{\"dates\":[\"" + d1 + "\"]}"), 400, "invalid_day_change");
@@ -639,7 +642,7 @@ class ProductsIntegrationTests extends IntegrationTestBase {
 				 "pickup":{"available":true,"note":"We pick you up at your hotel"},
 				 "capacity":{"minPeople":1,"maxPeople":16,"seatsPerDay":30},
 				 "payment":{"depositType":"percent","depositValue":30,"allowFullPayment":true},
-				 "extras":[{"name":"Guide","type":"guide","pricing":"perGroup","price":30},
+				 "extras":[{"name":"Guide","type":"other","pricing":"perGroup","price":30},
 				           {"name":"Lunch","type":"meal","pricing":"perPerson","peopleTypePrices":[
 				             {"peopleType":"adult","price":12},{"peopleType":"child","price":6}]},
 				           {"name":"Quad ride","type":"other","pricing":"perPerson","price":25}]}"""

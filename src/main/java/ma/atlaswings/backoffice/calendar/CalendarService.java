@@ -149,31 +149,38 @@ public class CalendarService {
 				});
 		Set<UUID> subtree = (f.categoryId() != null) ? below(f.categoryId(), parents) : null;
 
-		// The products in the filters (seats, busiest, full).
+		// The products in the filters, one entry per option (seats, busiest, full: per option, V34).
 		Map<UUID, Product> products = new LinkedHashMap<>();
-		this.jdbc.query("SELECT id, name, active, category_id, seats_per_day FROM products ORDER BY lower(name), id",
-				(rs) -> {
-					UUID id = rs.getObject("id", UUID.class);
-					UUID category = rs.getObject("category_id", UUID.class);
-					if ((f.productId() == null || f.productId().equals(id))
-							&& (subtree == null || subtree.contains(category))) {
-						products.put(id, new Product(id, rs.getString("name"), rs.getBoolean("active"), category,
-								rs.getInt("seats_per_day")));
-					}
-				});
+		List<ProductOption> options = new ArrayList<>();
+		this.jdbc.query("""
+				SELECT p.id, p.name, p.active, p.category_id, p.seats_per_day, o ->> 'id' AS option_id,
+				       o ->> 'name' AS option_name, (o -> 'capacity' ->> 'seatsPerDay')::int AS option_seats
+				FROM products p CROSS JOIN LATERAL jsonb_array_elements(p.options) WITH ORDINALITY AS t(o, n)
+				ORDER BY lower(p.name), p.id, t.n""", (rs) -> {
+			UUID id = rs.getObject("id", UUID.class);
+			UUID category = rs.getObject("category_id", UUID.class);
+			if ((f.productId() == null || f.productId().equals(id)) && (subtree == null || subtree.contains(category))
+					&& rs.getString("option_id") != null) {
+				Product product = products.computeIfAbsent(id,
+						(key) -> new Product(id, string(rs, "name"), bool(rs, "active"), category));
+				Integer seats = rs.getObject("option_seats", Integer.class);
+				options.add(new ProductOption(product, UUID.fromString(rs.getString("option_id")),
+						rs.getString("option_name"), (seats != null) ? seats : rs.getInt("seats_per_day")));
+			}
+		});
 		Map<String, int[]> overrides = new HashMap<>();
 		this.jdbc.query("""
-				SELECT product_id, day, active, seats_limit FROM product_day_overrides WHERE day BETWEEN ? AND ?""",
-				(rs) -> {
-					Integer limit = rs.getObject("seats_limit", Integer.class);
-					overrides.put(key(rs.getObject("product_id", UUID.class), rs.getDate("day").toLocalDate()),
-							new int[] { rs.getBoolean("active") ? 1 : 0, (limit != null) ? limit : -1 });
-				}, Date.valueOf(from), Date.valueOf(to));
+				SELECT product_id, option_id, day, active, seats_limit FROM product_day_overrides
+				WHERE day BETWEEN ? AND ?""", (rs) -> {
+			Integer limit = rs.getObject("seats_limit", Integer.class);
+			overrides.put(key(rs.getObject("option_id", UUID.class), rs.getDate("day").toLocalDate()),
+					new int[] { rs.getBoolean("active") ? 1 : 0, (limit != null) ? limit : -1 });
+		}, Date.valueOf(from), Date.valueOf(to));
 		Map<String, Integer> taken = new HashMap<>();
 		this.jdbc.query("""
-				SELECT product_id, trip_date, sum(seats) AS s FROM bookings
-				WHERE trip_date BETWEEN ? AND ? AND status <> 'CANCELLED' GROUP BY product_id, trip_date""", (rs) -> {
-			taken.put(key(rs.getObject("product_id", UUID.class), rs.getDate("trip_date").toLocalDate()),
+				SELECT option_id, trip_date, sum(seats) AS s FROM bookings
+				WHERE trip_date BETWEEN ? AND ? AND status <> 'CANCELLED' GROUP BY option_id, trip_date""", (rs) -> {
+			taken.put(key(rs.getObject("option_id", UUID.class), rs.getDate("trip_date").toLocalDate()),
 					rs.getInt("s"));
 		}, Date.valueOf(from), Date.valueOf(to));
 
@@ -239,10 +246,11 @@ public class CalendarService {
 			Busiest busiest = null;
 			int full = 0;
 			List<ProductSeats> seats = new ArrayList<>();
-			for (Product product : products.values()) {
-				int[] override = overrides.get(key(product.id(), day));
-				int limit = (override != null && override[1] > 0) ? override[1] : product.seatsPerDay();
-				int seatsTaken = taken.getOrDefault(key(product.id(), day), 0);
+			for (ProductOption option : options) {
+				Product product = option.product();
+				int[] override = overrides.get(key(option.id(), day));
+				int limit = (override != null && override[1] > 0) ? override[1] : option.seatsPerDay();
+				int seatsTaken = taken.getOrDefault(key(option.id(), day), 0);
 				Set<UUID> productCategories = above(product.categoryId(), parents);
 				boolean stopped = onDay.stream()
 					.anyMatch((rule) -> "STOP".equals(rule.kind()) && hitsProduct(rule, product.id(), productCategories));
@@ -256,11 +264,13 @@ public class CalendarService {
 						.divide(BigDecimal.valueOf(limit), 2, RoundingMode.HALF_UP)
 						.doubleValue();
 					if (busiest == null || ratio > busiest.ratio()) {
-						busiest = new Busiest(product.id(), product.name(), seatsTaken, limit, ratio);
+						busiest = new Busiest(product.id(), product.name(), option.id(), option.name(), seatsTaken, limit,
+								ratio);
 					}
 				}
 				if (seatsTaken > 0 || product.id().equals(f.productId())) {
-					seats.add(new ProductSeats(product.id(), product.name(), seatsTaken, limit, isFull, open));
+					seats.add(new ProductSeats(product.id(), product.name(), option.id(), option.name(), seatsTaken, limit,
+							isFull, open));
 				}
 			}
 			List<CalendarRules.Rule> scoped = onDay.stream()
@@ -643,7 +653,29 @@ public class CalendarService {
 			String status) {
 	}
 
-	private record Product(UUID id, String name, boolean active, UUID categoryId, int seatsPerDay) {
+	private record Product(UUID id, String name, boolean active, UUID categoryId) {
+	}
+
+	/** One option of a product, with its seats per day. */
+	private record ProductOption(Product product, UUID id, String name, int seatsPerDay) {
+	}
+
+	private static String string(java.sql.ResultSet rs, String column) {
+		try {
+			return rs.getString(column);
+		}
+		catch (java.sql.SQLException ex) {
+			throw new IllegalStateException(ex);
+		}
+	}
+
+	private static boolean bool(java.sql.ResultSet rs, String column) {
+		try {
+			return rs.getBoolean(column);
+		}
+		catch (java.sql.SQLException ex) {
+			throw new IllegalStateException(ex);
+		}
 	}
 
 	private record Checked(String kind, String scope, UUID scopeId, LocalDate from, LocalDate to,

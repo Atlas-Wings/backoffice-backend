@@ -6,6 +6,7 @@ import java.util.UUID;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 
+import ma.atlaswings.backoffice.permission.RequiresPermission;
 import ma.atlaswings.backoffice.auth.AuthUser;
 
 import org.springframework.http.HttpStatus;
@@ -24,7 +25,7 @@ import org.springframework.web.bind.annotation.RestController;
 @Tag(name = "Configuration")
 @RestController
 @RequestMapping("/api/config/channels")
-@PreAuthorize("hasRole('OWNER')")
+@PreAuthorize("hasAnyRole('OWNER', 'MANAGER')")
 public class ChannelController {
 
 	private final ChannelService service;
@@ -37,6 +38,7 @@ public class ChannelController {
 	}
 
 	@Operation(summary = "All channels", description = "Direct and SEO first, then by name.")
+	@RequiresPermission("channels.view")
 	@GetMapping
 	public List<ChannelResponse> list() {
 		return this.service.list();
@@ -46,6 +48,7 @@ public class ChannelController {
 			description = "from and to: days YYYY-MM-DD (Africa/Casablanca), both included, at most 366 days. "
 					+ "Series: one point per day, or per week (Monday start) when the range is over 90 days. "
 					+ "Optional brandId. 400 invalid_range.")
+	@RequiresPermission("channels.view")
 	@GetMapping("/stats")
 	public ChannelStatsResponse stats(@RequestParam(required = false) String from,
 			@RequestParam(required = false) String to, @RequestParam(required = false) UUID brandId) {
@@ -53,6 +56,7 @@ public class ChannelController {
 	}
 
 	@Operation(summary = "One channel")
+	@RequiresPermission("channels.view")
 	@GetMapping("/{id}")
 	public ChannelResponse get(@PathVariable UUID id) {
 		return this.service.get(id);
@@ -60,6 +64,7 @@ public class ChannelController {
 
 	@Operation(summary = "New channel", description = "400 validation_error or invalid_channel_code, "
 			+ "409 channel_name_taken or channel_code_taken.")
+	@RequiresPermission("channels.create")
 	@PostMapping
 	@ResponseStatus(HttpStatus.CREATED)
 	public ChannelResponse create(@AuthenticationPrincipal AuthUser actor, @RequestBody ChannelRequest body) {
@@ -67,6 +72,7 @@ public class ChannelController {
 	}
 
 	@Operation(summary = "Edit a channel", description = "409 channel_built_in for Direct and SEO.")
+	@RequiresPermission("channels.edit")
 	@PutMapping("/{id}")
 	public ChannelResponse update(@AuthenticationPrincipal AuthUser actor, @PathVariable UUID id,
 			@RequestBody ChannelRequest body) {
@@ -74,6 +80,7 @@ public class ChannelController {
 	}
 
 	@Operation(summary = "Activate a channel", description = "409 channel_built_in for Direct and SEO.")
+	@RequiresPermission("channels.edit")
 	@PostMapping("/{id}/activate")
 	public ChannelResponse activate(@AuthenticationPrincipal AuthUser actor, @PathVariable UUID id) {
 		return this.service.setActive(actor.id(), id, true);
@@ -82,6 +89,7 @@ public class ChannelController {
 	@Operation(summary = "Deactivate a channel", description = "No new links; old requests keep it. "
 			+ "409 channel_built_in for Direct and SEO. Channels are never deleted (owner decision): "
 			+ "DELETE answers 405.")
+	@RequiresPermission("channels.edit")
 	@PostMapping("/{id}/deactivate")
 	public ChannelResponse deactivate(@AuthenticationPrincipal AuthUser actor, @PathVariable UUID id) {
 		return this.service.setActive(actor.id(), id, false);

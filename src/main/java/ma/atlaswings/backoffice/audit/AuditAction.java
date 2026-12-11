@@ -39,6 +39,8 @@ public enum AuditAction {
 	USER_DISABLED(AuditCategory.USERS),
 	USER_ENABLED(AuditCategory.USERS),
 	ROLE_CHANGED(AuditCategory.USERS),
+	/** A manager's permission keys changed (also on invite): new = {permissions, added, removed}. */
+	PERMISSIONS_CHANGED(AuditCategory.USERS),
 	/** The OWNER turned "2FA required" on or off for a user. */
 	TWO_FACTOR_REQUIRED_CHANGED(AuditCategory.USERS),
 	/** The OWNER removed a user's 2FA. */
@@ -69,6 +71,18 @@ public enum AuditAction {
 	CHANNEL_ACTIVATED(AuditCategory.CONFIG),
 	CHANNEL_DEACTIVATED(AuditCategory.CONFIG),
 	FORM_SETTINGS_CHANGED(AuditCategory.CONFIG),
+	// Legal pages (target LEGAL_PAGE): title, slug, brand, active; contentChanged on edits.
+	LEGAL_PAGE_CREATED(AuditCategory.CONFIG),
+	LEGAL_PAGE_UPDATED(AuditCategory.CONFIG),
+	LEGAL_PAGE_DELETED(AuditCategory.CONFIG),
+	/** The list switch (PATCH /active): {active} old and new. */
+	LEGAL_PAGE_ACTIVATED(AuditCategory.CONFIG),
+	LEGAL_PAGE_DEACTIVATED(AuditCategory.CONFIG),
+	// Workspace settings (owner only), target WORKSPACE.
+	FAVICON_CHANGED(AuditCategory.CONFIG),
+	FAVICON_REMOVED(AuditCategory.CONFIG),
+	/** The workspace appearance (Settings › General), old and new values. */
+	APPEARANCE_CHANGED(AuditCategory.CONFIG),
 	VEHICLE_CLASS_CREATED(AuditCategory.CONFIG),
 	VEHICLE_CLASS_UPDATED(AuditCategory.CONFIG),
 	VEHICLE_CLASS_ACTIVATED(AuditCategory.CONFIG),
@@ -82,6 +96,14 @@ public enum AuditAction {
 	PRODUCT_DEACTIVATED(AuditCategory.PRODUCTS),
 	/** Only a product with no requests (PRD-09); {@code oldValue} keeps what it was. */
 	PRODUCT_DELETED(AuditCategory.PRODUCTS),
+	/** A product's labels changed: new = {added: [names], removed: [names]}. */
+	PRODUCT_LABELS_CHANGED(AuditCategory.PRODUCTS),
+	// Labels (target LABEL).
+	LABEL_CREATED(AuditCategory.PRODUCTS),
+	LABEL_UPDATED(AuditCategory.PRODUCTS),
+	LABEL_ACTIVATED(AuditCategory.PRODUCTS),
+	LABEL_DEACTIVATED(AuditCategory.PRODUCTS),
+	LABEL_DELETED(AuditCategory.PRODUCTS),
 	PRODUCT_IMAGE_ADDED(AuditCategory.PRODUCTS),
 	PRODUCT_IMAGE_REMOVED(AuditCategory.PRODUCTS),
 	PRODUCT_IMAGES_REORDERED(AuditCategory.PRODUCTS),

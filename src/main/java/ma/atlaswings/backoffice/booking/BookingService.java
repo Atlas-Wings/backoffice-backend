@@ -36,6 +36,7 @@ import ma.atlaswings.backoffice.booking.BookingResponse.CancelInfo;
 import ma.atlaswings.backoffice.booking.BookingResponse.Customer;
 import ma.atlaswings.backoffice.booking.BookingResponse.FleetMember;
 import ma.atlaswings.backoffice.booking.BookingResponse.FleetRef;
+import ma.atlaswings.backoffice.booking.BookingResponse.GuideCopy;
 import ma.atlaswings.backoffice.booking.BookingResponse.HistoryEntry;
 import ma.atlaswings.backoffice.booking.BookingResponse.PeopleCount;
 import ma.atlaswings.backoffice.booking.BookingResponse.Previous;
@@ -52,11 +53,15 @@ import ma.atlaswings.backoffice.common.ApiException;
 import ma.atlaswings.backoffice.common.Emails;
 import ma.atlaswings.backoffice.common.PhoneNumbers;
 import ma.atlaswings.backoffice.configuration.FormSettingsService;
+import ma.atlaswings.backoffice.product.OptionDefaults;
+import ma.atlaswings.backoffice.product.PickupZones;
 import ma.atlaswings.backoffice.product.ProductCalendarService;
 import ma.atlaswings.backoffice.product.ProductCalendarService.ProductDay;
 import ma.atlaswings.backoffice.product.ProductRequest;
 import ma.atlaswings.backoffice.product.ProductRequest.Extra;
 import ma.atlaswings.backoffice.product.ProductRequest.Option;
+import ma.atlaswings.backoffice.product.ProductRequest.OptionGuide;
+import ma.atlaswings.backoffice.product.ProductRequest.OptionPickup;
 import ma.atlaswings.backoffice.product.ProductRequest.Payment;
 import ma.atlaswings.backoffice.product.ProductRequest.PeopleType;
 import tools.jackson.core.type.TypeReference;
@@ -103,6 +108,12 @@ public class BookingService {
 	private static final Map<String, String> SORTS = Map.of("-createdAt", "b.created_at DESC, b.id", "createdAt",
 			"b.created_at ASC, b.id", "tripDate", "b.trip_date ASC, b.start_time ASC, b.id", "-tripDate",
 			"b.trip_date DESC, b.start_time DESC, b.id");
+
+	private static final Map<String, String> GUIDE_LABELS = Map.of("driver", "Driver guide", "local", "Local guide",
+			"certified", "Certified guide", "cookingInstructor", "Cooking instructor");
+
+	/** The reason when the pickup point is outside every zone of the option. */
+	public static final String PICKUP_OUT_OF_ZONE = "pickup: outside every pickup zone";
 
 	private static final TypeReference<List<PeopleLine>> PEOPLE = new TypeReference<>() {
 	};
@@ -332,7 +343,8 @@ public class BookingService {
 		}
 		Price price = (d.people != null)
 				? new Price(d.people, d.extras, d.total, d.depositDue, BigDecimal.ZERO.setScale(2), d.total,
-						d.paymentRule)
+						d.paymentRule, (d.pickupZone != null) ? d.pickupZone.price() : null,
+						(d.guide != null) ? d.guide.price() : null)
 				: null;
 		return new Quote(problems.isEmpty(), problems, d.warnings, price, d.seats,
 				(d.day != null) ? new SeatsThatDay(d.taken, d.day.seatsLimit()) : null,
@@ -353,13 +365,14 @@ public class BookingService {
 				INSERT INTO bookings (id, reference, product_id, option_id, option_name, trip_date, start_time, status,
 				       payment_status, people, people_count, seats, extras, payment_rule, total, deposit_due, amount_paid,
 				       pickup_address, flight, customer_name, customer_phone, customer_email, source, brand_id,
-				       channel_id, internal_note, seen_at, created_at, created_by, updated_at, updated_by)
+				       channel_id, internal_note, seen_at, created_at, created_by, updated_at, updated_by, pickup_zone,
+				       guide, dropoff)
 				VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'UNPAID', ?::jsonb, ?, ?, ?::jsonb, ?::jsonb, ?, ?, 0, ?, ?, ?, ?, ?,
-				        'MANUAL', ?, ?, ?, ?, ?, ?, ?, ?)""", id, newReference(), d.productId, d.option.id(),
+				        'MANUAL', ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?::jsonb)""", id, newReference(), d.productId, d.option.id(),
 				d.option.name(), Date.valueOf(d.tripDate), d.startTime, d.status, write(d.people), d.peopleCount,
 				d.seats, write(d.extras), write(d.paymentRule), d.total, d.depositDue, d.pickupAddress, d.flight,
 				d.customerName, d.customerPhone, d.customerEmail, d.brandId, d.channelId, d.internalNote, now, now,
-				actorId, now, actorId);
+				actorId, now, actorId, zoneJson(d.pickupZone), json(d.guide), json(d.dropoff));
 		Stored created = load(id);
 		this.auditLog.record(AuditAction.BOOKING_CREATED, actorId, TARGET, id, null, view(created));
 		return details(created);
@@ -378,10 +391,14 @@ public class BookingService {
 	public FormOutcome createFromForm(BookingInput in, Map<String, Object> formDetails) {
 		BookingInput request = new BookingInput(in.productId(), in.optionId(), in.tripDate(), in.startTime(),
 				in.people(), in.extras(), in.pickupAddress(), in.flight(), in.customer(), in.brandId(), in.channelId(),
-				"NEW", null);
+				"NEW", null, in.pickup(), in.guide());
 		Draft d = build(request, null, false);
 		if (d.day != null && d.day.brandStopped()) {
 			d.reasons.add("tripDate: this day is stopped");
+		}
+		// The form must send the pickup point when the option has pickup zones (contract).
+		if (d.option != null && PickupZones.offered(d.option.pickup()) && in.pickup() == null) {
+			d.reasons.add("pickup: required");
 		}
 		if (!d.reasons.isEmpty() || d.seatProblem != null) {
 			return new FormOutcome(null, List.copyOf(d.reasons), d.seatProblem != null,
@@ -394,12 +411,13 @@ public class BookingService {
 				INSERT INTO bookings (id, reference, product_id, option_id, option_name, trip_date, start_time, status,
 				       payment_status, people, people_count, seats, extras, payment_rule, total, deposit_due, amount_paid,
 				       pickup_address, flight, customer_name, customer_phone, customer_email, source, brand_id,
-				       channel_id, form_details, created_at, updated_at)
+				       channel_id, form_details, created_at, updated_at, pickup_zone, guide, dropoff)
 				VALUES (?, ?, ?, ?, ?, ?, ?, 'NEW', 'UNPAID', ?::jsonb, ?, ?, ?::jsonb, ?::jsonb, ?, ?, 0, ?, ?, ?, ?, ?,
-				        'FORM', ?, ?, ?::jsonb, ?, ?)""", id, reference, d.productId, d.option.id(), d.option.name(),
+				        'FORM', ?, ?, ?::jsonb, ?, ?, ?::jsonb, ?::jsonb, ?::jsonb)""", id, reference, d.productId, d.option.id(), d.option.name(),
 				Date.valueOf(d.tripDate), d.startTime, write(d.people), d.peopleCount, d.seats, write(d.extras),
 				write(d.paymentRule), d.total, d.depositDue, d.pickupAddress, d.flight, d.customerName, d.customerPhone,
-				d.customerEmail, d.brandId, d.channelId, write(formDetails), now, now);
+				d.customerEmail, d.brandId, d.channelId, write(formDetails), now, now, zoneJson(d.pickupZone),
+				json(d.guide), json(d.dropoff));
 		this.auditLog.record(AuditAction.BOOKING_CREATED, null, TARGET, id, null, view(load(id)));
 		return new FormOutcome(reference, List.of(), false, 0);
 	}
@@ -431,11 +449,11 @@ public class BookingService {
 				       people = ?::jsonb, people_count = ?, seats = ?, extras = ?::jsonb, payment_rule = ?::jsonb,
 				       total = ?, deposit_due = ?, amount_paid = least(amount_paid, ?), pickup_address = ?, flight = ?,
 				       customer_name = ?, customer_phone = ?, customer_email = ?, brand_id = ?, channel_id = ?,
-				       internal_note = ?
+				       internal_note = ?, pickup_zone = ?::jsonb, guide = ?::jsonb, dropoff = ?::jsonb
 				WHERE id = ?""", d.productId, d.option.id(), d.option.name(), Date.valueOf(d.tripDate), d.startTime,
 				write(d.people), d.peopleCount, d.seats, write(d.extras), write(d.paymentRule), d.total, d.depositDue,
 				d.total, d.pickupAddress, d.flight, d.customerName, d.customerPhone, d.customerEmail, d.brandId,
-				d.channelId, d.internalNote, id);
+				d.channelId, d.internalNote, zoneJson(d.pickupZone), json(d.guide), json(d.dropoff), id);
 		return logChange(actorId, AuditAction.BOOKING_UPDATED, before);
 	}
 
@@ -743,7 +761,7 @@ public class BookingService {
 		if (!quote) {
 			this.calendar.lockProduct(in.productId());
 		}
-		ProductDay day = this.calendar.productDay(in.productId(), date, in.brandId());
+		ProductDay day = this.calendar.productDay(in.productId(), in.optionId(), date, in.brandId());
 		ProductRequest product = day.product();
 		d.day = day;
 		if (day.brandStopped()) {
@@ -842,8 +860,15 @@ public class BookingService {
 			}
 		}
 		boolean pickup = product.pickup() != null && Boolean.TRUE.equals(product.pickup().available());
-		if (!pickup) {
+		boolean zoned = option != null && PickupZones.offered(option.pickup());
+		if (!pickup && !zoned) {
 			d.pickupAddress = null;
+		}
+		if (zoned) {
+			pickupZone(in.pickup(), option, existing, d);
+		}
+		if (option != null) {
+			guideAndDropoff(in.guide(), option, existing, d);
 		}
 		if (!d.reasons.isEmpty() || option == null) {
 			return d;
@@ -859,28 +884,146 @@ public class BookingService {
 		d.paymentRule = (existing == null || tripChanged || extrasChanged) ? product.payment()
 				: existing.paymentRule();
 		d.total = BookingPricing.total(d.people, d.extras);
+		if (d.pickupZone != null) {
+			d.total = d.total.add(d.pickupZone.price());
+		}
+		if (d.guide != null && d.guide.price() != null) {
+			d.total = d.total.add(d.guide.price());
+		}
 		d.depositDue = BookingPricing.depositDue(d.paymentRule, d.total);
 		d.peopleCount = peopleCount;
 		d.seats = BookingPricing.seats(d.people, this.formSettings.current().tickets().infantsCountTowardMax());
-		if (d.seats < product.capacity().minPeople()) {
-			d.reasons.add("people: at least " + product.capacity().minPeople() + " people");
+		// People per booking and seats: the option's (V33, V34).
+		ProductRequest.Capacity capacity = OptionDefaults.capacity(product, option);
+		if (d.seats < capacity.minPeople()) {
+			d.reasons.add("people: at least " + capacity.minPeople() + " people");
 		}
-		if (d.seats > product.capacity().maxPeople()) {
-			d.reasons.add("people: at most " + product.capacity().maxPeople() + " people");
+		if (d.seats > capacity.maxPeople()) {
+			d.reasons.add("people: at most " + capacity.maxPeople() + " people");
 		}
 
-		// Seats (PRD-36): the other bookings of the day + this one ≤ the seats limit of the day.
+		// Seats (PRD-36): the other bookings of the option that day + this one ≤ its seats limit of the day.
 		Long taken = this.jdbc.queryForObject("""
-				SELECT coalesce(sum(seats), 0) FROM bookings WHERE product_id = ? AND trip_date = ?
-				AND status <> 'CANCELLED' AND id <> ?""", Long.class, d.productId, Date.valueOf(date),
+				SELECT coalesce(sum(seats), 0) FROM bookings WHERE product_id = ? AND option_id = ? AND trip_date = ?
+				AND status <> 'CANCELLED' AND id <> ?""", Long.class, d.productId, option.id(), Date.valueOf(date),
 				(existing != null) ? existing.id() : new UUID(0, 0));
 		d.taken = (taken != null) ? taken.intValue() : 0;
-		boolean seatsMatter = existing == null || dateChanged || d.seats > existing.seats();
+		boolean seatsMatter = existing == null || dateChanged || !existing.optionId().equals(option.id())
+				|| d.seats > existing.seats();
 		if (seatsMatter && d.taken + d.seats > day.seatsLimit()) {
 			int left = Math.max(0, day.seatsLimit() - d.taken);
 			d.seatProblem = left + " seats left on " + date;
 		}
 		return d;
+	}
+
+	/**
+	 * The pickup zone of an option with zones (pickup zones contract). A point sent: checked again
+	 * here (places: the place must exist; radius: haversine from the center, first ring that
+	 * reaches it). None sent on an edit of the same option: the stored zone stays (a snapshot).
+	 */
+	private void pickupZone(BookingInput.PickupPoint point, Option option, Stored existing, Draft d) {
+		OptionPickup zones = PickupZones.of(option.pickup());
+		if (point == null) {
+			if (existing != null && option.id().equals(existing.optionId())) {
+				d.pickupZone = existing.pickupZone();
+			}
+			return;
+		}
+		if (d.pickupAddress == null) {
+			d.pickupAddress = text(point.address(), "pickup.address", 200, d.reasons);
+		}
+		boolean pointSent = point.lat() != null || point.lng() != null;
+		if (pointSent && !PickupZones.validPoint(point.lat(), point.lng())) {
+			d.reasons.add("pickup: lat -90 to 90 and lng -180 to 180");
+			return;
+		}
+		if (PickupZones.PLACES.equals(zones.mode())) {
+			if (point.placeId() == null) {
+				d.reasons.add("pickup.placeId: required");
+				return;
+			}
+			if (zones.places().stream().noneMatch((place) -> point.placeId().equals(place.id()))) {
+				d.reasons.add("pickup.placeId: not a pickup place of this option");
+				return;
+			}
+		}
+		else if (!pointSent) {
+			d.reasons.add("pickup: lat and lng required");
+			return;
+		}
+		PickupZones.Zone zone = PickupZones.match(zones, point.placeId(), point.lat(), point.lng());
+		if (zone == null) {
+			d.reasons.add(PICKUP_OUT_OF_ZONE);
+			return;
+		}
+		d.pickupZone = zone;
+	}
+
+	/**
+	 * The guide and drop-off copies (V35). Guide: an included one is always copied; one not included
+	 * only when the customer adds it (guide: true), with its price per booking. On an edit of the same
+	 * option, left out = the stored copies stay (snapshots).
+	 */
+	private void guideAndDropoff(Boolean want, Option option, Stored existing, Draft d) {
+		boolean sameOption = existing != null && option.id().equals(existing.optionId());
+		OptionGuide guide = OptionDefaults.guide(option.guide());
+		boolean provided = Boolean.TRUE.equals(guide.provided());
+		if (Boolean.TRUE.equals(want) && !provided) {
+			d.reasons.add("guide: this option has no guide");
+		}
+		else if (want == null && sameOption) {
+			d.guide = existing.guide();
+		}
+		else if (provided && (Boolean.TRUE.equals(guide.included()) || Boolean.TRUE.equals(want))) {
+			boolean included = Boolean.TRUE.equals(guide.included());
+			d.guide = new GuideCopy(guide.type(), guide.languages(), guide.otherLanguage(), included,
+					included ? null : ((guide.price() != null) ? guide.price() : BigDecimal.ZERO)
+						.setScale(2, RoundingMode.HALF_UP));
+		}
+		if (sameOption) {
+			d.dropoff = existing.dropoff();
+		}
+		else {
+			ProductRequest.OptionDropoff dropoff = OptionDefaults.dropoff(option.dropoff());
+			d.dropoff = "none".equals(dropoff.mode()) ? null : dropoff;
+		}
+	}
+
+	/** "Local guide (en, fr), 30.00 EUR" or "... included". */
+	static String guideText(GuideCopy guide) {
+		String languages = String.join(", ",
+				(guide.languages() != null) ? guide.languages() : List.<String>of());
+		if (guide.otherLanguage() != null) {
+			languages = languages.replace("other", guide.otherLanguage());
+		}
+		String what = (guide.type() != null) ? GUIDE_LABELS.getOrDefault(guide.type(), guide.type()) : "Guide";
+		return what + (languages.isEmpty() ? "" : " (" + languages + ")")
+				+ (guide.included() ? ", included" : ", " + guide.price().toPlainString() + " " + CURRENCY);
+	}
+
+	/** "Same as pickup", the place name, or the address. */
+	static String dropoffText(ProductRequest.OptionDropoff dropoff) {
+		if ("samePickup".equals(dropoff.mode())) {
+			return "Same as pickup";
+		}
+		return (dropoff.place() != null) ? dropoff.place().name() : dropoff.address();
+	}
+
+	private String json(Object value) {
+		return (value != null) ? write(value) : null;
+	}
+
+	private String zoneJson(PickupZones.Zone zone) {
+		return (zone != null) ? write(zone) : null;
+	}
+
+	/** "Marrakech Medina", or "within 8.0 km"; with the price when not free. */
+	static String zoneText(PickupZones.Zone zone) {
+		String where = PickupZones.PLACES.equals(zone.mode()) ? zone.zone()
+				: "within " + zone.ringKm().toPlainString() + " km";
+		return (zone.price() != null && zone.price().signum() > 0)
+				? where + " (" + zone.price().toPlainString() + " " + CURRENCY + ")" : where + " (free)";
 	}
 
 	private void customer(BookingInput.Customer customer, Draft d) {
@@ -975,6 +1118,9 @@ public class BookingService {
 		view.put("customerPhone", s.customerPhone());
 		view.put("customerEmail", s.customerEmail());
 		view.put("pickupAddress", s.pickupAddress());
+		view.put("pickupZone", (s.pickupZone() != null) ? zoneText(s.pickupZone()) : null);
+		view.put("guide", (s.guide() != null) ? guideText(s.guide()) : null);
+		view.put("dropoff", (s.dropoff() != null) ? dropoffText(s.dropoff()) : null);
 		view.put("flight", s.flight());
 		view.put("brand", s.brandName());
 		view.put("channel", s.channelName());
@@ -1056,9 +1202,9 @@ public class BookingService {
 	private Booking details(Stored s) {
 		LocalDate today = today();
 		Long taken = this.jdbc.queryForObject("""
-				SELECT coalesce(sum(seats), 0) FROM bookings WHERE product_id = ? AND trip_date = ?
-				AND status <> 'CANCELLED'""", Long.class, s.productId(), Date.valueOf(s.tripDate()));
-		ProductDay day = this.calendar.productDay(s.productId(), s.tripDate(), s.brandId());
+				SELECT coalesce(sum(seats), 0) FROM bookings WHERE product_id = ? AND option_id = ? AND trip_date = ?
+				AND status <> 'CANCELLED'""", Long.class, s.productId(), s.optionId(), Date.valueOf(s.tripDate()));
+		ProductDay day = this.calendar.productDay(s.productId(), s.optionId(), s.tripDate(), s.brandId());
 		List<String> path = this.jdbc.queryForList("""
 				WITH RECURSIVE path AS (SELECT id, parent_id, name, 0 AS depth FROM categories WHERE id = ?
 				  UNION ALL SELECT c.id, c.parent_id, c.name, path.depth + 1 FROM categories c
@@ -1081,7 +1227,7 @@ public class BookingService {
 				s.seenAt() != null, locked(s, today), s.lockedAt(), toCheck(s, today), s.updatedAt(),
 				ref(s.updatedBy(), s.updatedByName()), cardText(s),
 				(day.brandStopped() && !"CANCELLED".equals(s.status())) ? List.of("brand_stopped") : List.of(),
-				s.formDetails(), history(s.id()));
+				s.formDetails(), history(s.id()), s.pickupZone(), s.guide(), s.dropoff());
 	}
 
 	private Trip trip(Stored s) {
@@ -1093,7 +1239,9 @@ public class BookingService {
 
 	private static Price price(Stored s) {
 		return new Price(s.people(), s.extras(), s.total(), s.depositDue(), s.amountPaid(),
-				s.total().subtract(s.amountPaid()), s.paymentRule());
+				s.total().subtract(s.amountPaid()), s.paymentRule(),
+				(s.pickupZone() != null) ? s.pickupZone().price() : null,
+				(s.guide() != null) ? s.guide().price() : null);
 	}
 
 	private List<HistoryEntry> history(UUID id) {
@@ -1127,6 +1275,15 @@ public class BookingService {
 		}
 		if (s.pickupAddress() != null) {
 			card.append("Pickup: ").append(s.pickupAddress()).append('\n');
+		}
+		if (s.pickupZone() != null) {
+			card.append("Pickup zone: ").append(zoneText(s.pickupZone())).append('\n');
+		}
+		if (s.dropoff() != null) {
+			card.append("Drop-off: ").append(dropoffText(s.dropoff())).append('\n');
+		}
+		if (s.guide() != null) {
+			card.append("Guide: ").append(guideText(s.guide())).append('\n');
 		}
 		if (s.flight() != null) {
 			card.append("Flight: ").append(s.flight()).append('\n');
@@ -1248,7 +1405,12 @@ public class BookingService {
 				instant(rs, "assigned_at"), instant(rs, "seen_at"), instant(rs, "locked_at"),
 				instant(rs, "created_at"), rs.getObject("created_by", UUID.class), rs.getString("created_by_name"),
 				instant(rs, "updated_at"), rs.getObject("updated_by", UUID.class), rs.getString("updated_by_name"),
-				(rs.getString("form_details") != null) ? node(rs.getString("form_details")) : null);
+				(rs.getString("form_details") != null) ? node(rs.getString("form_details")) : null,
+				(rs.getString("pickup_zone") != null)
+						? this.json.readValue(rs.getString("pickup_zone"), PickupZones.Zone.class) : null,
+				(rs.getString("guide") != null) ? this.json.readValue(rs.getString("guide"), GuideCopy.class) : null,
+				(rs.getString("dropoff") != null)
+						? this.json.readValue(rs.getString("dropoff"), ProductRequest.OptionDropoff.class) : null);
 	}
 
 	private static Instant instant(ResultSet rs, String column) throws SQLException {
@@ -1273,7 +1435,8 @@ public class BookingService {
 			String cancelReason, String cancelNote, Instant cancelledAt, UUID cancelledBy, String cancelledByName,
 			UUID assignedTo, String assignedName, String assignedFleetType, String assignedPhone, Instant assignedAt,
 			Instant seenAt, Instant lockedAt, Instant createdAt, UUID createdBy, String createdByName,
-			Instant updatedAt, UUID updatedBy, String updatedByName, JsonNode formDetails) {
+			Instant updatedAt, UUID updatedBy, String updatedByName, JsonNode formDetails,
+			PickupZones.Zone pickupZone, GuideCopy guide, ProductRequest.OptionDropoff dropoff) {
 
 		/** People per type code, in order. */
 		Map<String, Integer> counts() {
@@ -1323,6 +1486,15 @@ public class BookingService {
 		int taken;
 
 		String pickupAddress;
+
+		/** The pickup zone (options with zones only). */
+		PickupZones.Zone pickupZone;
+
+		/** The guide copy (included, or added by the customer). */
+		GuideCopy guide;
+
+		/** The drop-off copy (options with a drop-off only). */
+		ProductRequest.OptionDropoff dropoff;
 
 		String flight;
 

@@ -8,6 +8,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.tags.Tag;
 
+import ma.atlaswings.backoffice.permission.RequiresPermission;
 import ma.atlaswings.backoffice.auth.AuthUser;
 import ma.atlaswings.backoffice.common.ApiError;
 import ma.atlaswings.backoffice.common.ApiException;
@@ -55,6 +56,7 @@ public class SignInActivityController {
 			content = @Content(schema = @Schema(implementation = ApiError.class)))
 	@ApiResponse(responseCode = "404", description = "user_not_found",
 			content = @Content(schema = @Schema(implementation = ApiError.class)))
+	@RequiresPermission(ownerOnly = true)
 	@GetMapping("/api/users/{id}/sign-ins")
 	@PreAuthorize("hasRole('OWNER')")
 	public SignInActivityResponse ofUser(@PathVariable UUID id, @RequestParam(required = false) String from,

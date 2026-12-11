@@ -30,6 +30,8 @@ import ma.atlaswings.backoffice.configuration.FormSettingsService;
 import ma.atlaswings.backoffice.configuration.FormSettingsService.FormSettings;
 import ma.atlaswings.backoffice.product.ProductCalendarService;
 import ma.atlaswings.backoffice.product.ProductCalendarService.FormDay;
+import ma.atlaswings.backoffice.product.OptionDefaults;
+import ma.atlaswings.backoffice.product.PickupZones;
 import ma.atlaswings.backoffice.product.ProductCatalog;
 import ma.atlaswings.backoffice.product.ProductImageService;
 import ma.atlaswings.backoffice.product.ProductRequest;
@@ -39,6 +41,7 @@ import ma.atlaswings.backoffice.product.ProductRequest.PeopleType;
 import ma.atlaswings.backoffice.product.ProductService;
 import ma.atlaswings.backoffice.publicform.PublicFormResponse.Availability;
 import ma.atlaswings.backoffice.publicform.PublicFormResponse.Day;
+import ma.atlaswings.backoffice.publicform.PublicFormResponse.OptionDay;
 import ma.atlaswings.backoffice.publicform.PublicFormResponse.Form;
 import ma.atlaswings.backoffice.publicform.PublicFormResponse.Ref;
 import org.slf4j.Logger;
@@ -176,41 +179,53 @@ public class PublicFormService {
 		ProductRequest product = found.product();
 		Instant earliest = now.plusHours(settings.dates().minNoticeHours()).toInstant();
 		BigDecimal priceFrom = ProductService.priceFrom(product);
-		int minSeats = Math.max(1, product.capacity().minPeople());
+		UUID brandId = (brand != null) ? brand.id() : null;
+		// Seats are per option (V34): each option has its own days; the day is open when one option is.
+		Map<UUID, List<FormDay>> byOption = new LinkedHashMap<>();
+		for (Option option : product.options()) {
+			byOption.put(option.id(),
+					this.calendar.formDays(found.id(), product, option, brandId, ym.atDay(1), ym.atEndOfMonth()));
+		}
 		List<Day> days = new ArrayList<>();
-		for (FormDay day : this.calendar.formDays(found.id(), product, (brand != null) ? brand.id() : null,
-				ym.atDay(1), ym.atEndOfMonth())) {
-			LocalDate date = day.date();
-			boolean bookable = day.open() && !date.isBefore(today) && !date.isAfter(lastDay)
-					&& hasTimeAfter(product, date, earliest);
-			if (!bookable) {
-				days.add(new Day(date, "closed", null, null));
-			}
-			else if (day.seatsLeft() < minSeats) {
-				days.add(new Day(date, "full", null, null));
-			}
-			else {
-				Map<UUID, Map<String, BigDecimal>> prices = new LinkedHashMap<>();
-				for (Option option : product.options()) {
+		int count = ym.lengthOfMonth();
+		for (int i = 0; i < count; i++) {
+			LocalDate date = ym.atDay(i + 1);
+			boolean inRange = !date.isBefore(today) && !date.isAfter(lastDay);
+			Map<UUID, OptionDay> optionDays = new LinkedHashMap<>();
+			Map<UUID, Map<String, BigDecimal>> prices = new LinkedHashMap<>();
+			FormDay priced = null;
+			boolean anyFull = false;
+			for (Option option : product.options()) {
+				FormDay day = byOption.get(option.id()).get(i);
+				int minSeats = Math.max(1, OptionDefaults.capacity(product, option).minPeople());
+				boolean bookable = day.open() && inRange && hasTimeAfter(option, date, earliest);
+				String status = !bookable ? "closed" : (day.seatsLeft() < minSeats) ? "full" : "open";
+				optionDays.put(option.id(), new OptionDay(status, "open".equals(status) ? day.seatsLeft() : 0));
+				anyFull |= "full".equals(status);
+				if ("open".equals(status)) {
 					Map<String, BigDecimal> byType = new LinkedHashMap<>();
 					for (OptionPrice price : option.prices()) {
 						byType.put(price.peopleType(), day.price(price.price()));
 					}
 					prices.put(option.id(), byType);
+					priced = (priced == null) ? day : priced;
 				}
-				days.add(new Day(date, "open", (priceFrom != null) ? day.price(priceFrom) : null, prices));
+			}
+			if (priced != null) {
+				days.add(new Day(date, "open", (priceFrom != null) ? priced.price(priceFrom) : null, prices, optionDays));
+			}
+			else {
+				days.add(new Day(date, anyFull ? "full" : "closed", null, null, optionDays));
 			}
 		}
 		return new Availability(found.id().toString(), ym.toString(), today, ProductService.CURRENCY, days);
 	}
 
-	/** At least one start time of the day is after the minimum notice. */
-	private boolean hasTimeAfter(ProductRequest product, LocalDate date, Instant earliest) {
-		for (Option option : product.options()) {
-			for (String time : option.startTimes()) {
-				if (!date.atTime(LocalTime.parse(time)).atZone(this.zone).toInstant().isBefore(earliest)) {
-					return true;
-				}
+	/** At least one start time of the option on that day is after the minimum notice. */
+	private boolean hasTimeAfter(Option option, LocalDate date, Instant earliest) {
+		for (String time : option.startTimes()) {
+			if (!date.atTime(LocalTime.parse(time)).atZone(this.zone).toInstant().isBefore(earliest)) {
+				return true;
 			}
 		}
 		return false;
@@ -282,7 +297,7 @@ public class PublicFormService {
 
 		// Tickets.
 		Map<String, Integer> people = new LinkedHashMap<>();
-		int counted = tickets(product, in.tickets(), settings, people, reasons);
+		int counted = tickets(product, option, in.tickets(), settings, people, reasons);
 
 		// Contact.
 		String fullName = blank(in.fullName()) ? null : in.fullName().strip().replaceAll("\\s+", " ");
@@ -339,14 +354,23 @@ public class PublicFormService {
 			reasons.put("pickupAddress", "too_long");
 		}
 		List<BookingInput.ExtraChoice> extras = extras(in.extras(), reasons);
+		BookingInput.PickupPoint pickupPoint = (option != null) ? pickupPoint(option, in.pickup(), reasons) : null;
+		if (Boolean.TRUE.equals(in.guide()) && option != null && !OptionDefaults.guideForSale(option)) {
+			reasons.put("guide", "not_offered");
+		}
+		boolean outOfZone = pickupPoint != null
+				&& PickupZones.match(option.pickup(), pickupPoint.placeId(), pickupPoint.lat(), pickupPoint.lng()) == null;
+		if (outOfZone && !reasons.isEmpty()) {
+			reasons.put("pickup", "out_of_zone");
+		}
 
 		// The day: open, seats left (a quick check; the booking checks again with the product locked).
 		if (date != null && option != null && !reasons.containsKey("date") && !reasons.containsKey("tickets")) {
-			FormDay day = this.calendar.formDays(found.id(), product, brand.id(), date, date).get(0);
+			FormDay day = this.calendar.formDays(found.id(), product, option, brand.id(), date, date).get(0);
 			if (!day.open()) {
 				reasons.put("date", "closed");
 			}
-			else if (day.seatsLeft() < Math.max(1, product.capacity().minPeople())) {
+			else if (day.seatsLeft() < Math.max(1, OptionDefaults.capacity(product, option).minPeople())) {
 				reasons.put("date", "full");
 			}
 			else if (counted > day.seatsLeft()) {
@@ -355,6 +379,9 @@ public class PublicFormService {
 		}
 		if (!reasons.isEmpty()) {
 			throw PublicFormException.invalid(reasons);
+		}
+		if (outOfZone) {
+			throw outOfZone();
 		}
 
 		Map<String, Object> details = new LinkedHashMap<>();
@@ -374,7 +401,8 @@ public class PublicFormService {
 			details.put("browser", browser);
 		}
 		BookingInput booking = new BookingInput(found.id(), option.id(), date.toString(), time, people, extras, pickup,
-				null, new BookingInput.Customer(fullName, phone, email), brand.id(), channel(tracking), "NEW", null);
+				null, new BookingInput.Customer(fullName, phone, email), brand.id(), channel(tracking), "NEW", null,
+				pickupPoint, Boolean.TRUE.equals(in.guide()));
 		FormOutcome outcome = this.bookings.createFromForm(booking, details);
 		if (outcome.reference() != null) {
 			return new PublicFormResponse.Created(outcome.reference());
@@ -384,6 +412,9 @@ public class PublicFormService {
 
 	/** Why the booking rules said no (they run again with the product locked). */
 	private static PublicFormException rejected(FormOutcome outcome) {
+		if (outcome.reasons().contains(BookingService.PICKUP_OUT_OF_ZONE)) {
+			return outOfZone();
+		}
 		Map<String, String> reasons = new LinkedHashMap<>();
 		if (outcome.notEnoughSeats()) {
 			reasons.put(outcome.seatsLeft() > 0 ? "tickets" : "date",
@@ -402,11 +433,68 @@ public class PublicFormService {
 			else if (reason.startsWith("extras")) {
 				reasons.putIfAbsent("extras", "invalid");
 			}
+			else if (reason.startsWith("guide")) {
+				reasons.putIfAbsent("guide", "not_offered");
+			}
+			else if (reason.startsWith("pickup")) {
+				reasons.putIfAbsent("pickup", reason.startsWith("pickup: required") ? "required" : "invalid");
+			}
 			else {
 				reasons.putIfAbsent("request", "invalid");
 			}
 		}
 		return PublicFormException.invalid(reasons);
+	}
+
+	/**
+	 * The pickup point, for an option with pickup zones (else null: nothing is kept). Reasons:
+	 * pickup → required (left out), invalid (bad point or unknown place), too_long (address).
+	 */
+	private static BookingInput.PickupPoint pickupPoint(Option option, PublicRequest.Pickup in,
+			Map<String, String> reasons) {
+		if (!PickupZones.offered(option.pickup())) {
+			return null;
+		}
+		if (in == null) {
+			reasons.put("pickup", "required");
+			return null;
+		}
+		String address = blank(in.address()) ? null : in.address().strip();
+		if (address != null && address.length() > 200) {
+			reasons.put("pickup", "too_long");
+			return null;
+		}
+		boolean pointSent = in.lat() != null || in.lng() != null;
+		if (pointSent && !PickupZones.validPoint(in.lat(), in.lng())) {
+			reasons.put("pickup", "invalid");
+			return null;
+		}
+		ProductRequest.OptionPickup zones = PickupZones.of(option.pickup());
+		UUID placeId = null;
+		if (PickupZones.PLACES.equals(zones.mode())) {
+			try {
+				placeId = blank(in.placeId()) ? null : UUID.fromString(in.placeId().strip());
+			}
+			catch (IllegalArgumentException ex) {
+				placeId = null;
+			}
+			UUID chosen = placeId;
+			if (chosen == null || zones.places().stream().noneMatch((place) -> chosen.equals(place.id()))) {
+				reasons.put("pickup", (chosen == null && blank(in.placeId())) ? "required" : "invalid");
+				return null;
+			}
+		}
+		else if (!pointSent) {
+			reasons.put("pickup", "required");
+			return null;
+		}
+		return new BookingInput.PickupPoint(in.lat(), in.lng(), placeId, address);
+	}
+
+	/** 400 pickup_out_of_zone: the form shows "Contact us on WhatsApp" (form settings number). */
+	private static PublicFormException outOfZone() {
+		return new PublicFormException(HttpStatus.BAD_REQUEST, "pickup_out_of_zone",
+				"This pickup point is outside our pickup zones");
 	}
 
 	private static Option option(ProductRequest product, String optionId, Map<String, String> reasons) {
@@ -431,8 +519,9 @@ public class PublicFormService {
 	 * under_min / over_max (the type's counts, the product's people per booking, the form's max).
 	 * @return the people that count (infants only when the form settings say so)
 	 */
-	private static int tickets(ProductRequest product, Map<String, Object> given, FormSettings settings,
+	private static int tickets(ProductRequest product, Option option, Map<String, Object> given, FormSettings settings,
 			Map<String, Integer> people, Map<String, String> reasons) {
+		ProductRequest.Capacity capacity = OptionDefaults.capacity(product, option);
 		boolean infantsCount = settings.tickets().infantsCountTowardMax();
 		if (given == null || given.isEmpty()) {
 			reasons.put("tickets", "none");
@@ -476,10 +565,10 @@ public class PublicFormService {
 				reasons.putIfAbsent("tickets", "over_max");
 			}
 		}
-		if (counted > settings.tickets().maxPerBooking() || counted > product.capacity().maxPeople()) {
+		if (counted > settings.tickets().maxPerBooking() || counted > capacity.maxPeople()) {
 			reasons.putIfAbsent("tickets", "over_max");
 		}
-		if (counted < product.capacity().minPeople()) {
+		if (counted < capacity.minPeople()) {
 			reasons.putIfAbsent("tickets", "under_min");
 		}
 		return counted;
@@ -652,7 +741,8 @@ public class PublicFormService {
 		List<PublicFormResponse.Option> options = p.options()
 			.stream()
 			.map((o) -> new PublicFormResponse.Option(o.id(), o.name(), o.description(), o.durationMinutes(),
-					o.startTimes(), o.included(), o.notIncluded(), o.prices()))
+					o.startTimes(), o.included(), o.notIncluded(), o.prices(), PickupZones.of(o.pickup()),
+					capacityOf(p, o), OptionDefaults.guide(o.guide()), OptionDefaults.dropoff(o.dropoff())))
 			.toList();
 		List<PublicFormResponse.PeopleType> types = p.peopleTypes()
 			.stream()
@@ -670,7 +760,13 @@ public class PublicFormService {
 				new PublicFormResponse.Capacity(p.capacity().minPeople(), p.capacity().maxPeople()),
 				(p.extras() != null) ? p.extras() : List.of(), p.payment(),
 				new PublicFormResponse.Pickup(pickup, pickup ? p.pickup().note() : null), p.freeCancellationHours(),
-				imageUrl);
+				imageUrl, (p.faqs() != null) ? p.faqs() : List.of(), p.slug());
+	}
+
+	/** The option's people per booking (the form's people pickers use it). */
+	private static PublicFormResponse.Capacity capacityOf(ProductRequest product, Option option) {
+		ProductRequest.Capacity capacity = OptionDefaults.capacity(product, option);
+		return new PublicFormResponse.Capacity(capacity.minPeople(), capacity.maxPeople());
 	}
 
 	private static boolean blank(String value) {

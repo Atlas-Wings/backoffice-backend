@@ -45,7 +45,15 @@ public class TwoFactorController {
 
 	private final SessionLogin sessionLogin;
 
-	public TwoFactorController(TwoFactorService service, SessionLogin sessionLogin) {
+	private final ma.atlaswings.backoffice.permission.PermissionService permissions;
+
+	private final ma.atlaswings.backoffice.workspace.AppearanceService appearance;
+
+	public TwoFactorController(TwoFactorService service, SessionLogin sessionLogin,
+			ma.atlaswings.backoffice.permission.PermissionService permissions,
+			ma.atlaswings.backoffice.workspace.AppearanceService appearance) {
+		this.appearance = appearance;
+		this.permissions = permissions;
 		this.service = service;
 		this.sessionLogin = sessionLogin;
 	}
@@ -63,7 +71,7 @@ public class TwoFactorController {
 		requireStage(request, TwoFactorStage.VERIFY);
 		User user = this.service.verifyLogin(principal.id(), body.code(), body.backupCode());
 		this.sessionLogin.start(user, request, response);
-		return MeResponse.from(user);
+		return MeResponse.from(user, this.permissions.keysOf(user.getId(), user.getRole()), this.appearance.current());
 	}
 
 	@Operation(summary = "Start setting up the authenticator app",
@@ -94,7 +102,7 @@ public class TwoFactorController {
 		if (stage == TwoFactorStage.SETUP) {
 			User user = this.service.completeLogin(principal.id());
 			this.sessionLogin.start(user, request, response);
-			return new ConfirmResponse(codes, MeResponse.from(user));
+			return new ConfirmResponse(codes, MeResponse.from(user, this.permissions.keysOf(user.getId(), user.getRole()), this.appearance.current()));
 		}
 		return new ConfirmResponse(codes, null);
 	}

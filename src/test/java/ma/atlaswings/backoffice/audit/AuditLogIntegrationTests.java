@@ -63,7 +63,8 @@ class AuditLogIntegrationTests extends IntegrationTestBase {
 		ownerClient.post("/api/users/" + karim.getId() + "/enable", null);
 		ownerClient.put("/api/users/" + karim.getId() + "/two-factor", "{\"required\":true}");
 
-		assertThat(events(karim)).containsExactly("USER_INVITED", "INVITE_RESENT", "USER_ACTIVATED", "LOGIN_SUCCESS", "ROLE_CHANGED",
+		// A manager invite also writes the permission keys it gives (PERMISSIONS_CHANGED).
+		assertThat(events(karim)).containsExactly("USER_INVITED", "PERMISSIONS_CHANGED", "INVITE_RESENT", "USER_ACTIVATED", "LOGIN_SUCCESS", "ROLE_CHANGED",
 				"USER_DISABLED", "USER_ENABLED", "TWO_FACTOR_REQUIRED_CHANGED");
 
 		Map<String, Object> roleChange = this.jdbc.queryForMap("SELECT actor_type, actor_id, actor_email, category, "
@@ -82,7 +83,7 @@ class AuditLogIntegrationTests extends IntegrationTestBase {
 				"{\"email\":\"temp@example.com\",\"displayName\":\"Temp\",\"role\":\"MANAGER\"}");
 		User temp = this.users.findByEmail("temp@example.com").orElseThrow();
 		assertThat(ownerClient.delete("/api/users/" + temp.getId() + "/invitation").statusCode()).isEqualTo(204);
-		assertThat(events(temp)).containsExactly("USER_INVITED", "INVITE_CANCELLED");
+		assertThat(events(temp)).containsExactly("USER_INVITED", "PERMISSIONS_CHANGED", "INVITE_CANCELLED");
 	}
 
 	@Test
@@ -175,10 +176,10 @@ class AuditLogIntegrationTests extends IntegrationTestBase {
 		user("driver@example.com", Role.FLEET);
 		Client manager = loggedIn("manager@example.com");
 
-		// Owner decision: the Workspace (Users, Action log) is OWNER only.
+		// A manager needs the action-log.view key (not in the day-one set).
 		HttpResponse<String> mine = manager.get("/api/audit");
 		assertThat(mine.statusCode()).isEqualTo(403);
-		assertThat(mine.body()).contains("\"error\":\"forbidden\"");
+		assertThat(mine.body()).contains("\"error\":\"missing_permission\"");
 		assertThat(manager.get("/api/audit?category=OPERATIONS").statusCode()).isEqualTo(403);
 
 		assertThat(loggedIn("driver@example.com").get("/api/audit").statusCode()).isEqualTo(403);

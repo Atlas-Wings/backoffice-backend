@@ -4,6 +4,7 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.tags.Tag;
 
+import ma.atlaswings.backoffice.permission.RequiresPermission;
 import ma.atlaswings.backoffice.auth.AuthUser;
 import tools.jackson.databind.JsonNode;
 
@@ -16,7 +17,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 @Tag(name = "Configuration")
 @RestController
-@PreAuthorize("hasRole('OWNER')")
+@PreAuthorize("hasAnyRole('OWNER', 'MANAGER')")
 public class FormSettingsController {
 
 	private final FormSettingsService service;
@@ -26,6 +27,7 @@ public class FormSettingsController {
 	}
 
 	@Operation(summary = "Booking form settings", description = "One set for every form (CFG-20).")
+	@RequiresPermission("form-settings.view")
 	@GetMapping("/api/config/form-settings")
 	public FormSettingsResponse get() {
 		return this.service.get();
@@ -38,6 +40,7 @@ public class FormSettingsController {
 					+ "allowPasteConfirmEmail}, help{whatsappNumber: null, \"\" or a valid number with its country code "
 					+ "(checked with libphonenumber, saved as E.164)}}. No other keys, no repeats. 400 invalid_form_settings with "
 					+ "reasons [\"dates.lastSlot: must be after dates.firstSlot\", ...]. Logged as FORM_SETTINGS_CHANGED.")
+	@RequiresPermission("form-settings.edit")
 	@PutMapping("/api/config/form-settings")
 	public FormSettingsResponse update(@AuthenticationPrincipal AuthUser actor,
 			@RequestBody(required = false) @Schema(implementation = FormSettingsService.FormSettings.class)

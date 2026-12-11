@@ -14,14 +14,25 @@ import java.util.Map;
  * @param time HH:mm, one of the option's start times
  * @param tickets people per type code, e.g. {"adult": 2, "child": 1, "infant": 0}
  * @param extras optional
- * @param pickupAddress optional, only kept when the product offers pickup
+ * @param pickupAddress optional, only kept when the product or the option offers pickup
+ * @param pickup required when the option has pickup zones (mode places or radius), else ignored
+ * @param guide true = add the option's guide (only when it is not included; its price per booking)
  * @param website the honeypot: people never fill it
  * @param startedAt ISO 8601: when the form was ready
  */
 public record PublicRequest(String productRef, String productName, String brandId, Map<String, Object> channel,
 		String optionId, String date, String time, Map<String, Object> tickets, List<Extra> extras,
 		String pickupAddress, String fullName, Phone phone, String email, Messaging messaging, String language,
-		Map<String, Object> browser, String website, String startedAt) {
+		Map<String, Object> browser, String website, String startedAt, Pickup pickup, Boolean guide) {
+
+	/**
+	 * The pickup point.
+	 * @param placeId mode places: the chosen place id
+	 * @param lat mode radius: required (with lng)
+	 * @param address optional text, 200 characters at most
+	 */
+	public record Pickup(Double lat, Double lng, String placeId, String address) {
+	}
 
 	/** @param e164 the number with its country code, e.g. +212650123456 */
 	public record Phone(String country, String e164) {

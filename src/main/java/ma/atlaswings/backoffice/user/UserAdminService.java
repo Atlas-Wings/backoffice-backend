@@ -23,6 +23,7 @@ import ma.atlaswings.backoffice.common.Emails;
 import ma.atlaswings.backoffice.common.PageResponse;
 import ma.atlaswings.backoffice.common.Phones;
 import ma.atlaswings.backoffice.mail.AuthMails;
+import ma.atlaswings.backoffice.permission.PermissionService;
 
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.jpa.domain.Specification;
@@ -51,8 +52,11 @@ public class UserAdminService {
 
 	private final Clock clock;
 
+	private final PermissionService permissions;
+
 	public UserAdminService(UserRepository users, InvitationTokens invitationTokens, AuthMails mails,
-			UserSessions sessions, AuditLog auditLog, Clock clock) {
+			UserSessions sessions, AuditLog auditLog, Clock clock, PermissionService permissions) {
+		this.permissions = permissions;
 		this.auditLog = auditLog;
 		this.users = users;
 		this.invitationTokens = invitationTokens;
@@ -149,10 +153,17 @@ public class UserAdminService {
 	 */
 	@Transactional
 	public UserResponse invite(UUID actorId, String email, String displayName, Role role, FleetType fleetType,
-			Boolean twoFactorRequired, Boolean passwordResetAllowed, String phone) {
+			Boolean twoFactorRequired, Boolean passwordResetAllowed, String phone, List<String> permissions) {
 		User actor = actor(actorId);
 		if (!UserAccess.canInvite(actor, role)) {
 			throw forbidden();
+		}
+		if (permissions != null && role != Role.MANAGER) {
+			throw ApiException.badRequest("invalid_permissions", "The permissions are not valid",
+					List.of("permissions: only for a MANAGER"));
+		}
+		if (permissions != null) {
+			PermissionService.checked(permissions);
 		}
 		boolean requireTwoFactor = Boolean.TRUE.equals(twoFactorRequired);
 		boolean allowPasswordReset = !Boolean.FALSE.equals(passwordResetAllowed);
@@ -175,6 +186,11 @@ public class UserAdminService {
 		values.put("twoFactorRequired", requireTwoFactor);
 		values.put("passwordResetAllowed", allowPasswordReset);
 		this.auditLog.record(AuditAction.USER_INVITED, actor.getId(), AuditLog.TARGET_USER, user.getId(), null, values);
+		if (role == Role.MANAGER) {
+			// The invite's tick boxes, or the default set (= what managers could always do).
+			this.users.flush();
+			this.permissions.setForNewManager(actor.getId(), user.getId(), permissions);
+		}
 		this.mails.sendInvite(user.getEmail(), user.getDisplayName(), actor.getDisplayName(),
 				this.invitationTokens.issue(user));
 		return UserResponse.from(user, now());
@@ -238,9 +254,17 @@ public class UserAdminService {
 		}
 		checkFleetType(role, fleetType);
 		Map<String, Object> before = roleValues(user.getRole(), user.getFleetType());
+		Role oldRole = user.getRole();
 		user.changeRole(role, fleetType, now());
 		this.auditLog.record(AuditAction.ROLE_CHANGED, actorId, AuditLog.TARGET_USER, user.getId(), before,
 				roleValues(role, fleetType));
+		if (role == Role.MANAGER && oldRole != Role.MANAGER) {
+			this.users.flush();
+			this.permissions.setForNewManager(actorId, user.getId(), null);
+		}
+		else if (role != Role.MANAGER && oldRole == Role.MANAGER) {
+			this.permissions.clear(user.getId());
+		}
 		this.sessions.invalidateAll(user.getId());
 		return UserResponse.from(user, now());
 	}

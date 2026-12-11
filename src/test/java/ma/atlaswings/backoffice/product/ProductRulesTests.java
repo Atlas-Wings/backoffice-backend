@@ -136,7 +136,7 @@ class ProductRulesTests {
 		assertThat(clean.extras().get(1).price()).isEqualTo(new BigDecimal("50.00"));
 
 		assertReasons(withExtras(options, List.of(new Extra(null, "Guide", "guide", "perPerson", BigDecimal.TEN, null))),
-				"extras[0].pricing: a guide is always perGroup");
+				"extras[0].type: meal or other (the guide is set per option)");
 		assertReasons(withExtras(options,
 				List.of(new Extra(null, "Lunch", "meal", "perPerson", BigDecimal.TEN, List.of()))),
 				"extras[0].price: leave it out", "extras[0].peopleTypePrices: one price for every enabled people type");

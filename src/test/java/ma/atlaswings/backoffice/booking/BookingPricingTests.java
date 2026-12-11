@@ -41,7 +41,7 @@ class BookingPricingTests {
 		UUID guide = UUID.randomUUID();
 		UUID quad = UUID.randomUUID();
 		UUID meal = UUID.randomUUID();
-		List<Extra> extras = List.of(new Extra(guide, "Guide", "guide", "perGroup", new BigDecimal("30"), null),
+		List<Extra> extras = List.of(new Extra(guide, "Guide", "other", "perGroup", new BigDecimal("30"), null),
 				new Extra(quad, "Quad", "other", "perPerson", new BigDecimal("25"), null),
 				new Extra(meal, "Lunch", "meal", "perPerson", null,
 						List.of(new PeopleTypePrice("adult", new BigDecimal("12")),

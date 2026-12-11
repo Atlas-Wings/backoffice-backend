@@ -89,10 +89,20 @@ public abstract class IntegrationTestBase {
 		this.mails.clear();
 	}
 
-	/** An active user with {@link #PASSWORD}. FLEET users are DRIVERs. */
+	/**
+	 * An active user with {@link #PASSWORD}. FLEET users are DRIVERs. MANAGERs get the default
+	 * permission keys, like every manager on day one.
+	 */
 	protected User user(String email, Role role) {
-		return this.users.saveAndFlush(User.active(email, this.passwordEncoder.encode(PASSWORD), email.split("@")[0], role,
-				(role == Role.FLEET) ? FleetType.DRIVER : null, this.clock.instant()));
+		User user = this.users.saveAndFlush(User.active(email, this.passwordEncoder.encode(PASSWORD),
+				email.split("@")[0], role, (role == Role.FLEET) ? FleetType.DRIVER : null, this.clock.instant()));
+		if (role == Role.MANAGER) {
+			for (String key : ma.atlaswings.backoffice.permission.PermissionCatalog.MANAGER_DEFAULTS) {
+				this.jdbc.update("INSERT INTO user_permissions (user_id, permission_key) VALUES (?, ?)", user.getId(),
+						key);
+			}
+		}
+		return user;
 	}
 
 	protected Client client() {
@@ -230,6 +240,10 @@ public abstract class IntegrationTestBase {
 			return send(HttpRequest.newBuilder(uri(path))
 				.header("Content-Type", "application/json")
 				.PUT(HttpRequest.BodyPublishers.ofString(json)));
+		}
+
+		public HttpResponse<String> patch(String path, String json) throws Exception {
+			return withCsrf(path, json, "PATCH");
 		}
 
 		public HttpResponse<String> delete(String path) throws Exception {

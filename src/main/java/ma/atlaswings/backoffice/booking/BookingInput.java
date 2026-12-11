@@ -11,10 +11,39 @@ import java.util.UUID;
  * @param startTime HH:mm, one of the option's start times
  * @param people people per type code, e.g. {"adult": 2, "child": 1}
  * @param status create only: CONFIRMED (default) or NEW; ignored on edit
+ * @param pickup the pickup point, for an option with pickup zones (left out: none, or unchanged on
+ * edit when the option stays the same)
+ * @param guide true = add the option's guide (not included: its price per booking); left out = no
+ * (create) or unchanged (edit, same option). An included guide is always copied.
  */
 public record BookingInput(UUID productId, UUID optionId, String tripDate, String startTime,
 		Map<String, Integer> people, List<ExtraChoice> extras, String pickupAddress, String flight, Customer customer,
-		UUID brandId, UUID channelId, String status, String internalNote) {
+		UUID brandId, UUID channelId, String status, String internalNote, PickupPoint pickup, Boolean guide) {
+
+	/** Without the guide choice. */
+	public BookingInput(UUID productId, UUID optionId, String tripDate, String startTime, Map<String, Integer> people,
+			List<ExtraChoice> extras, String pickupAddress, String flight, Customer customer, UUID brandId,
+			UUID channelId, String status, String internalNote, PickupPoint pickup) {
+		this(productId, optionId, tripDate, startTime, people, extras, pickupAddress, flight, customer, brandId,
+				channelId, status, internalNote, pickup, null);
+	}
+
+	/** Without a pickup point. */
+	public BookingInput(UUID productId, UUID optionId, String tripDate, String startTime, Map<String, Integer> people,
+			List<ExtraChoice> extras, String pickupAddress, String flight, Customer customer, UUID brandId,
+			UUID channelId, String status, String internalNote) {
+		this(productId, optionId, tripDate, startTime, people, extras, pickupAddress, flight, customer, brandId,
+				channelId, status, internalNote, null, null);
+	}
+
+	/**
+	 * Where to pick the customer up.
+	 * @param placeId mode "places": the chosen place (lat/lng optional)
+	 * @param lat mode "radius": required
+	 * @param address optional text; used as the pickup address when pickupAddress is empty
+	 */
+	public record PickupPoint(Double lat, Double lng, UUID placeId, String address) {
+	}
 
 	/** @param quantity perGroup: 1 to 20 (left out = 1); perPerson: 1 */
 	public record ExtraChoice(UUID id, Integer quantity) {

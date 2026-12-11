@@ -463,7 +463,7 @@ class BookingsIntegrationTests extends IntegrationTestBase {
 				 "payment":{"depositType":"percent","depositValue":30,"allowFullPayment":true},
 				 "extras":[{"name":"Lunch","type":"meal","pricing":"perPerson","peopleTypePrices":[
 				             {"peopleType":"adult","price":12},{"peopleType":"child","price":6}]},
-				           {"name":"Guide","type":"guide","pricing":"perGroup","price":30}]}""".formatted(dayTrips)));
+				           {"name":"Guide","type":"other","pricing":"perGroup","price":30}]}""".formatted(dayTrips)));
 		this.productId = product.get("id").asString();
 		this.groupOption = product.get("options").get(0).get("id").asString();
 		this.privateOption = product.get("options").get(1).get("id").asString();

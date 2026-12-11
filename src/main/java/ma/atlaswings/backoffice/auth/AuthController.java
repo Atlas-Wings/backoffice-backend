@@ -60,11 +60,19 @@ public class AuthController {
 	private final SecurityContextHolderStrategy securityContextHolderStrategy = SecurityContextHolder
 		.getContextHolderStrategy();
 
+	private final ma.atlaswings.backoffice.permission.PermissionService permissions;
+
 	private final ma.atlaswings.backoffice.turnstile.TurnstileService turnstile;
+
+	private final ma.atlaswings.backoffice.workspace.AppearanceService appearance;
 
 	public AuthController(AuthService authService, SessionLogin sessionLogin, UserSessions userSessions,
 			AuditLog auditLog, CsrfTokenRepository csrfTokenRepository,
-			ma.atlaswings.backoffice.turnstile.TurnstileService turnstile) {
+			ma.atlaswings.backoffice.permission.PermissionService permissions,
+			ma.atlaswings.backoffice.turnstile.TurnstileService turnstile,
+			ma.atlaswings.backoffice.workspace.AppearanceService appearance) {
+		this.appearance = appearance;
+		this.permissions = permissions;
 		this.turnstile = turnstile;
 		this.authService = authService;
 		this.sessionLogin = sessionLogin;
@@ -134,7 +142,7 @@ public class AuthController {
 			content = @Content(schema = @Schema(implementation = ApiError.class)))
 	@GetMapping("/me")
 	public MeResponse me(@AuthenticationPrincipal AuthUser principal, HttpServletRequest request) {
-		return this.authService.current(principal).map(MeResponse::from).orElseThrow(() -> {
+		return this.authService.current(principal).map(this::me).orElseThrow(() -> {
 			HttpSession session = request.getSession(false);
 			if (session != null) {
 				session.invalidate();
@@ -196,6 +204,10 @@ public class AuthController {
 		return afterPassword(user, request, response);
 	}
 
+	private MeResponse me(User user) {
+		return MeResponse.from(user, this.permissions.keysOf(user.getId(), user.getRole()), this.appearance.current());
+	}
+
 	/**
 	 * Right password: fully logged in (me), or a half-done login waiting for the 2FA step
 	 * ({@code {"status":"2fa_required"}} or {@code {"status":"2fa_setup_required"}}).
@@ -204,7 +216,7 @@ public class AuthController {
 		TwoFactorStage stage = TwoFactorStage.after(user);
 		if (stage == null) {
 			this.sessionLogin.start(user, request, response);
-			return MeResponse.from(user);
+			return me(user);
 		}
 		this.sessionLogin.startPartial(user, stage, request, response);
 		return new LoginStep(stage.status());
@@ -245,13 +257,20 @@ public class AuthController {
 	public record LoginStep(String status) {
 	}
 
+	/**
+	 * @param preferences DEPRECATED: the user's own old settings; use appearance
+	 * @param permissions the user's permission keys (OWNER: all, FLEET: none): the frontend hides
+	 * menu items and buttons with them; the server checks every call anyway
+	 * @param appearance the workspace appearance, the same for every user (Settings › General, OWNER)
+	 */
 	public record MeResponse(UUID id, String email, String displayName, Role role, FleetType fleetType,
-			boolean twoFactorRequired, boolean twoFactorEnabled, AppearancePreferences preferences, String phone) {
+			boolean twoFactorRequired, boolean twoFactorEnabled, AppearancePreferences preferences, String phone,
+			java.util.List<String> permissions, AppearancePreferences appearance) {
 
-		public static MeResponse from(User user) {
+		public static MeResponse from(User user, java.util.List<String> permissions, AppearancePreferences appearance) {
 			return new MeResponse(user.getId(), user.getEmail(), user.getDisplayName(), user.getRole(),
 					user.getFleetType(), user.isTwoFactorRequired(), user.isTwoFactorEnabled(), user.getPreferences(),
-					user.getPhone());
+					user.getPhone(), permissions, appearance);
 		}
 
 	}

@@ -16,7 +16,9 @@ public final class CalendarResponse {
 	}
 
 	/**
-	 * @param busiest the product with the highest seats taken / limit (the top border); null = no seats taken
+	 * @param busiest the option with the highest seats taken / limit (the top border); null = no seats taken
+	 * @param fullProducts how many options are full that day
+	 * @param products one line per option with seats taken (and every option of the filtered product)
 	 * @param stopped a stop rule hits the day for the filtered scope
 	 * @param raise the newest raise for the filtered scope, or null
 	 * @param rules every rule on this day
@@ -26,7 +28,9 @@ public final class CalendarResponse {
 			List<ProductSeats> products) {
 	}
 
-	public record Busiest(UUID productId, String productName, int seatsTaken, int seatsLimit, double ratio) {
+	/** The fullest option of the day (seats are per option since V34). */
+	public record Busiest(UUID productId, String productName, UUID optionId, String optionName, int seatsTaken,
+			int seatsLimit, double ratio) {
 	}
 
 	/** The day's price rule. @param value signed: more than 0 = raise, less than 0 = lower (a promo) */
@@ -44,9 +48,12 @@ public final class CalendarResponse {
 			FleetRef assignedTo) {
 	}
 
-	/** @param open bookings can be made (product on, day active, not stopped) */
-	public record ProductSeats(UUID productId, String productName, int seatsTaken, int seatsLimit, boolean full,
-			boolean open) {
+	/**
+	 * One option of a product on a day (seats are per option since V34).
+	 * @param open bookings can be made (product on, the option's day active, not stopped)
+	 */
+	public record ProductSeats(UUID productId, String productName, UUID optionId, String optionName, int seatsTaken,
+			int seatsLimit, boolean full, boolean open) {
 	}
 
 	public record Ref(UUID id, String name) {

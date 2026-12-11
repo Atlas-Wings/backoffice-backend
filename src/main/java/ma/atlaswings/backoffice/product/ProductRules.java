@@ -20,12 +20,19 @@ import ma.atlaswings.backoffice.product.ProductCatalog.PeopleTypeDef;
 import ma.atlaswings.backoffice.product.ProductRequest.Capacity;
 import ma.atlaswings.backoffice.product.ProductRequest.Extra;
 import ma.atlaswings.backoffice.product.ProductRequest.NeedToKnow;
+import ma.atlaswings.backoffice.product.ProductRequest.DropoffPlace;
 import ma.atlaswings.backoffice.product.ProductRequest.Option;
+import ma.atlaswings.backoffice.product.ProductRequest.OptionDropoff;
+import ma.atlaswings.backoffice.product.ProductRequest.OptionGuide;
+import ma.atlaswings.backoffice.product.ProductRequest.OptionPickup;
 import ma.atlaswings.backoffice.product.ProductRequest.OptionPrice;
 import ma.atlaswings.backoffice.product.ProductRequest.Payment;
 import ma.atlaswings.backoffice.product.ProductRequest.PeopleType;
 import ma.atlaswings.backoffice.product.ProductRequest.PeopleTypePrice;
 import ma.atlaswings.backoffice.product.ProductRequest.Pickup;
+import ma.atlaswings.backoffice.product.ProductRequest.PickupCenter;
+import ma.atlaswings.backoffice.product.ProductRequest.PickupPlace;
+import ma.atlaswings.backoffice.product.ProductRequest.PickupRing;
 
 /**
  * Checks a product (model v2) and gives back the clean version: trimmed, ids filled in, times
@@ -71,6 +78,28 @@ final class ProductRules {
 
 	static final int PICKUP_NOTE_MAX = 200;
 
+	static final int PICKUP_PLACES_MAX = 30;
+
+	static final int PICKUP_RINGS_MAX = 10;
+
+	static final int PICKUP_NAME_MAX = 80;
+
+	static final BigDecimal PICKUP_RADIUS_MAX = new BigDecimal("300");
+
+	static final int OPTION_PEOPLE_MAX = 999;
+
+	static final List<String> GUIDE_TYPES = List.of("driver", "local", "certified", "cookingInstructor");
+
+	static final List<String> GUIDE_LANGUAGES = List.of("en", "fr", "es", "it", "ar", "other");
+
+	static final int GUIDE_OTHER_LANGUAGE_MAX = 40;
+
+	static final int DROPOFF_ADDRESS_MAX = 200;
+
+	static final OptionGuide NO_GUIDE = new OptionGuide(false, null, List.of(), null, null, null);
+
+	static final OptionDropoff NO_DROPOFF = new OptionDropoff("none", null, null);
+
 	static final int EXTRAS_MAX = 20;
 
 	static final int EXTRA_NAME_MAX = 60;
@@ -81,7 +110,8 @@ final class ProductRules {
 
 	static final List<String> DEPOSIT_TYPES = List.of("none", "fixed", "percent");
 
-	static final List<String> EXTRA_TYPES = List.of("guide", "meal", "other");
+	/** The guide is per option since V33 (no "guide" extra any more). */
+	static final List<String> EXTRA_TYPES = List.of("meal", "other");
 
 	static final List<String> PRICINGS = List.of("perPerson", "perGroup");
 
@@ -91,6 +121,12 @@ final class ProductRules {
 	static final Pickup NO_PICKUP = new Pickup(false, null);
 
 	private static final Pattern HH_MM = Pattern.compile("([01][0-9]|2[0-3]):[0-5][0-9]");
+
+	static final int FAQ_MAX = 20;
+
+	static final int FAQ_QUESTION_MAX = 200;
+
+	static final int FAQ_ANSWER_MAX = 2000;
 
 	private ProductRules() {
 	}
@@ -102,10 +138,16 @@ final class ProductRules {
 	 * @throws ApiException 400 invalid_product with every reason
 	 */
 	static ProductRequest check(ProductRequest body, Function<UUID, String> category, boolean active) {
+		return check(body, category, active, List.of());
+	}
+
+	/** @param more other reasons found before (e.g. the labels), given back with these */
+	static ProductRequest check(ProductRequest body, Function<UUID, String> category, boolean active,
+			List<String> more) {
 		if (body == null) {
 			throw invalid(List.of("body: must be a JSON object"));
 		}
-		List<String> reasons = new ArrayList<>();
+		List<String> reasons = new ArrayList<>(more);
 		String name = text(body.name(), "name", NAME_MIN, NAME_MAX, true, reasons);
 		if (body.categoryId() == null) {
 			reasons.add("categoryId: required");
@@ -128,21 +170,72 @@ final class ProductRules {
 			.filter((type) -> Boolean.TRUE.equals(type.enabled()))
 			.map(PeopleType::code)
 			.toList();
-		List<Option> options = options(body.options(), enabled, reasons);
+		// Capacity per option (V33): an option without its own takes a copy of the product's.
+		Capacity productCapacity = (body.capacity() != null) ? capacity(body.capacity(), reasons) : null;
+		List<Option> options = options(body.options(), enabled, productCapacity, reasons);
 		Integer cancellation = body.freeCancellationHours();
 		if (cancellation != null && !ProductCatalog.FREE_CANCELLATION_HOURS.contains(cancellation)) {
 			reasons.add("freeCancellationHours: null (none), 24, 48 or 72");
 		}
 		Pickup pickup = pickup(body.pickup(), reasons);
-		Capacity capacity = capacity(body.capacity(), reasons);
+		// The product-level capacity is passed through (no longer used); left out = the first option's.
+		Capacity capacity = (productCapacity != null) ? productCapacity
+				: options.stream().map(Option::capacity).filter(java.util.Objects::nonNull).findFirst().orElse(null);
 		Payment payment = payment(body.payment(), reasons);
 		List<Extra> extras = extras(body.extras(), enabled, reasons);
+		List<ProductRequest.Faq> faqs = faqs(body.faqs(), reasons);
+		String slug = slug(body.slug(), reasons);
 		if (!reasons.isEmpty()) {
 			throw invalid(reasons);
 		}
 		return new ProductRequest(name, body.categoryId(), overview, description, highlights, included,
 				notIncluded, needToKnow, trustSignals, peopleTypes, options, cancellation, pickup, capacity, payment,
-				extras, (body.active() != null) ? body.active() : active);
+				extras, (body.active() != null) ? body.active() : active, faqs, slug, null);
+	}
+
+	/** Cleaned and checked (format, reserved); null or empty = null (made or kept by the service). */
+	static String slug(String given, List<String> reasons) {
+		if (given == null || given.isBlank()) {
+			return null;
+		}
+		String slug = Slugs.normalize(given);
+		if (!Slugs.isValid(slug)) {
+			reasons.add("slug: invalid (a-z, 0-9 and single hyphens, " + Slugs.MIN + " to " + Slugs.MAX
+					+ " characters)");
+			return null;
+		}
+		if (Slugs.isReserved(slug)) {
+			reasons.add("slug: reserved word");
+			return null;
+		}
+		return slug;
+	}
+
+	/** At most 20; question 1-200 (one line), answer 1-2000 (line breaks kept). Null stays null. */
+	static List<ProductRequest.Faq> faqs(List<ProductRequest.Faq> given, List<String> reasons) {
+		if (given == null) {
+			return null;
+		}
+		if (given.size() > FAQ_MAX) {
+			reasons.add("faqs: at most " + FAQ_MAX + " questions");
+			return List.of();
+		}
+		List<ProductRequest.Faq> clean = new ArrayList<>();
+		for (int i = 0; i < given.size(); i++) {
+			ProductRequest.Faq item = given.get(i);
+			String question = (item != null && item.question() != null)
+					? item.question().strip().replaceAll("\\s*[\\r\\n]+\\s*", " ") : "";
+			String answer = (item != null && item.answer() != null) ? item.answer().replace("\r\n", "\n").strip()
+					: "";
+			if (question.isEmpty() || question.length() > FAQ_QUESTION_MAX) {
+				reasons.add("faqs[" + i + "].question: required, 1 to " + FAQ_QUESTION_MAX + " characters");
+			}
+			if (answer.isEmpty() || answer.length() > FAQ_ANSWER_MAX) {
+				reasons.add("faqs[" + i + "].answer: required, 1 to " + FAQ_ANSWER_MAX + " characters");
+			}
+			clean.add(new ProductRequest.Faq(question, answer));
+		}
+		return clean;
 	}
 
 	private static String text(String value, String field, int min, int max, boolean required, List<String> reasons) {
@@ -284,7 +377,8 @@ final class ProductRules {
 		return ProductCatalog.peopleType(code).map(PeopleTypeDef::label).orElse(code);
 	}
 
-	private static List<Option> options(List<Option> values, List<String> enabled, List<String> reasons) {
+	private static List<Option> options(List<Option> values, List<String> enabled, Capacity productCapacity,
+			List<String> reasons) {
 		List<Option> clean = new ArrayList<>();
 		if (values == null || values.isEmpty() || values.size() > OPTIONS_MAX) {
 			reasons.add("options: 1 to " + OPTIONS_MAX + " options");
@@ -307,13 +401,240 @@ final class ProductRules {
 			if (!ids.add(id)) {
 				reasons.add(at + ".id: already used");
 			}
+			OptionPickup pickup = optionPickup(option.pickup(), at + ".pickup", reasons);
 			clean.add(new Option(id, name,
 					text(option.description(), at + ".description", 0, OPTION_DESCRIPTION_MAX, false, reasons),
 					duration(option.durationMinutes(), at + ".durationMinutes", reasons),
 					startTimes(option.startTimes(), at + ".startTimes", reasons),
 					items(option.included(), at + ".included", LIST_MAX, reasons),
 					items(option.notIncluded(), at + ".notIncluded", LIST_MAX, reasons),
-					prices(option.prices(), at + ".prices", enabled, reasons)));
+					prices(option.prices(), at + ".prices", enabled, reasons), pickup,
+					optionCapacity(option.capacity(), productCapacity, at + ".capacity", reasons),
+					guide(option.guide(), at + ".guide", reasons),
+					dropoff(option.dropoff(), pickup, at + ".dropoff", reasons)));
+		}
+		return clean;
+	}
+
+	/** The option's capacity; left out = a copy of the product's (required when that is left out too). */
+	static Capacity optionCapacity(Capacity value, Capacity productCapacity, String at, List<String> reasons) {
+		if (value == null) {
+			if (productCapacity == null) {
+				reasons.add(at + ": required");
+			}
+			return productCapacity;
+		}
+		Integer min = number(value.minPeople(), at + ".minPeople", 1, OPTION_PEOPLE_MAX, reasons);
+		Integer max = number(value.maxPeople(), at + ".maxPeople", 1, OPTION_PEOPLE_MAX, reasons);
+		if (min != null && max != null && max < min) {
+			reasons.add(at + ".maxPeople: at least minPeople");
+		}
+		Integer seats = number(value.seatsPerDay(), at + ".seatsPerDay", 1, SEATS_MAX, reasons);
+		if (min != null && seats != null && seats < min) {
+			reasons.add(at + ".seatsPerDay: at least minPeople");
+		}
+		return new Capacity(min, max, seats);
+	}
+
+	/** The option's guide (V33). Not provided (or left out): no guide, the rest dropped. */
+	static OptionGuide guide(OptionGuide value, String at, List<String> reasons) {
+		if (value == null || !Boolean.TRUE.equals(value.provided())) {
+			return NO_GUIDE;
+		}
+		if (value.type() == null || !GUIDE_TYPES.contains(value.type())) {
+			reasons.add(at + ".type: one of " + String.join(", ", GUIDE_TYPES));
+		}
+		List<String> languages = new ArrayList<>();
+		if (value.languages() == null || value.languages().isEmpty()) {
+			reasons.add(at + ".languages: at least one");
+		}
+		else {
+			for (String language : value.languages()) {
+				if (language == null || !GUIDE_LANGUAGES.contains(language)) {
+					reasons.add(at + ".languages: each one of " + String.join(", ", GUIDE_LANGUAGES));
+					break;
+				}
+				if (!languages.contains(language)) {
+					languages.add(language);
+				}
+			}
+			languages.sort(Comparator.comparingInt(GUIDE_LANGUAGES::indexOf));
+		}
+		String other = null;
+		if (languages.contains("other")) {
+			other = text(value.otherLanguage(), at + ".otherLanguage", 1, GUIDE_OTHER_LANGUAGE_MAX, true, reasons);
+		}
+		BigDecimal price = null;
+		if (value.included() == null) {
+			reasons.add(at + ".included: true or false");
+		}
+		else if (!value.included()) {
+			price = (value.price() != null) ? money(value.price(), at + ".price", reasons) : null;
+			if (value.price() == null) {
+				reasons.add(at + ".price: required when the guide is not included (0 or more)");
+			}
+		}
+		return new OptionGuide(true, value.type(), languages, other, value.included(), price);
+	}
+
+	/** The option's drop-off (V33): none, samePickup (pickup must be on) or other (a pin or an address). */
+	static OptionDropoff dropoff(OptionDropoff value, OptionPickup pickup, String at, List<String> reasons) {
+		if (value == null || value.mode() == null || "none".equals(value.mode())) {
+			return NO_DROPOFF;
+		}
+		if ("samePickup".equals(value.mode())) {
+			if (!PickupZones.offered(pickup)) {
+				reasons.add(at + ".mode: pickup is off");
+			}
+			return new OptionDropoff("samePickup", null, null);
+		}
+		if (!"other".equals(value.mode())) {
+			reasons.add(at + ".mode: none, samePickup or other");
+			return NO_DROPOFF;
+		}
+		boolean hasAddress = value.address() != null && !value.address().isBlank();
+		if ((value.place() == null) == !hasAddress) {
+			reasons.add(at + ": a map place or an address (one, not both)");
+			return new OptionDropoff("other", null, null);
+		}
+		if (hasAddress) {
+			return new OptionDropoff("other", null,
+					oneLine(value.address(), at + ".address", 1, DROPOFF_ADDRESS_MAX, true, reasons));
+		}
+		String name = oneLine(value.place().name(), at + ".place.name", 1, PICKUP_NAME_MAX, true, reasons);
+		point(value.place().lat(), value.place().lng(), at + ".place", reasons);
+		return new OptionDropoff("other", new DropoffPlace(name, value.place().lat(), value.place().lng()), null);
+	}
+
+	/**
+	 * The pickup zones of one option. Mode "none" (or left out): the places, center and rings
+	 * are dropped. Ids are filled in for new places and rings.
+	 */
+	static OptionPickup optionPickup(OptionPickup value, String at, List<String> reasons) {
+		if (value == null || value.mode() == null) {
+			return PickupZones.NO_PICKUP;
+		}
+		String mode = value.mode().strip();
+		String note = text(value.note(), at + ".note", 0, PICKUP_NOTE_MAX, false, reasons);
+		if (PickupZones.NONE.equals(mode)) {
+			return new OptionPickup(PickupZones.NONE, note, List.of(), null, List.of());
+		}
+		if (PickupZones.PLACES.equals(mode)) {
+			return new OptionPickup(PickupZones.PLACES, note, places(value.places(), at + ".places", reasons), null,
+					List.of());
+		}
+		if (PickupZones.RADIUS.equals(mode)) {
+			PickupCenter center = null;
+			if (value.center() == null) {
+				reasons.add(at + ".center: required");
+			}
+			else {
+				boolean ok = point(value.center().lat(), value.center().lng(), at + ".center", reasons);
+				String label = oneLine(value.center().label(), at + ".center.label", 0, PICKUP_NAME_MAX, false,
+						reasons);
+				if (ok) {
+					center = new PickupCenter(value.center().lat(), value.center().lng(), label);
+				}
+			}
+			return new OptionPickup(PickupZones.RADIUS, note, List.of(), center,
+					rings(value.rings(), at + ".rings", reasons));
+		}
+		reasons.add(at + ".mode: none, places or radius");
+		return PickupZones.NO_PICKUP;
+	}
+
+	private static List<PickupPlace> places(List<PickupPlace> values, String field, List<String> reasons) {
+		List<PickupPlace> clean = new ArrayList<>();
+		if (values == null || values.isEmpty() || values.size() > PICKUP_PLACES_MAX) {
+			reasons.add(field + ": 1 to " + PICKUP_PLACES_MAX + " places");
+			return clean;
+		}
+		Set<String> names = new HashSet<>();
+		Set<UUID> ids = new HashSet<>();
+		for (int i = 0; i < values.size(); i++) {
+			PickupPlace place = values.get(i);
+			String at = field + "[" + i + "]";
+			if (place == null) {
+				reasons.add(at + ": required");
+				continue;
+			}
+			String name = oneLine(place.name(), at + ".name", 1, PICKUP_NAME_MAX, true, reasons);
+			if (name != null && !names.add(name.toLowerCase(Locale.ROOT))) {
+				reasons.add(at + ".name: already used");
+			}
+			point(place.lat(), place.lng(), at, reasons);
+			UUID id = (place.id() != null) ? place.id() : UUID.randomUUID();
+			if (!ids.add(id)) {
+				reasons.add(at + ".id: already used");
+			}
+			clean.add(new PickupPlace(id, name, place.lat(), place.lng(), pickupPrice(place.price(), at, reasons)));
+		}
+		return clean;
+	}
+
+	private static List<PickupRing> rings(List<PickupRing> values, String field, List<String> reasons) {
+		List<PickupRing> clean = new ArrayList<>();
+		if (values == null || values.isEmpty() || values.size() > PICKUP_RINGS_MAX) {
+			reasons.add(field + ": 1 to " + PICKUP_RINGS_MAX + " rings");
+			return clean;
+		}
+		Set<UUID> ids = new HashSet<>();
+		BigDecimal previous = null;
+		for (int i = 0; i < values.size(); i++) {
+			PickupRing ring = values.get(i);
+			String at = field + "[" + i + "]";
+			if (ring == null) {
+				reasons.add(at + ": required");
+				continue;
+			}
+			BigDecimal km = ring.radiusKm();
+			if (km == null || km.signum() <= 0 || km.compareTo(PICKUP_RADIUS_MAX) > 0
+					|| km.stripTrailingZeros().scale() > 1) {
+				reasons.add(at + ".radiusKm: more than 0 and 300 km at most, 1 decimal at most");
+				km = null;
+			}
+			else {
+				km = km.setScale(1, RoundingMode.UNNECESSARY);
+				if (previous != null && km.compareTo(previous) <= 0) {
+					reasons.add(at + ".radiusKm: must be bigger than the ring before");
+				}
+				previous = km;
+			}
+			UUID id = (ring.id() != null) ? ring.id() : UUID.randomUUID();
+			if (!ids.add(id)) {
+				reasons.add(at + ".id: already used");
+			}
+			clean.add(new PickupRing(id, km, pickupPrice(ring.price(), at, reasons)));
+		}
+		return clean;
+	}
+
+	/** Latitude -90 to 90, longitude -180 to 180. */
+	private static boolean point(Double lat, Double lng, String at, List<String> reasons) {
+		boolean ok = true;
+		if (lat == null || !Double.isFinite(lat) || lat < -90 || lat > 90) {
+			reasons.add(at + ".lat: -90 to 90");
+			ok = false;
+		}
+		if (lng == null || !Double.isFinite(lng) || lng < -180 || lng > 180) {
+			reasons.add(at + ".lng: -180 to 180");
+			ok = false;
+		}
+		return ok;
+	}
+
+	/** Null = free; else the same format as the option prices. */
+	private static BigDecimal pickupPrice(BigDecimal value, String at, List<String> reasons) {
+		return (value != null) ? money(value, at + ".price", reasons) : null;
+	}
+
+	/** {@link #text} on one line (no line breaks). */
+	private static String oneLine(String value, String field, int min, int max, boolean required,
+			List<String> reasons) {
+		String clean = text(value, field, min, max, required, reasons);
+		if (clean != null && (clean.contains("\n") || clean.contains("\r"))) {
+			reasons.add(field + ": one line");
+			return null;
 		}
 		return clean;
 	}
@@ -468,14 +789,11 @@ final class ProductRules {
 			}
 			String type = extra.type();
 			if (type == null || !EXTRA_TYPES.contains(type)) {
-				reasons.add(at + ".type: one of guide, meal, other");
+				reasons.add(at + ".type: meal or other (the guide is set per option)");
 			}
 			String pricing = extra.pricing();
 			if (pricing == null || !PRICINGS.contains(pricing)) {
 				reasons.add(at + ".pricing: perPerson or perGroup");
-			}
-			else if ("guide".equals(type) && !"perGroup".equals(pricing)) {
-				reasons.add(at + ".pricing: a guide is always perGroup");
 			}
 			boolean perType = "meal".equals(type) && "perPerson".equals(pricing);
 			BigDecimal price = null;

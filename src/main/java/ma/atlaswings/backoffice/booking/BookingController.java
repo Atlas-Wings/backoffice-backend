@@ -6,6 +6,7 @@ import java.util.UUID;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 
+import ma.atlaswings.backoffice.permission.RequiresPermission;
 import ma.atlaswings.backoffice.auth.AuthUser;
 import ma.atlaswings.backoffice.booking.BookingResponse.Assignment;
 import ma.atlaswings.backoffice.booking.BookingResponse.Booking;
@@ -43,6 +44,7 @@ public class BookingController {
 	@Operation(summary = "The bookings list", description = "Newest first. Filters: search, status, toCheck, "
 			+ "paymentStatus, from, to (trip date), productId, categoryId, brandId, channelId, assignedTo (id or "
 			+ "none). sort: -createdAt, createdAt, tripDate, -tripDate. counts = the tab counts.")
+	@RequiresPermission("bookings.view")
 	@GetMapping
 	public BookingResponse.Page list(@RequestParam(required = false) String search,
 			@RequestParam(required = false) String status, @RequestParam(required = false) Boolean toCheck,
@@ -57,12 +59,14 @@ public class BookingController {
 	}
 
 	@Operation(summary = "The Assign dialog", description = "Active drivers and cars, with their trips that day.")
+	@RequiresPermission("bookings.assign")
 	@GetMapping("/fleet")
 	public List<FleetMember> fleet(@RequestParam(required = false) String date) {
 		return this.bookings.fleet(date);
 	}
 
 	@Operation(summary = "A booking", description = "Details + history. Marks it as seen. 404 booking_not_found.")
+	@RequiresPermission("bookings.view")
 	@GetMapping("/{id}")
 	public Booking get(@PathVariable UUID id) {
 		return this.bookings.get(id);
@@ -70,6 +74,7 @@ public class BookingController {
 
 	@Operation(summary = "Price and seats of a draft", description = "Never saves. bookingId: the booking being "
 			+ "edited (its own seats are not counted).")
+	@RequiresPermission({ "bookings.create", "bookings.edit" })
 	@PostMapping("/quote")
 	public Quote quote(@RequestBody(required = false) BookingInput body,
 			@RequestParam(required = false) UUID bookingId) {
@@ -78,6 +83,7 @@ public class BookingController {
 
 	@Operation(summary = "Add a booking by hand", description = "Same rules as the form. CONFIRMED by default. "
 			+ "400 invalid_booking, 409 not_enough_seats.")
+	@RequiresPermission("bookings.create")
 	@PostMapping
 	@ResponseStatus(HttpStatus.CREATED)
 	public Booking create(@AuthenticationPrincipal AuthUser actor, @RequestBody(required = false) BookingInput body) {
@@ -86,6 +92,7 @@ public class BookingController {
 
 	@Operation(summary = "Edit a booking", description = "Until locked. Prices change only when the date, option "
 			+ "or people change. 400 invalid_booking, 409 booking_locked / invalid_status / not_enough_seats.")
+	@RequiresPermission("bookings.edit")
 	@PutMapping("/{id}")
 	public Booking update(@AuthenticationPrincipal AuthUser actor, @PathVariable UUID id,
 			@RequestBody(required = false) BookingInput body) {
@@ -93,18 +100,21 @@ public class BookingController {
 	}
 
 	@Operation(summary = "Confirm (NEW → CONFIRMED)")
+	@RequiresPermission("bookings.edit")
 	@PostMapping("/{id}/confirm")
 	public Booking confirm(@AuthenticationPrincipal AuthUser actor, @PathVariable UUID id) {
 		return this.bookings.confirm(actor.id(), id);
 	}
 
 	@Operation(summary = "Mark as done", description = "CONFIRMED / ASSIGNED, from the trip date.")
+	@RequiresPermission("bookings.edit")
 	@PostMapping("/{id}/done")
 	public Booking done(@AuthenticationPrincipal AuthUser actor, @PathVariable UUID id) {
 		return this.bookings.done(actor.id(), id);
 	}
 
 	@Operation(summary = "Cancel", description = "Body {reason, note}. The seats go back. 400 invalid_cancel.")
+	@RequiresPermission("bookings.cancel")
 	@PostMapping("/{id}/cancel")
 	public Booking cancel(@AuthenticationPrincipal AuthUser actor, @PathVariable UUID id,
 			@RequestBody(required = false) BookingInput.Cancel body) {
@@ -112,6 +122,7 @@ public class BookingController {
 	}
 
 	@Operation(summary = "Set the payment by hand", description = "Body {paymentStatus, amountPaid?}.")
+	@RequiresPermission("bookings.edit")
 	@PutMapping("/{id}/payment")
 	public Booking payment(@AuthenticationPrincipal AuthUser actor, @PathVariable UUID id,
 			@RequestBody(required = false) BookingInput.PaymentChange body) {
@@ -120,6 +131,7 @@ public class BookingController {
 
 	@Operation(summary = "Assign or reassign", description = "Body {userId, vehicleClassId?}. Busy is allowed "
 			+ "(busy flag). Returns wa.me links for the new and the previous fleet member.")
+	@RequiresPermission("bookings.assign")
 	@PutMapping("/{id}/assignment")
 	public Assignment assign(@AuthenticationPrincipal AuthUser actor, @PathVariable UUID id,
 			@RequestBody(required = false) BookingInput.Assign body) {
@@ -127,6 +139,7 @@ public class BookingController {
 	}
 
 	@Operation(summary = "Unassign (ASSIGNED → CONFIRMED)")
+	@RequiresPermission("bookings.assign")
 	@DeleteMapping("/{id}/assignment")
 	public Booking unassign(@AuthenticationPrincipal AuthUser actor, @PathVariable UUID id) {
 		return this.bookings.unassign(actor.id(), id);

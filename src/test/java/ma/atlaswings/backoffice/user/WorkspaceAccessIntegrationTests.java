@@ -9,8 +9,9 @@ import ma.atlaswings.backoffice.IntegrationTestBase;
 import org.junit.jupiter.api.Test;
 
 /**
- * Owner decision: the sidebar's Workspace (Users, Action log) is OWNER only. Every endpoint
- * behind it answers 403 to a MANAGER or FLEET user; their own endpoints keep working.
+ * The sidebar's Workspace (Users, Action log): OWNER, and MANAGERs with the keys (permissions
+ * module). A manager with the day-one keys and a FLEET user get 403 on every endpoint behind it;
+ * their own endpoints keep working.
  */
 class WorkspaceAccessIntegrationTests extends IntegrationTestBase {
 
@@ -44,7 +45,10 @@ class WorkspaceAccessIntegrationTests extends IntegrationTestBase {
 					default -> client.delete(call[1]);
 				};
 				assertThat(response.statusCode()).as(email + " " + call[0] + " " + call[1]).isEqualTo(403);
-				assertThat(response.body()).as(call[1]).contains("\"error\":\"forbidden\"");
+				// FLEET: the role filter. A manager without the keys: missing_permission, or owner_only.
+				assertThat(response.body()).as(call[1])
+					.containsAnyOf(email.startsWith("driver") ? new String[] { "\"error\":\"forbidden\"" }
+							: new String[] { "\"error\":\"missing_permission\"", "\"error\":\"owner_only\"" });
 			}
 		}
 		// Nothing happened to the driver.

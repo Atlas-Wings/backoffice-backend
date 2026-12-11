@@ -27,7 +27,11 @@ public record ProductResponse(UUID id, String name, UUID categoryId, List<Catego
 		List<OptionResponse> options, Integer freeCancellationHours, Pickup pickup, Capacity capacity, Payment payment,
 		List<Extra> extras, boolean active, List<ImageResponse> images, int optionCount, BigDecimal priceFrom,
 		String currency, long requestCount, boolean canDelete, Instant createdAt, Instant updatedAt,
-		UserResponse.Inviter updatedBy) {
+		UserResponse.Inviter updatedBy, List<FaqResponse> faqs, String slug, List<LabelService.LabelRef> labels) {
+
+	/** One FAQ item, in order. */
+	public record FaqResponse(UUID id, String question, String answer) {
+	}
 
 	public record CategoryRef(UUID id, String name) {
 	}
@@ -36,8 +40,16 @@ public record ProductResponse(UUID id, String name, UUID categoryId, List<Catego
 			Integer maxAge, Integer minCount, Integer maxCount) {
 	}
 
+	/**
+	 * @param pickup the option's pickup zones (mode "none" when it has none)
+	 * @param capacity the option's people per booking and seats per day
+	 * @param guide the option's guide ({provided:false} when none)
+	 * @param dropoff the option's drop-off ({mode:"none"} when none)
+	 */
 	public record OptionResponse(UUID id, String name, String description, Integer durationMinutes,
-			List<String> startTimes, List<String> included, List<String> notIncluded, List<PriceResponse> prices) {
+			List<String> startTimes, List<String> included, List<String> notIncluded, List<PriceResponse> prices,
+			ProductRequest.OptionPickup pickup, Capacity capacity, ProductRequest.OptionGuide guide,
+			ProductRequest.OptionDropoff dropoff) {
 	}
 
 	/** @param discountPercent null, or round((1 - price / oldPrice) x 100) */
@@ -56,13 +68,14 @@ public record ProductResponse(UUID id, String name, UUID categoryId, List<Catego
 	 * One row of the products list.
 	 * @param priceFromOldPrice the old price of the same option and people type as priceFrom (null =
 	 * no discount)
-	 * @param seatsPerDay the seats limit per day
+	 * @param seatsPerDay the seats per day of all the options together
 	 * @param pickupAvailable the product offers a pickup
 	 * @param requestsPerMonth 12 numbers, January to December of the year asked for (the Requests chart)
 	 */
 	public record Row(UUID id, String name, String overview, UUID categoryId, List<String> categoryPath,
 			String mainImageUrl, int optionCount, BigDecimal priceFrom, BigDecimal priceFromOldPrice, String currency,
-			int seatsPerDay, boolean pickupAvailable, long requestCount, List<Long> requestsPerMonth, boolean active, Instant updatedAt) {
+			int seatsPerDay, boolean pickupAvailable, long requestCount, List<Long> requestsPerMonth, boolean active, Instant updatedAt,
+			String slug, List<LabelService.LabelRef> labels) {
 	}
 
 }

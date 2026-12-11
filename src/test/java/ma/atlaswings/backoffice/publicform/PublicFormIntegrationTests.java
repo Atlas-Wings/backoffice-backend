@@ -147,11 +147,13 @@ class PublicFormIntegrationTests extends IntegrationTestBase {
 				"{\"dates\":[\"" + day + "\"],\"price\":{\"direction\":\"raise\",\"type\":\"amount\",\"value\":5}}"));
 		ok(manager.put("/api/products/" + this.productId + "/calendar/days",
 				"{\"dates\":[\"" + dayOff + "\"],\"active\":false}"));
-		// 6 seats a day: a manual booking takes them all.
-		assertThat(manager.post("/api/bookings", """
-				{"productId":"%s","optionId":"%s","tripDate":"%s","startTime":"08:00","people":{"adult":6},
-				 "customer":{"fullName":"Emma Laurent","phone":"+33 6 12 34 56 78"}}""".formatted(this.productId,
-				this.groupOption, full)).statusCode()).isEqualTo(201);
+		// 6 seats a day per option (V34): manual bookings take them all in both options.
+		for (String option : java.util.List.of(this.groupOption, this.privateOption)) {
+			assertThat(manager.post("/api/bookings", """
+					{"productId":"%s","optionId":"%s","tripDate":"%s","startTime":"08:00","people":{"adult":6},
+					 "customer":{"fullName":"Emma Laurent","phone":"+33 6 12 34 56 78"}}""".formatted(this.productId,
+					option, full)).statusCode()).isEqualTo(201);
+		}
 
 		Client visitor = client();
 		String withBrand = "/api/public/availability?brand=" + BRAND + "&product=" + this.productId;
@@ -171,10 +173,19 @@ class PublicFormIntegrationTests extends IntegrationTestBase {
 		assertThat(status(visitor, withBrand, full)).isEqualTo("full");
 		assertThat(status(visitor, withBrand, dayOff)).isEqualTo("closed");
 		assertThat(day(visitor, withBrand, full).get("prices").isNull()).isTrue();
+		assertThat(day(visitor, withBrand, full).get("options").get(this.groupOption).get("status").asString())
+			.isEqualTo("full");
+		// One option full, the other open: the day is open, with the open option's prices only.
+		this.jdbc.update("UPDATE bookings SET status = 'CANCELLED' WHERE option_id = ?::uuid", this.privateOption);
+		JsonNode half = day(visitor, withBrand, full);
+		assertThat(half.get("status").asString()).isEqualTo("open");
+		assertThat(half.get("options").get(this.groupOption).get("status").asString()).isEqualTo("full");
+		assertThat(half.get("options").get(this.privateOption).get("seatsLeft").asInt()).isEqualTo(6);
+		assertThat(half.get("prices").has(this.groupOption)).isFalse();
 		// Without the brand, its stop does not count.
 		assertThat(status(visitor, withoutBrand, brandStopped)).isEqualTo("open");
 		assertThat(ok(visitor.get(withoutBrand + "&month=" + YearMonth.from(full))).toString())
-			.doesNotContain("seats");
+			.doesNotContain("seatsTaken", "seatsLimit");
 
 		assertError(visitor.get("/api/public/availability?product=" + this.productId + "&month=2020-01"), 400,
 				"invalid_month");
@@ -447,7 +458,7 @@ class PublicFormIntegrationTests extends IntegrationTestBase {
 				 "pickup":{"available":true},
 				 "capacity":{"minPeople":1,"maxPeople":%d,"seatsPerDay":%d},
 				 "payment":{"depositType":"percent","depositValue":30,"allowFullPayment":true},
-				 "extras":[{"name":"Guide","type":"guide","pricing":"perGroup","price":30}]}""".formatted(this.categoryId,
+				 "extras":[{"name":"Guide","type":"other","pricing":"perGroup","price":30}]}""".formatted(this.categoryId,
 				seats, seats)));
 		this.productId = product.get("id").asString();
 		this.groupOption = product.get("options").get(0).get("id").asString();

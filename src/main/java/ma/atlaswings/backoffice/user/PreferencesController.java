@@ -38,14 +38,16 @@ public class PreferencesController {
 		this.clock = clock;
 	}
 
-	@Operation(summary = "My appearance settings", description = "Saved values merged over the defaults.")
+	@Operation(summary = "My appearance settings (DEPRECATED)", deprecated = true,
+			description = "Use the workspace appearance (GET /api/public/workspace or appearance in /api/auth/me). "
+					+ "Saved values merged over the defaults.")
 	@GetMapping("/api/me/preferences")
 	@Transactional(readOnly = true)
 	public AppearancePreferences get(@AuthenticationPrincipal AuthUser principal) {
 		return currentUser(principal).getPreferences();
 	}
 
-	@Operation(summary = "Save my appearance settings",
+	@Operation(summary = "Save my appearance settings (DEPRECATED)", deprecated = true,
 			description = "Full object with an allowed value for every field and version 4 (3 still accepted), "
 					+ "no other keys. iconSet, iconStyle, menuOpenOnHover, stickyHeaders and showTooltips may be "
 					+ "left out (a missing switch keeps its saved value).")

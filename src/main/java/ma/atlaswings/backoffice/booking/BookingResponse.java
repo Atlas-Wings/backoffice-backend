@@ -56,8 +56,21 @@ public final class BookingResponse {
 	public record SeatsThatDay(int taken, int limit) {
 	}
 
+	/**
+	 * @param pickupPrice the pickup zone price (part of the total); null = no pickup zone
+	 * @param guidePrice the added guide's price (part of the total); null = no paid guide
+	 */
 	public record Price(List<PeopleLine> people, List<ExtraLine> extras, BigDecimal total, BigDecimal depositDue,
-			BigDecimal amountPaid, BigDecimal leftToPay, Payment paymentRule) {
+			BigDecimal amountPaid, BigDecimal leftToPay, Payment paymentRule, BigDecimal pickupPrice,
+			BigDecimal guidePrice) {
+	}
+
+	/**
+	 * The guide copied on a booking (V35): an included guide, or one the customer added.
+	 * @param price per booking, part of the total; null when included
+	 */
+	public record GuideCopy(String type, List<String> languages, String otherLanguage, boolean included,
+			BigDecimal price) {
 	}
 
 	public record CancelInfo(String reason, String note, Instant at, Ref by) {
@@ -70,7 +83,9 @@ public final class BookingResponse {
 
 	/**
 	 * The booking details (side panel). formDetails: only for source FORM (messaging app, language,
-	 * the product name from the link, tracking, browser), else null.
+	 * the product name from the link, tracking, browser), else null. pickupZone: the pickup point,
+	 * zone and price copied when booked (null = the option had no pickup zones). guide and dropoff:
+	 * copies of the option's guide (included or added) and drop-off (null = none).
 	 */
 	public record Booking(UUID id, String reference, Instant createdAt, ProductDetails product, UUID optionId,
 			String optionName, LocalDate tripDate, String startTime, int peopleCount, List<PeopleCount> people,
@@ -80,7 +95,9 @@ public final class BookingResponse {
 			boolean paidBySystem, String source, Ref createdBy, Ref brand, Ref channel, FleetRef assignedTo,
 			Instant assignedAt, String internalNote, CancelInfo cancel, boolean seen, boolean locked, Instant lockedAt,
 			boolean toCheck, Instant updatedAt, Ref updatedBy, String cardText, List<String> warnings,
-			tools.jackson.databind.JsonNode formDetails, List<HistoryEntry> history) {
+			tools.jackson.databind.JsonNode formDetails, List<HistoryEntry> history,
+			ma.atlaswings.backoffice.product.PickupZones.Zone pickupZone, GuideCopy guide,
+			ma.atlaswings.backoffice.product.ProductRequest.OptionDropoff dropoff) {
 	}
 
 	/**

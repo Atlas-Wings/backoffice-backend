@@ -8,6 +8,7 @@ import java.util.UUID;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 
+import ma.atlaswings.backoffice.permission.RequiresPermission;
 import ma.atlaswings.backoffice.auth.AuthUser;
 import ma.atlaswings.backoffice.common.PageResponse;
 import ma.atlaswings.backoffice.product.ProductResponse.ImageResponse;
@@ -52,6 +53,7 @@ public class ProductController {
 	@Operation(summary = "What the edit page needs", description = "The category tree (visible: active and every "
 			+ "category above it active), the people types and trust signals a product can turn on, the free "
 			+ "cancellation choices, and the Form settings rule infantsCountTowardMax.")
+	@RequiresPermission("products.view")
 	@GetMapping("/options")
 	public ProductService.Options options() {
 		return this.products.options();
@@ -61,15 +63,29 @@ public class ProductController {
 			+ "and all its sub-categories. sort: name (default), -name, updatedAt, -updatedAt, priceFrom, "
 			+ "-priceFrom. size 1-100. Each row has requestsPerMonth (12 numbers, Jan..Dec of year, default "
 			+ "this year; zeros until Module 4).")
+	@RequiresPermission("products.view")
 	@GetMapping
 	public PageResponse<ProductResponse.Row> list(@RequestParam(required = false) String search,
 			@RequestParam(required = false) UUID categoryId, @RequestParam(required = false) Boolean active,
+			@RequestParam(required = false) java.util.List<UUID> labelIds,
 			@RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "25") int size,
 			@RequestParam(required = false) String sort, @RequestParam(required = false) Integer year) {
-		return this.products.list(search, categoryId, active, page, size, sort, year);
+		return this.products.list(search, categoryId, active, (labelIds != null) ? labelIds : java.util.List.of(), page,
+				size, sort, year);
+	}
+
+	@Operation(summary = "Is this website slug free?",
+			description = "slug: any text (it is cleaned first). excludeId: the product being edited. "
+					+ "{available, normalized, reason: invalid | reserved | taken | null}. Saves nothing.")
+	@RequiresPermission({ "products.create", "products.edit" })
+	@GetMapping("/slug-available")
+	public ProductService.SlugCheck slugAvailable(@RequestParam(required = false) String slug,
+			@RequestParam(required = false) UUID excludeId) {
+		return this.products.slugAvailable(slug, excludeId);
 	}
 
 	@Operation(summary = "One product")
+	@RequiresPermission("products.view")
 	@GetMapping("/{id}")
 	public ProductResponse get(@PathVariable UUID id) {
 		return this.products.get(id);
@@ -77,6 +93,7 @@ public class ProductController {
 
 	@Operation(summary = "New product", description = "400 invalid_product with one reason per problem, each "
 			+ "starting with the field (\"capacity.maxPeople: at least minPeople\"). Upload images after.")
+	@RequiresPermission("products.create")
 	@PostMapping
 	@ResponseStatus(HttpStatus.CREATED)
 	public ProductResponse create(@AuthenticationPrincipal AuthUser actor, @RequestBody ProductRequest body) {
@@ -85,6 +102,7 @@ public class ProductController {
 
 	@Operation(summary = "Edit a product", description = "The full product (a list left out = empty; active "
 			+ "left out = unchanged). 404 product_not_found, 400 invalid_product.")
+	@RequiresPermission("products.edit")
 	@PutMapping("/{id}")
 	public ProductResponse update(@AuthenticationPrincipal AuthUser actor, @PathVariable UUID id,
 			@RequestBody ProductRequest body) {
@@ -92,12 +110,14 @@ public class ProductController {
 	}
 
 	@Operation(summary = "Turn a product on")
+	@RequiresPermission("products.toggle")
 	@PostMapping("/{id}/activate")
 	public ProductResponse activate(@AuthenticationPrincipal AuthUser actor, @PathVariable UUID id) {
 		return this.products.setActive(actor.id(), id, true);
 	}
 
 	@Operation(summary = "Turn a product off", description = "Hidden from the booking forms; its requests stay.")
+	@RequiresPermission("products.toggle")
 	@PostMapping("/{id}/deactivate")
 	public ProductResponse deactivate(@AuthenticationPrincipal AuthUser actor, @PathVariable UUID id) {
 		return this.products.setActive(actor.id(), id, false);
@@ -105,27 +125,31 @@ public class ProductController {
 
 	@Operation(summary = "Delete a product", description = "Only with no requests (PRD-09): otherwise 409 "
 			+ "product_has_requests (turn it off instead).")
+	@RequiresPermission("products.delete")
 	@DeleteMapping("/{id}")
 	@ResponseStatus(HttpStatus.NO_CONTENT)
 	public void delete(@AuthenticationPrincipal AuthUser actor, @PathVariable UUID id) {
 		this.products.delete(actor.id(), id);
 	}
 
-	@Operation(summary = "The product calendar", description = "from, to: YYYY-MM-DD, both included, at most 366 "
-			+ "days. Without them: month YYYY-MM (left out: this month, Casablanca). Per day: active, seatsLimit "
-			+ "(day override or product), seatsTaken and bookings (0 until Module 4), full, past, basePrice "
-			+ "(Adult price of the cheapest option), price (with the day's price change), custom, override. 400 "
-			+ "invalid_range.")
+	@Operation(summary = "The calendar of one option", description = "optionId: left out = the first option. "
+			+ "from, to: YYYY-MM-DD, both included, at most 366 days. Without them: month YYYY-MM (left out: this "
+			+ "month, Casablanca). Per day: active, seatsLimit (day override or the option's), seatsTaken and "
+			+ "bookings of this option, full, past, basePrice (the option's Adult price), price (with the day's "
+			+ "price change), custom, override. 400 invalid_range.")
+	@RequiresPermission("products.view")
 	@GetMapping("/{id}/calendar")
-	public ProductCalendarService.Calendar calendar(@PathVariable UUID id, @RequestParam(required = false) String from,
+	public ProductCalendarService.Calendar calendar(@PathVariable UUID id,
+			@RequestParam(required = false) UUID optionId, @RequestParam(required = false) String from,
 			@RequestParam(required = false) String to, @RequestParam(required = false) String month) {
-		return this.calendar.calendar(id, from, to, month);
+		return this.calendar.calendar(id, optionId, from, to, month);
 	}
 
 	@Operation(summary = "Change some days", description = "Body: dates (1-366, today or later) and at least one "
 			+ "of price {direction raise|lower, type percent|amount, value}, active, seatsLimit (1-10000). Left "
-			+ "out = no change. Returns the changed days. Action log PRODUCT_DAYS_CHANGED (OPERATIONS). 400 "
+			+ "out = no change. optionIds: the options (left out = every option). Returns the days of the first one. Action log PRODUCT_DAYS_CHANGED (OPERATIONS). 400 "
 			+ "invalid_day_change.")
+	@RequiresPermission("products.edit")
 	@PutMapping("/{id}/calendar/days")
 	public ProductCalendarService.Days changeDays(@AuthenticationPrincipal AuthUser actor, @PathVariable UUID id,
 			@RequestBody(required = false) ProductCalendarService.DaysChange body) {
@@ -133,7 +157,8 @@ public class ProductController {
 	}
 
 	@Operation(summary = "Reset some days to the product settings", description = "Body: dates (1-366, today or "
-			+ "later). Returns the days. Action log PRODUCT_DAYS_RESET (OPERATIONS). 400 invalid_day_change.")
+			+ "later), optionIds (left out = every option). Returns the days of the first one. Action log PRODUCT_DAYS_RESET (OPERATIONS). 400 invalid_day_change.")
+	@RequiresPermission("products.edit")
 	@DeleteMapping("/{id}/calendar/days")
 	public ProductCalendarService.Days resetDays(@AuthenticationPrincipal AuthUser actor, @PathVariable UUID id,
 			@RequestBody(required = false) ProductCalendarService.DaysReset body) {
@@ -142,6 +167,7 @@ public class ProductController {
 
 	@Operation(summary = "Add an image (last)", description = "Multipart part \"file\": JPG, PNG or WebP, 5 MB at "
 			+ "most, 20 per product. 400 invalid_image, 413 file_too_large, 409 too_many_images.")
+	@RequiresPermission({ "products.create", "products.edit" })
 	@PostMapping(path = "/{id}/images", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
 	@ResponseStatus(HttpStatus.CREATED)
 	public ImageResponse addImage(@AuthenticationPrincipal AuthUser actor, @PathVariable UUID id,
@@ -153,6 +179,7 @@ public class ProductController {
 	}
 
 	@Operation(summary = "One image (the bytes)")
+	@RequiresPermission("products.view")
 	@GetMapping("/{id}/images/{imageId}")
 	public ResponseEntity<byte[]> image(@PathVariable UUID id, @PathVariable UUID imageId) {
 		ProductImageService.Image image = this.images.read(id, imageId);
@@ -167,6 +194,7 @@ public class ProductController {
 
 	@Operation(summary = "New image order", description = "Body: {\"ids\": [every image id]}; the first one is "
 			+ "the main image. 400 invalid_order.")
+	@RequiresPermission({ "products.create", "products.edit" })
 	@PutMapping("/{id}/images/order")
 	public List<ImageResponse> reorderImages(@AuthenticationPrincipal AuthUser actor, @PathVariable UUID id,
 			@RequestBody OrderRequest body) {
@@ -174,6 +202,7 @@ public class ProductController {
 	}
 
 	@Operation(summary = "Remove an image", description = "404 image_not_found.")
+	@RequiresPermission({ "products.create", "products.edit" })
 	@DeleteMapping("/{id}/images/{imageId}")
 	@ResponseStatus(HttpStatus.NO_CONTENT)
 	public void removeImage(@AuthenticationPrincipal AuthUser actor, @PathVariable UUID id,

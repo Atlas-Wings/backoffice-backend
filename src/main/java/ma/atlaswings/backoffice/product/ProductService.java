@@ -103,9 +103,12 @@ public class ProductService {
 
 	private final ZoneId zone;
 
+	private final LabelService labels;
+
 	public ProductService(JdbcTemplate jdbc, JsonMapper json, CategoryRepository categories,
 			FormSettingsService formSettings, ProductUsage usage, ImageStorage storage, AuditLog auditLog, Clock clock,
-			@Value("${app.time-zone}") String timeZone) {
+			@Value("${app.time-zone}") String timeZone, LabelService labels) {
+		this.labels = labels;
 		this.jdbc = jdbc;
 		this.json = json;
 		this.categories = categories;
@@ -134,6 +137,13 @@ public class ProductService {
 	@Transactional(readOnly = true)
 	public PageResponse<ProductResponse.Row> list(String search, UUID categoryId, Boolean active, int page, int size,
 			String sort, Integer year) {
+		return list(search, categoryId, active, List.of(), page, size, sort, year);
+	}
+
+	/** @param labelIds products with any of these labels (empty = no filter) */
+	@Transactional(readOnly = true)
+	public PageResponse<ProductResponse.Row> list(String search, UUID categoryId, Boolean active, List<UUID> labelIds,
+			int page, int size, String sort, Integer year) {
 		if (page < 0 || size < 1 || size > PAGE_SIZE_MAX) {
 			throw ApiException.badRequest("validation_error", "The request is not valid",
 					List.of("page: 0 or more; size: 1 to " + PAGE_SIZE_MAX));
@@ -166,13 +176,19 @@ public class ProductService {
 			where.append(" AND p.active = ?");
 			args.add(active);
 		}
+		if (labelIds != null && !labelIds.isEmpty()) {
+			where.append(" AND EXISTS (SELECT 1 FROM product_labels pl WHERE pl.product_id = p.id AND pl.label_id = ANY (?))");
+			args.add(labelIds.toArray(new UUID[0]));
+		}
 		Long total = this.jdbc.queryForObject("SELECT count(*) FROM products p" + where, Long.class, args.toArray());
 		List<Object> pageArgs = new ArrayList<>(args);
 		pageArgs.add(size);
 		pageArgs.add((long) page * size);
 		List<ProductResponse.Row> rows = this.jdbc.query("""
-				SELECT p.id, p.name, p.overview, p.category_id, p.active, p.updated_at, p.price_from,
-				       p.price_from_old_price, p.seats_per_day, (p.pickup ->> 'available')::boolean AS pickup_available,
+				SELECT p.id, p.name, p.overview, p.category_id, p.active, p.updated_at, p.price_from, p.slug,
+				       p.price_from_old_price, (p.pickup ->> 'available')::boolean AS pickup_available,
+				       (SELECT coalesce(sum(coalesce((o -> 'capacity' ->> 'seatsPerDay')::int, p.seats_per_day)), 0)
+				        FROM jsonb_array_elements(p.options) o) AS seats_per_day,
 				       jsonb_array_length(p.options) AS option_count,
 				       (SELECT i.id FROM product_images i WHERE i.product_id = p.id
 				        ORDER BY i.position LIMIT 1) AS main_image
@@ -185,8 +201,16 @@ public class ProductService {
 					(mainImage != null) ? imageUrl(id, mainImage) : null, rs.getInt("option_count"),
 					rs.getBigDecimal("price_from"), rs.getBigDecimal("price_from_old_price"), CURRENCY,
 					rs.getInt("seats_per_day"), rs.getBoolean("pickup_available"), this.usage.requestCount(id), months(this.usage.requestsPerMonth(id, chartYear)),
-					rs.getBoolean("active"), rs.getTimestamp("updated_at").toInstant());
+					rs.getBoolean("active"), rs.getTimestamp("updated_at").toInstant(), rs.getString("slug"), List.of());
 		}, pageArgs.toArray());
+		Map<UUID, List<LabelService.LabelRef>> labels = this.labels
+			.ofProducts(rows.stream().map(ProductResponse.Row::id).toList());
+		rows = rows.stream()
+			.map((r) -> new ProductResponse.Row(r.id(), r.name(), r.overview(), r.categoryId(), r.categoryPath(),
+					r.mainImageUrl(), r.optionCount(), r.priceFrom(), r.priceFromOldPrice(), r.currency(),
+					r.seatsPerDay(), r.pickupAvailable(), r.requestCount(), r.requestsPerMonth(), r.active(),
+					r.updatedAt(), r.slug(), labels.getOrDefault(r.id(), List.of())))
+			.toList();
 		long totalItems = (total != null) ? total : 0;
 		return new PageResponse<>(rows, page, size, totalItems, (int) ((totalItems + size - 1) / size));
 	}
@@ -200,7 +224,14 @@ public class ProductService {
 	@Transactional
 	public ProductResponse create(UUID actorId, ProductRequest body) {
 		Tree tree = tree();
-		ProductRequest product = ProductRules.check(body, tree::problem, true);
+		List<String> labelProblems = this.labels.problems((body != null) ? body.labelIds() : null, Set.of());
+		ProductRequest checked = ProductRules.check(body, tree::problem, true, labelProblems);
+		if (checked.slug() != null && slugTaken(checked.slug(), null)) {
+			throw ProductRules.invalid(List.of("slug: already taken"));
+		}
+		String slug = (checked.slug() != null) ? checked.slug()
+				: Slugs.fromName(checked.name(), (candidate) -> slugTaken(candidate, null));
+		ProductRequest product = checked.withFaqs((checked.faqs() != null) ? checked.faqs() : List.of()).withSlug(slug);
 		UUID id = UUID.randomUUID();
 		Instant now = this.clock.instant();
 		this.jdbc.update("""
@@ -208,16 +239,20 @@ public class ProductService {
 				                      included, not_included, need_to_know, trust_signals, people_types, options,
 				                      free_cancellation_hours, pickup, min_people, max_people, seats_per_day,
 				                      price_from, price_from_old_price, payment, extras, active, created_at, updated_at,
-				                      updated_by)
+				                      updated_by, slug)
 				VALUES (?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?::jsonb, ?::jsonb, ?::jsonb, ?::jsonb, ?::jsonb, ?,
-				        ?::jsonb, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?, ?, ?, ?)""", id, product.name(),
+				        ?::jsonb, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?, ?, ?, ?, ?)""", id, product.name(),
 				product.categoryId(), product.overview(), product.description(), write(product.highlights()), write(product.included()), write(product.notIncluded()),
 				write(product.needToKnow()), write(product.trustSignals()), write(product.peopleTypes()),
 				write(product.options()), product.freeCancellationHours(), write(product.pickup()),
 				product.capacity().minPeople(), product.capacity().maxPeople(), product.capacity().seatsPerDay(),
 				priceFrom(product), priceFromOldPrice(product), write(product.payment()), write(product.extras()),
-				product.active(), Timestamp.from(now), Timestamp.from(now), actorId);
+				product.active(), Timestamp.from(now), Timestamp.from(now), actorId, slug);
+		writeFaqs(id, product.faqs());
 		this.auditLog.record(AuditAction.PRODUCT_CREATED, actorId, TARGET, id, null, product);
+		if (body.labelIds() != null) {
+			this.labels.setForProduct(actorId, id, body.labelIds());
+		}
 		return get(id);
 	}
 
@@ -231,11 +266,28 @@ public class ProductService {
 		Stored stored = load(id);
 		Tree tree = tree();
 		ProductRequest before = stored.product();
-		ProductRequest product = ProductRules.check(body,
+		Set<UUID> currentLabels = new HashSet<>(
+				this.labels.ofProduct(id).stream().map(LabelService.LabelRef::id).toList());
+		List<String> labelProblems = this.labels.problems((body != null) ? body.labelIds() : null, currentLabels);
+		// The product-level capacity is passed through: left out = unchanged.
+		ProductRequest given = (body != null && body.capacity() == null) ? body.withCapacity(before.capacity()) : body;
+		ProductRequest checked = ProductRules.check(given,
 				(categoryId) -> (categoryId.equals(before.categoryId()) && tree.contains(categoryId)) ? null
 						: tree.problem(categoryId),
-				before.active());
+				before.active(), labelProblems);
+		// Left out: the FAQ and the slug stay as they are.
+		if (checked.slug() != null && slugTaken(checked.slug(), id)) {
+			throw ProductRules.invalid(List.of("slug: already taken"));
+		}
+		ProductRequest product = checked.withFaqs((checked.faqs() != null) ? checked.faqs() : before.faqs())
+			.withSlug((checked.slug() != null) ? checked.slug() : before.slug());
 		if (!product.equals(before)) {
+			if (!product.slug().equals(before.slug())) {
+				this.jdbc.update("UPDATE products SET slug = ? WHERE id = ?", product.slug(), id);
+			}
+			if (!product.faqs().equals(before.faqs())) {
+				writeFaqs(id, product.faqs());
+			}
 			this.jdbc.update("""
 					UPDATE products SET name = ?, category_id = ?, overview = ?, description = ?, highlights = ?::jsonb, included = ?::jsonb, not_included = ?::jsonb, need_to_know = ?::jsonb,
 					       trust_signals = ?::jsonb, people_types = ?::jsonb, options = ?::jsonb,
@@ -251,6 +303,9 @@ public class ProductService {
 					write(product.payment()),
 					write(product.extras()), product.active(), Timestamp.from(this.clock.instant()), actorId, id);
 			this.auditLog.record(AuditAction.PRODUCT_UPDATED, actorId, TARGET, id, before, product);
+		}
+		if (body.labelIds() != null) {
+			this.labels.setForProduct(actorId, id, body.labelIds());
 		}
 		return get(id);
 	}
@@ -346,7 +401,60 @@ public class ProductService {
 		if (found.isEmpty()) {
 			throw notFound();
 		}
-		return found.get(0);
+		Stored stored = found.get(0);
+		List<ProductRequest.Faq> faqs = faqRows(id).stream()
+			.map((f) -> new ProductRequest.Faq(f.question(), f.answer()))
+			.toList();
+		String slug = this.jdbc.queryForObject("SELECT slug FROM products WHERE id = ?", String.class, id);
+		return new Stored(stored.id(), stored.product().withFaqs(faqs).withSlug(slug), stored.createdAt(),
+				stored.updatedAt(), stored.updatedBy());
+	}
+
+	/**
+	 * The slug check while typing: cleaned, then free or why not.
+	 * @param excludeId the product being edited (its own slug is fine), or null
+	 */
+	@Transactional(readOnly = true)
+	public SlugCheck slugAvailable(String slug, UUID excludeId) {
+		String normalized = Slugs.normalize(slug);
+		if (!Slugs.isValid(normalized)) {
+			return new SlugCheck(false, normalized.isEmpty() ? null : normalized, "invalid");
+		}
+		if (Slugs.isReserved(normalized)) {
+			return new SlugCheck(false, normalized, "reserved");
+		}
+		return slugTaken(normalized, excludeId) ? new SlugCheck(false, normalized, "taken")
+				: new SlugCheck(true, normalized, null);
+	}
+
+	private boolean slugTaken(String slug, UUID excludeId) {
+		Integer count = this.jdbc.queryForObject("SELECT count(*) FROM products WHERE slug = ? AND id <> ?",
+				Integer.class, slug, (excludeId != null) ? excludeId : new UUID(0, 0));
+		return count != null && count > 0;
+	}
+
+	/** @param reason invalid, reserved or taken (null when available) */
+	public record SlugCheck(boolean available, String normalized, String reason) {
+	}
+
+	/** The FAQ of a product, in order, with ids. */
+	private List<ProductResponse.FaqResponse> faqRows(UUID productId) {
+		return this.jdbc.query("SELECT id, question, answer FROM product_faqs WHERE product_id = ? ORDER BY position",
+				(rs, n) -> new ProductResponse.FaqResponse(rs.getObject("id", UUID.class), rs.getString("question"),
+						rs.getString("answer")),
+				productId);
+	}
+
+	/** Replaces the FAQ list (new ids). */
+	private void writeFaqs(UUID productId, List<ProductRequest.Faq> faqs) {
+		this.jdbc.update("DELETE FROM product_faqs WHERE product_id = ?", productId);
+		Timestamp now = Timestamp.from(this.clock.instant());
+		for (int i = 0; i < faqs.size(); i++) {
+			this.jdbc.update("""
+					INSERT INTO product_faqs (id, product_id, position, question, answer, created_at, updated_at)
+					VALUES (?, ?, ?, ?, ?, ?, ?)""", UUID.randomUUID(), productId, i + 1, faqs.get(i).question(),
+					faqs.get(i).answer(), now, now);
+		}
 	}
 
 	static ApiException notFound() {
@@ -406,7 +514,9 @@ public class ProductService {
 						.stream()
 						.map((price) -> new PriceResponse(price.peopleType(), price.price(), price.oldPrice(),
 								discountPercent(price.price(), price.oldPrice())))
-						.toList()))
+						.toList(),
+					PickupZones.of(option.pickup()), OptionDefaults.capacity(p, option), OptionDefaults.guide(option.guide()),
+					OptionDefaults.dropoff(option.dropoff())))
 			.toList();
 		List<ImageResponse> images = this.jdbc.query("""
 				SELECT id, content_type, size_bytes, position FROM product_images WHERE product_id = ?
@@ -420,7 +530,8 @@ public class ProductService {
 				p.description(), p.highlights(), p.included(), p.notIncluded(), p.needToKnow(),
 				p.trustSignals(), peopleTypes, options, p.freeCancellationHours(), p.pickup(), p.capacity(),
 				p.payment(), p.extras(), p.active(), images, options.size(), priceFrom(p), CURRENCY, requests,
-				requests == 0, stored.createdAt(), stored.updatedAt(), stored.updatedBy());
+				requests == 0, stored.createdAt(), stored.updatedAt(), stored.updatedBy(), faqRows(stored.id()),
+				p.slug(), this.labels.ofProduct(stored.id()));
 	}
 
 

@@ -87,7 +87,8 @@ public class SecurityConfig {
 				// The public booking form: a brand's logo, the form, the open days (read only, no personal
 				// data) and sending a request (PublicFormController: limited per IP).
 				.requestMatchers(HttpMethod.GET, "/api/public/brands/*/logo", "/api/public/form",
-						"/api/public/availability", "/api/public/products/*/image")
+						"/api/public/availability", "/api/public/products/*/image", "/api/public/favicon",
+						"/api/public/workspace", "/api/public/legal", "/api/public/legal/*")
 				.permitAll()
 				.requestMatchers(HttpMethod.POST, "/api/public/requests")
 				.permitAll();
@@ -99,10 +100,12 @@ public class SecurityConfig {
 				.hasAuthority(SessionLogin.TWO_FACTOR_PENDING)
 				.requestMatchers(HttpMethod.POST, "/api/auth/2fa/setup", "/api/auth/2fa/confirm")
 				.hasAnyAuthority(SessionLogin.TWO_FACTOR_PENDING, "ROLE_OWNER", "ROLE_MANAGER", "ROLE_FLEET");
-			// The Workspace (Users, Action log) and Configuration (Module 2): OWNER only (owner decision,
-			// CFG-01). Managers and Fleet get 403. Their own data stays under /api/me and /api/auth.
-			requests.requestMatchers("/api/users", "/api/users/**", "/api/audit", "/api/audit/**", "/api/config/**")
-				.hasRole("OWNER");
+			// The Workspace (Users, Action log) and Configuration (Module 2): Fleet gets 403. Their own data
+			// stays under /api/me and /api/auth. Since the permissions module, MANAGERs reach these too, with their keys (PermissionInterceptor);
+			// owner-only endpoints say so with @RequiresPermission(ownerOnly = true).
+			requests.requestMatchers("/api/users", "/api/users/**", "/api/audit", "/api/audit/**", "/api/config/**",
+					"/api/permissions/**")
+				.hasAnyRole("OWNER", "MANAGER");
 			// Every role (FLEET included): its own auth calls, profile and trips. Everything else under
 			// /api is for OWNER and MANAGER only (finer rules: @PreAuthorize and the services).
 			requests.requestMatchers("/api/auth/**", "/api/me", "/api/me/**", "/api/fleet/**")

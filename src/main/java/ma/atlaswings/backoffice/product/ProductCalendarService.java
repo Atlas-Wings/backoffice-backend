@@ -22,6 +22,7 @@ import ma.atlaswings.backoffice.audit.AuditAction;
 import ma.atlaswings.backoffice.audit.AuditLog;
 import ma.atlaswings.backoffice.common.ApiException;
 import ma.atlaswings.backoffice.product.ProductRequest.Capacity;
+import ma.atlaswings.backoffice.product.ProductRequest.Option;
 import ma.atlaswings.backoffice.product.ProductRequest.OptionPrice;
 
 import org.springframework.beans.factory.annotation.Value;
@@ -34,6 +35,10 @@ import org.springframework.transaction.annotation.Transactional;
  * for single days (day overrides: price raised or lowered by % or EUR, active or not, seats
  * limit). No override row = the day follows the product. Days are dates in Africa/Casablanca.
  * Changes are in the action log, category OPERATIONS (Managers see them).
+ * <p>
+ * Per option (V34): each option has its own seats per day and its own day overrides; the bookings
+ * of an option take that option's seats only. The Module 5 rules (stops, price rules) hit every
+ * option of the products they cover.
  */
 @Service
 public class ProductCalendarService {
@@ -75,13 +80,15 @@ public class ProductCalendarService {
 	}
 
 	/**
-	 * The days from {@code from} to {@code to} (both included). Without from/to: the month
-	 * ({@code YYYY-MM}, left out = this month).
+	 * The days of one option from {@code from} to {@code to} (both included). Without from/to: the
+	 * month ({@code YYYY-MM}, left out = this month).
+	 * @param optionId left out = the first option
 	 * @throws ApiException 400 invalid_range, 404 product_not_found
 	 */
 	@Transactional(readOnly = true)
-	public Calendar calendar(UUID id, String from, String to, String month) {
+	public Calendar calendar(UUID id, UUID optionId, String from, String to, String month) {
 		ProductService.Stored stored = this.products.load(id);
+		Option option = optionOrFirst(stored.product(), optionId, true);
 		LocalDate today = today();
 		LocalDate start;
 		LocalDate end;
@@ -113,13 +120,14 @@ public class ProductCalendarService {
 			throw invalidRange("at most " + MAX_DAYS + " days");
 		}
 		List<LocalDate> dates = start.datesUntil(end.plusDays(1)).toList();
-		return new Calendar(id, start, end, today, ProductService.CURRENCY, stored.product().capacity().seatsPerDay(),
-				ProductService.priceFrom(stored.product()), stored.product().active(), days(id, stored, dates, today));
+		return new Calendar(id, option.id(), option.name(), start, end, today, ProductService.CURRENCY,
+				OptionDefaults.capacity(stored.product(), option).seatsPerDay(), optionPriceFrom(option),
+				stored.product().active(), days(id, stored, option, dates, today));
 	}
 
 	/**
-	 * Changes some days. Only what the body gives changes; the rest of each day stays. A day
-	 * that ends up like the product (active, no seats limit, no price change) has no row.
+	 * Changes some days of some options. Only what the body gives changes; the rest of each day
+	 * stays. A day that ends up like the option (active, no seats limit, no price change) has no row.
 	 * @throws ApiException 400 invalid_day_change, 404 product_not_found
 	 */
 	@Transactional
@@ -129,6 +137,7 @@ public class ProductCalendarService {
 		LocalDate today = today();
 		List<String> reasons = new ArrayList<>();
 		List<LocalDate> dates = dates((body != null) ? body.dates() : null, today, reasons);
+		List<Option> options = options(stored.product(), (body != null) ? body.optionIds() : null, reasons);
 		if (body == null || (body.price() == null && body.active() == null && body.seatsLimit() == null)) {
 			reasons.add("give a price change, active or seatsLimit");
 		}
@@ -141,39 +150,42 @@ public class ProductCalendarService {
 		if (!reasons.isEmpty()) {
 			throw ApiException.badRequest("invalid_day_change", "These days can't be changed", reasons);
 		}
-		Map<LocalDate, DayOverride> before = overrides(id, dates.get(0), dates.get(dates.size() - 1));
 		Timestamp now = Timestamp.from(this.clock.instant());
 		List<Map<String, Object>> changed = new ArrayList<>();
-		for (LocalDate date : dates) {
-			DayOverride old = before.get(date);
-			DayOverride next = new DayOverride((body.active() != null) ? body.active() : (old == null || old.active()),
-					(body.seatsLimit() != null) ? body.seatsLimit() : (old != null) ? old.seatsLimit() : null,
-					(price != null) ? price.response() : (old != null) ? old.priceChange() : null);
-			if (next.equals(old) || (old == null && next.isDefault())) {
-				continue;
+		for (Option option : options) {
+			Map<LocalDate, DayOverride> before = overrides(id, option.id(), dates.get(0), dates.get(dates.size() - 1));
+			for (LocalDate date : dates) {
+				DayOverride old = before.get(date);
+				DayOverride next = new DayOverride((body.active() != null) ? body.active() : (old == null || old.active()),
+						(body.seatsLimit() != null) ? body.seatsLimit() : (old != null) ? old.seatsLimit() : null,
+						(price != null) ? price.response() : (old != null) ? old.priceChange() : null);
+				if (next.equals(old) || (old == null && next.isDefault())) {
+					continue;
+				}
+				if (next.isDefault()) {
+					this.jdbc.update("DELETE FROM product_day_overrides WHERE product_id = ? AND option_id = ? AND day = ?",
+							id, option.id(), Date.valueOf(date));
+				}
+				else {
+					Change row = (next.priceChange() != null) ? Change.of(next.priceChange()) : null;
+					this.jdbc.update("""
+							INSERT INTO product_day_overrides (id, product_id, option_id, day, active, seats_limit,
+							            price_change_type, price_change_value, created_at, created_by, updated_at, updated_by)
+							VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+							ON CONFLICT (product_id, option_id, day) DO UPDATE SET active = EXCLUDED.active,
+							       seats_limit = EXCLUDED.seats_limit, price_change_type = EXCLUDED.price_change_type,
+							       price_change_value = EXCLUDED.price_change_value, updated_at = EXCLUDED.updated_at,
+							       updated_by = EXCLUDED.updated_by""", UUID.randomUUID(), id, option.id(), Date.valueOf(date),
+							next.active(), next.seatsLimit(), (row != null) ? row.type() : null,
+							(row != null) ? row.value() : null, now, actorId, now, actorId);
+				}
+				changed.add(logged(option, date, old));
 			}
-			if (next.isDefault()) {
-				this.jdbc.update("DELETE FROM product_day_overrides WHERE product_id = ? AND day = ?", id,
-						Date.valueOf(date));
-			}
-			else {
-				Change row = (next.priceChange() != null) ? Change.of(next.priceChange()) : null;
-				this.jdbc.update("""
-						INSERT INTO product_day_overrides (id, product_id, day, active, seats_limit, price_change_type,
-						            price_change_value, created_at, created_by, updated_at, updated_by)
-						VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-						ON CONFLICT (product_id, day) DO UPDATE SET active = EXCLUDED.active,
-						       seats_limit = EXCLUDED.seats_limit, price_change_type = EXCLUDED.price_change_type,
-						       price_change_value = EXCLUDED.price_change_value, updated_at = EXCLUDED.updated_at,
-						       updated_by = EXCLUDED.updated_by""", UUID.randomUUID(), id, Date.valueOf(date),
-						next.active(), next.seatsLimit(), (row != null) ? row.type() : null,
-						(row != null) ? row.value() : null, now, actorId, now, actorId);
-			}
-			changed.add(logged(date, old));
 		}
 		if (!changed.isEmpty()) {
 			Map<String, Object> change = new LinkedHashMap<>();
-			change.put("dates", changed.stream().map((day) -> day.get("date")).toList());
+			change.put("options", options.stream().map(Option::name).toList());
+			change.put("dates", changed.stream().map((day) -> day.get("date")).distinct().toList());
 			if (body.price() != null) {
 				change.put("price", price.response());
 			}
@@ -186,7 +198,7 @@ public class ProductCalendarService {
 			this.auditLog.record(AuditAction.PRODUCT_DAYS_CHANGED, actorId, ProductService.TARGET, id,
 					Map.of("days", changed), change);
 		}
-		return new Days(days(id, stored, dates, today));
+		return new Days(options.get(0).id(), days(id, stored, options.get(0), dates, today));
 	}
 
 	/**
@@ -200,33 +212,40 @@ public class ProductCalendarService {
 		LocalDate today = today();
 		List<String> reasons = new ArrayList<>();
 		List<LocalDate> dates = dates((body != null) ? body.dates() : null, today, reasons);
+		List<Option> options = options(stored.product(), (body != null) ? body.optionIds() : null, reasons);
 		if (!reasons.isEmpty()) {
 			throw ApiException.badRequest("invalid_day_change", "These days can't be reset", reasons);
 		}
-		Map<LocalDate, DayOverride> before = overrides(id, dates.get(0), dates.get(dates.size() - 1));
 		List<Map<String, Object>> removed = new ArrayList<>();
-		for (LocalDate date : dates) {
-			if (before.containsKey(date)) {
-				this.jdbc.update("DELETE FROM product_day_overrides WHERE product_id = ? AND day = ?", id,
-						Date.valueOf(date));
-				removed.add(logged(date, before.get(date)));
+		for (Option option : options) {
+			Map<LocalDate, DayOverride> before = overrides(id, option.id(), dates.get(0),
+					dates.get(dates.size() - 1));
+			for (LocalDate date : dates) {
+				if (before.containsKey(date)) {
+					this.jdbc.update(
+							"DELETE FROM product_day_overrides WHERE product_id = ? AND option_id = ? AND day = ?", id,
+							option.id(), Date.valueOf(date));
+					removed.add(logged(option, date, before.get(date)));
+				}
 			}
 		}
 		if (!removed.isEmpty()) {
 			this.auditLog.record(AuditAction.PRODUCT_DAYS_RESET, actorId, ProductService.TARGET, id,
-					Map.of("days", removed), Map.of("dates", removed.stream().map((day) -> day.get("date")).toList()));
+					Map.of("days", removed), Map.of("options", options.stream().map(Option::name).toList(), "dates",
+							removed.stream().map((day) -> day.get("date")).distinct().toList()));
 		}
-		return new Days(days(id, stored, dates, today));
+		return new Days(options.get(0).id(), days(id, stored, options.get(0), dates, today));
 	}
 
-	/** The days, in the given order. */
-	private List<Day> days(UUID id, ProductService.Stored stored, List<LocalDate> dates, LocalDate today) {
+	/** The days of one option, in the given order. */
+	private List<Day> days(UUID id, ProductService.Stored stored, Option option, List<LocalDate> dates,
+			LocalDate today) {
 		LocalDate first = dates.get(0);
 		LocalDate last = dates.get(dates.size() - 1);
-		Map<LocalDate, DayOverride> overrides = overrides(id, first, last);
-		Map<LocalDate, ProductUsage.Taken> taken = this.usage.taken(id, first, last);
-		BigDecimal basePrice = ProductService.priceFrom(stored.product());
-		int productLimit = stored.product().capacity().seatsPerDay();
+		Map<LocalDate, DayOverride> overrides = overrides(id, option.id(), first, last);
+		Map<LocalDate, ProductUsage.Taken> taken = this.usage.taken(id, option.id(), first, last);
+		BigDecimal basePrice = optionPriceFrom(option);
+		int productLimit = OptionDefaults.capacity(stored.product(), option).seatsPerDay();
 		CalendarRules.ForProduct rules = this.rules.forProduct(id, stored.product().categoryId(), null, first, last);
 		List<Day> days = new ArrayList<>();
 		for (LocalDate date : dates) {
@@ -242,17 +261,20 @@ public class ProductCalendarService {
 		return days;
 	}
 
-	private Map<LocalDate, DayOverride> overrides(UUID id, LocalDate from, LocalDate to) {
+	private Map<LocalDate, DayOverride> overrides(UUID id, UUID optionId, LocalDate from, LocalDate to) {
 		Map<LocalDate, DayOverride> found = new HashMap<>();
+		if (optionId == null) {
+			return found;
+		}
 		this.jdbc.query("""
 				SELECT day, active, seats_limit, price_change_type, price_change_value FROM product_day_overrides
-				WHERE product_id = ? AND day BETWEEN ? AND ?""", (rs) -> {
+				WHERE product_id = ? AND option_id = ? AND day BETWEEN ? AND ?""", (rs) -> {
 			String type = rs.getString("price_change_type");
 			found.put(rs.getDate("day").toLocalDate(),
 					new DayOverride(rs.getBoolean("active"), rs.getObject("seats_limit", Integer.class),
 							(type != null) ? new Change(type, rs.getBigDecimal("price_change_value")).response()
 									: null));
-		}, id, Date.valueOf(from), Date.valueOf(to));
+		}, id, optionId, Date.valueOf(from), Date.valueOf(to));
 		return found;
 	}
 
@@ -261,13 +283,15 @@ public class ProductCalendarService {
 	 * changes. Open = the product is on, the day override (if any) is active and no Module 5 stop
 	 * (all, category or product) hits it. A brand stop only sets brandStopped (owner: a manual
 	 * booking is allowed with a warning; the brand's form is blocked).
+	 * @param optionId the option (its seats and day override); unknown or null = the first option
 	 * @param brandId the booking's brand (brand rules), or null
 	 * @throws ApiException 404 product_not_found
 	 */
-	public ProductDay productDay(UUID productId, LocalDate date, UUID brandId) {
+	public ProductDay productDay(UUID productId, UUID optionId, LocalDate date, UUID brandId) {
 		ProductService.Stored stored = this.products.load(productId);
-		DayOverride override = overrides(productId, date, date).get(date);
-		Capacity capacity = stored.product().capacity();
+		Option option = optionOrFirst(stored.product(), optionId, false);
+		DayOverride override = overrides(productId, (option != null) ? option.id() : null, date, date).get(date);
+		Capacity capacity = OptionDefaults.capacity(stored.product(), option);
 		CalendarRules.ForProduct rules = this.rules.forProduct(productId, stored.product().categoryId(), brandId,
 				date, date);
 		boolean stopped = rules.stopped(date);
@@ -291,14 +315,16 @@ public class ProductCalendarService {
 	 * The days of the public booking form, from {@code from} to {@code to}: the same rules as
 	 * {@link #productDay} (product switch, day override, Module 5 stops, the brand's stops count
 	 * as stopped here) and the seats taken.
+	 * @param option the option (its seats, day overrides and bookings)
 	 * @param brandId the form's brand (its stops close the day), or null
 	 */
 	@Transactional(readOnly = true)
-	public List<FormDay> formDays(UUID productId, ProductRequest product, UUID brandId, LocalDate from, LocalDate to) {
-		Map<LocalDate, DayOverride> overrides = overrides(productId, from, to);
-		Map<LocalDate, ProductUsage.Taken> taken = this.usage.taken(productId, from, to);
+	public List<FormDay> formDays(UUID productId, ProductRequest product, Option option, UUID brandId, LocalDate from,
+			LocalDate to) {
+		Map<LocalDate, DayOverride> overrides = overrides(productId, option.id(), from, to);
+		Map<LocalDate, ProductUsage.Taken> taken = this.usage.taken(productId, option.id(), from, to);
 		CalendarRules.ForProduct rules = this.rules.forProduct(productId, product.categoryId(), brandId, from, to);
-		int productLimit = product.capacity().seatsPerDay();
+		int productLimit = OptionDefaults.capacity(product, option).seatsPerDay();
 		List<FormDay> days = new ArrayList<>();
 		for (LocalDate date = from; !date.isAfter(to); date = date.plusDays(1)) {
 			DayOverride override = overrides.get(date);
@@ -328,6 +354,46 @@ public class ProductCalendarService {
 		if (this.jdbc.queryForList("SELECT id FROM products WHERE id = ? FOR UPDATE", UUID.class, id).isEmpty()) {
 			throw ProductService.notFound();
 		}
+	}
+
+	/** The option with this id; null id = the first option. @throws ApiException 400 when unknown (strict) */
+	private static Option optionOrFirst(ProductRequest product, UUID optionId, boolean strict) {
+		Option option = OptionDefaults.option(product, optionId);
+		if (option != null) {
+			return option;
+		}
+		if (optionId != null && strict) {
+			throw invalidRange("optionId: not an option of this product");
+		}
+		return product.options().isEmpty() ? null : product.options().get(0);
+	}
+
+	/** The options of a PUT or DELETE: left out or empty = every option. */
+	private static List<Option> options(ProductRequest product, List<UUID> optionIds, List<String> reasons) {
+		if (optionIds == null || optionIds.isEmpty()) {
+			return product.options();
+		}
+		List<Option> found = new ArrayList<>();
+		for (UUID id : optionIds) {
+			Option option = OptionDefaults.option(product, id);
+			if (option == null) {
+				reasons.add("optionIds: " + id + " is not an option of this product");
+			}
+			else if (!found.contains(option)) {
+				found.add(option);
+			}
+		}
+		return found.isEmpty() ? product.options() : found;
+	}
+
+	/** The "from" price of one option: its Adult price (if adult is off: its lowest price). */
+	static BigDecimal optionPriceFrom(Option option) {
+		return option.prices()
+			.stream()
+			.filter((price) -> "adult".equals(price.peopleType()))
+			.map(OptionPrice::price)
+			.findFirst()
+			.orElse(option.prices().stream().map(OptionPrice::price).min(BigDecimal::compareTo).orElse(null));
 	}
 
 	/** The dates of a PUT or DELETE: sorted, repeats removed, none in the past. */
@@ -408,9 +474,10 @@ public class ProductCalendarService {
 		return new Change(price.type(), raise ? value : value.negate());
 	}
 
-	/** One day for the action log: the date and what it had before (null = nothing). */
-	private static Map<String, Object> logged(LocalDate date, DayOverride before) {
+	/** One day of one option for the action log: the date and what it had before (null = nothing). */
+	private static Map<String, Object> logged(Option option, LocalDate date, DayOverride before) {
 		Map<String, Object> day = new LinkedHashMap<>();
+		day.put("option", option.name());
 		day.put("date", date.toString());
 		day.put("before", before);
 		return day;
@@ -470,12 +537,14 @@ public class ProductCalendarService {
 	/**
 	 * @param from first day, @param to last day (both included)
 	 * @param today in Casablanca
-	 * @param seatsPerDay the product's seats limit
-	 * @param basePrice the product price of a day: the Adult price of the cheapest option
+	 * @param optionId the option shown (one calendar per option)
+	 * @param seatsPerDay the option's seats limit
+	 * @param basePrice the option's price of a day: its Adult price (adult off: its lowest)
 	 * @param productActive the product switch (off = no day is on the form)
 	 */
-	public record Calendar(UUID productId, LocalDate from, LocalDate to, LocalDate today, String currency,
-			int seatsPerDay, BigDecimal basePrice, boolean productActive, List<Day> days) {
+	public record Calendar(UUID productId, UUID optionId, String optionName, LocalDate from, LocalDate to,
+			LocalDate today, String currency, int seatsPerDay, BigDecimal basePrice, boolean productActive,
+			List<Day> days) {
 	}
 
 	/**
@@ -525,15 +594,30 @@ public class ProductCalendarService {
 
 	}
 
-	/** PUT body. Left out (null) = no change for that part. */
-	public record DaysChange(List<String> dates, PriceChange price, Boolean active, Integer seatsLimit) {
+	/**
+	 * PUT body. Left out (null) = no change for that part.
+	 * @param optionIds the options to change; left out or empty = every option
+	 */
+	public record DaysChange(List<String> dates, PriceChange price, Boolean active, Integer seatsLimit,
+			List<UUID> optionIds) {
+
+		public DaysChange(List<String> dates, PriceChange price, Boolean active, Integer seatsLimit) {
+			this(dates, price, active, seatsLimit, null);
+		}
+
 	}
 
-	/** DELETE body. */
-	public record DaysReset(List<String> dates) {
+	/** DELETE body. @param optionIds left out or empty = every option */
+	public record DaysReset(List<String> dates, List<UUID> optionIds) {
+
+		public DaysReset(List<String> dates) {
+			this(dates, null);
+		}
+
 	}
 
-	public record Days(List<Day> days) {
+	/** @param optionId the option the days are of (the first of the changed ones) */
+	public record Days(UUID optionId, List<Day> days) {
 	}
 
 	/**

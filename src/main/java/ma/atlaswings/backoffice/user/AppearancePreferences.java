@@ -4,8 +4,11 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import ma.atlaswings.backoffice.common.ApiException;
 import tools.jackson.core.JacksonException;
@@ -32,11 +35,20 @@ import tools.jackson.databind.json.JsonMapper;
  * 4 = Comfort switches {@code menuOpenOnHover}, {@code stickyHeaders} and
  * {@code showTooltips} added (optional on PUT: a missing one keeps its saved value).
  * Later in v4: {@code showNavCounts} (counters in the sidebar, default on), optional the same way.
+ * Later in v4: accent presets removed; {@code accent} is "auto" or a custom hex colour (saved as
+ * {@code #rrggbb}); saved preset names load as auto. Later in v4: {@code customAccents}, the
+ * user's saved colours to pick from (default []; optional on PUT: missing keeps the saved list;
+ * {@code accent} does not have to be in it). Later in v4: templates violet-bloom, sunset-horizon,
+ * nature, mocha-mousse and solar-dusk removed (saved ones load as atlas).
  */
 public record AppearancePreferences(int version, String theme, String template, String accent, String shape,
 		String sidebar, String font, String textSize, String iconSet, String iconStyle, String density,
 		boolean reduceMotion, boolean activeMarker, boolean menuOpenOnHover, boolean stickyHeaders,
-		boolean showTooltips, boolean showNavCounts) {
+		boolean showTooltips, boolean showNavCounts, List<String> customAccents) {
+
+	public AppearancePreferences {
+		customAccents = (customAccents != null) ? List.copyOf(customAccents) : List.of();
+	}
 
 	public static final int CURRENT_VERSION = 4;
 
@@ -61,16 +73,25 @@ public record AppearancePreferences(int version, String theme, String template, 
 
 	static final String VERSION = "version";
 
+	static final String ACCENT = "accent";
+
+	/** The user's saved custom colours (a list, not a choice): "#rrggbb", no repeats, at most 8. */
+	static final String CUSTOM_ACCENTS = "customAccents";
+
+	static final int MAX_CUSTOM_ACCENTS = 8;
+
+	private static final Pattern HEX = Pattern.compile("^#?([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$");
+
 	private static final JsonMapper JSON = JsonMapper.builder().build();
 
 	private static Map<String, List<String>> choices() {
 		Map<String, List<String>> choices = new LinkedHashMap<>();
 		choices.put("theme", List.of("system", "light", "dark"));
-		choices.put("template", List.of("atlas", "claude", "supabase", "modern-minimal", "violet-bloom",
-				"ocean-breeze", "sunset-horizon", "nature", "mocha-mousse", "solar-dusk", "sage-garden"));
-		choices.put("accent", List.of("auto", "graphite", "blue", "teal", "green", "saffron", "terracotta", "rose",
-				"violet", "sky", "indigo", "cyan", "emerald", "lime", "sand", "pink", "slate", "amber", "coral",
-				"mint", "plum", "olive"));
+		// Removed 2026-12-11 (owner): violet-bloom, sunset-horizon, nature, mocha-mousse, solar-dusk.
+		choices.put("template", List.of("atlas", "claude", "supabase", "modern-minimal", "ocean-breeze",
+				"sage-garden"));
+		// Not a list since v4 (owner): "auto" or a custom hex colour, see accentValue.
+		choices.put(ACCENT, List.of("auto"));
 		choices.put("shape", List.of("rounded", "soft", "medium", "smooth", "pill"));
 		choices.put("sidebar", List.of("inset", "flush", "floating", "lined"));
 		choices.put("font", List.of("geist", "dm-sans", "manrope", "poppins", "montserrat", "outfit",
@@ -94,7 +115,7 @@ public record AppearancePreferences(int version, String theme, String template, 
 	}
 
 	public static AppearancePreferences defaults() {
-		return fromValues(Map.of(), Map.of());
+		return fromValues(Map.of(), Map.of(), List.of());
 	}
 
 	/**
@@ -104,6 +125,7 @@ public record AppearancePreferences(int version, String theme, String template, 
 	public static AppearancePreferences fromStored(String json) {
 		Map<String, String> values = new LinkedHashMap<>();
 		Map<String, Boolean> flags = new LinkedHashMap<>();
+		List<String> custom = new ArrayList<>();
 		try {
 			JsonNode stored = (json != null) ? JSON.readTree(json) : null;
 			if (stored != null && stored.isObject()) {
@@ -112,7 +134,14 @@ public record AppearancePreferences(int version, String theme, String template, 
 					if (value != null && value.isString()) {
 						String text = RENAMED.getOrDefault(field.getKey(), Map.of())
 							.getOrDefault(value.stringValue(), value.stringValue());
-						if (field.getValue().contains(text)) {
+						if (ACCENT.equals(field.getKey())) {
+							// An old preset name (blue, teal...) or bad text: the default (auto).
+							String accent = accentValue(text);
+							if (accent != null) {
+								values.put(ACCENT, accent);
+							}
+						}
+						else if (field.getValue().contains(text)) {
 							values.put(field.getKey(), text);
 						}
 					}
@@ -123,12 +152,24 @@ public record AppearancePreferences(int version, String theme, String template, 
 						flags.put(key, value.booleanValue());
 					}
 				}
+				// Old rows have none: []. Bad items are skipped, repeats removed, at most 8 kept.
+				JsonNode list = stored.get(CUSTOM_ACCENTS);
+				if (list != null && list.isArray()) {
+					for (JsonNode item : list) {
+						String hex = item.isString() ? accentValue(item.stringValue()) : null;
+						if (hex != null && !"auto".equals(hex) && !custom.contains(hex)
+								&& custom.size() < MAX_CUSTOM_ACCENTS) {
+							custom.add(hex);
+						}
+					}
+				}
 			}
 		}
 		catch (JacksonException ex) {
 			// Bad JSON in the column: use the defaults.
+			custom.clear();
 		}
-		return fromValues(values, flags);
+		return fromValues(values, flags, custom);
 	}
 
 	/**
@@ -143,7 +184,8 @@ public record AppearancePreferences(int version, String theme, String template, 
 		}
 		List<String> reasons = new ArrayList<>();
 		for (String key : body.propertyNames()) {
-			if (!CHOICES.containsKey(key) && !SWITCHES.containsKey(key) && !VERSION.equals(key)) {
+			if (!CHOICES.containsKey(key) && !SWITCHES.containsKey(key) && !VERSION.equals(key)
+					&& !CUSTOM_ACCENTS.equals(key)) {
 				reasons.add(key + ": unknown setting");
 			}
 		}
@@ -156,6 +198,16 @@ public record AppearancePreferences(int version, String theme, String template, 
 		for (Map.Entry<String, List<String>> field : CHOICES.entrySet()) {
 			JsonNode value = body.get(field.getKey());
 			if (value == null && FIXED.contains(field.getKey())) {
+				continue;
+			}
+			if (ACCENT.equals(field.getKey())) {
+				String accent = (value != null && value.isString()) ? accentValue(value.stringValue()) : null;
+				if (accent != null) {
+					values.put(ACCENT, accent);
+				}
+				else {
+					reasons.add("accent: must be \"auto\" or a hex colour like #b4461f");
+				}
 				continue;
 			}
 			if (value != null && value.isString() && field.getValue().contains(value.stringValue())) {
@@ -178,10 +230,64 @@ public record AppearancePreferences(int version, String theme, String template, 
 				reasons.add(key + ": must be true or false");
 			}
 		}
+		List<String> custom = customAccents(body.get(CUSTOM_ACCENTS), current, reasons);
 		if (!reasons.isEmpty()) {
 			throw invalid(reasons);
 		}
-		return fromValues(values, flags);
+		return fromValues(values, flags, custom);
+	}
+
+	/**
+	 * The saved colours of a PUT: missing = the saved list; else an array of hex colours,
+	 * normalised to "#rrggbb", repeats removed, at most 8 (after removing repeats).
+	 */
+	private static List<String> customAccents(JsonNode list, AppearancePreferences current, List<String> reasons) {
+		if (list == null) {
+			return current.customAccents();
+		}
+		if (!list.isArray()) {
+			reasons.add(CUSTOM_ACCENTS + ": must be a list of hex colours like [\"#b4461f\"]");
+			return List.of();
+		}
+		List<String> custom = new ArrayList<>();
+		for (int i = 0; i < list.size(); i++) {
+			JsonNode item = list.get(i);
+			String hex = item.isString() ? accentValue(item.stringValue()) : null;
+			if (hex == null || "auto".equals(hex)) {
+				reasons.add(CUSTOM_ACCENTS + "[" + i + "]: must be a hex colour like #b4461f");
+			}
+			else if (!custom.contains(hex)) {
+				custom.add(hex);
+			}
+		}
+		if (custom.size() > MAX_CUSTOM_ACCENTS) {
+			reasons.add(CUSTOM_ACCENTS + ": at most " + MAX_CUSTOM_ACCENTS + " colours");
+		}
+		return custom;
+	}
+
+	/**
+	 * "auto", or a hex colour (3 or 6 digits, # optional, any case) as "#rrggbb" lower case;
+	 * null when not valid.
+	 */
+	static String accentValue(String raw) {
+		if (raw == null) {
+			return null;
+		}
+		String text = raw.strip();
+		if ("auto".equals(text)) {
+			return "auto";
+		}
+		Matcher matcher = HEX.matcher(text);
+		if (!matcher.matches()) {
+			return null;
+		}
+		String digits = matcher.group(1).toLowerCase(Locale.ROOT);
+		if (digits.length() == 3) {
+			digits = "" + digits.charAt(0) + digits.charAt(0) + digits.charAt(1) + digits.charAt(1) + digits.charAt(2)
+					+ digits.charAt(2);
+		}
+		return "#" + digits;
 	}
 
 	/** The JSON saved in {@code users.preferences}. */
@@ -189,13 +295,14 @@ public record AppearancePreferences(int version, String theme, String template, 
 		return JSON.writeValueAsString(JSON.valueToTree(this));
 	}
 
-	private static AppearancePreferences fromValues(Map<String, String> values, Map<String, Boolean> flags) {
+	private static AppearancePreferences fromValues(Map<String, String> values, Map<String, Boolean> flags,
+			List<String> customAccents) {
 		return new AppearancePreferences(CURRENT_VERSION, value(values, "theme"), value(values, "template"),
 				value(values, "accent"), value(values, "shape"), value(values, "sidebar"), value(values, "font"),
 				value(values, "textSize"), value(values, "iconSet"), value(values, "iconStyle"),
 				value(values, "density"), flag(flags, "reduceMotion"), flag(flags, "activeMarker"),
 				flag(flags, "menuOpenOnHover"), flag(flags, "stickyHeaders"), flag(flags, "showTooltips"),
-				flag(flags, "showNavCounts"));
+				flag(flags, "showNavCounts"), customAccents);
 	}
 
 	private static String value(Map<String, String> values, String key) {

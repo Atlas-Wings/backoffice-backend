@@ -14,13 +14,13 @@ class PreferencesIntegrationTests extends IntegrationTestBase {
 			{"version":4,"theme":"system","template":"atlas","accent":"auto","shape":"rounded","sidebar":"inset",\
 			"font":"geist","textSize":"md","iconSet":"iconsax","iconStyle":"bulk","density":"comfortable",\
 			"reduceMotion":false,"activeMarker":false,"menuOpenOnHover":false,"stickyHeaders":true,"showTooltips":true,\
-			"showNavCounts":true}""";
+			"showNavCounts":true,"customAccents":[]}""";
 
 	private static final String CUSTOM = """
-			{"version":4,"theme":"dark","template":"ocean-breeze","accent":"emerald","shape":"pill","sidebar":"lined",\
+			{"version":4,"theme":"dark","template":"ocean-breeze","accent":"#b4461f","shape":"pill","sidebar":"lined",\
 			"font":"dm-sans","textSize":"lg","iconSet":"iconsax","iconStyle":"bulk","density":"compact",\
 			"reduceMotion":true,"activeMarker":true,"menuOpenOnHover":true,"stickyHeaders":false,"showTooltips":false,\
-			"showNavCounts":false}""";
+			"showNavCounts":false,"customAccents":["#b4461f"]}""";
 
 	@Test
 	void newUserGetsTheDefaults() throws Exception {
@@ -67,11 +67,11 @@ class PreferencesIntegrationTests extends IntegrationTestBase {
 		user("owner@example.com", Role.OWNER);
 		Client client = loggedIn("owner@example.com");
 
-		HttpResponse<String> response = client.put("/api/me/preferences", CUSTOM.replace("\"emerald\"", "\"purple\""));
+		HttpResponse<String> response = client.put("/api/me/preferences", CUSTOM.replace("\"accent\":\"#b4461f\"", "\"accent\":" + "\"purple\""));
 
 		assertThat(response.statusCode()).isEqualTo(400);
 		assertThat(response.body()).contains("\"error\":\"invalid_preferences\"")
-			.contains("accent: must be one of auto, graphite, blue, teal, green, saffron, terracotta, rose, violet, sky, indigo, cyan, emerald, lime, sand, pink, slate, amber, coral, mint, plum, olive\"");
+			.contains("accent: must be \\\"auto\\\" or a hex colour like #b4461f");
 		assertThat(client.get("/api/me/preferences").body()).isEqualTo(DEFAULTS);
 	}
 
@@ -154,10 +154,10 @@ class PreferencesIntegrationTests extends IntegrationTestBase {
 		Client client = loggedIn("owner@example.com");
 
 		assertThat(client.get("/api/me/preferences").body()).isEqualTo("""
-				{"version":4,"theme":"dark","template":"atlas","accent":"teal","shape":"soft","sidebar":"floating",\
+				{"version":4,"theme":"dark","template":"atlas","accent":"auto","shape":"soft","sidebar":"floating",\
 				"font":"geist","textSize":"lg","iconSet":"iconsax","iconStyle":"bulk","density":"compact",\
 				"reduceMotion":true,"activeMarker":false,"menuOpenOnHover":false,"stickyHeaders":true,\
-				"showTooltips":true,"showNavCounts":true}""");
+				"showTooltips":true,"showNavCounts":true,"customAccents":[]}""");
 	}
 
 	@Test
@@ -201,7 +201,7 @@ class PreferencesIntegrationTests extends IntegrationTestBase {
 
 		assertThat(saved.statusCode()).isEqualTo(200);
 		assertThat(saved.body()).endsWith("\"menuOpenOnHover\":false,\"stickyHeaders\":true,\"showTooltips\":true,"
-				+ "\"showNavCounts\":false}");
+				+ "\"showNavCounts\":false,\"customAccents\":[\"#b4461f\"]}");
 	}
 
 	@Test
@@ -211,9 +211,76 @@ class PreferencesIntegrationTests extends IntegrationTestBase {
 				"{\"version\":2,\"accent\":\"graphite\",\"activeMarker\":true}", owner.getId());
 		Client client = loggedIn("owner@example.com");
 
+		// Accent presets are gone (v4): a saved preset loads as auto.
 		assertThat(client.get("/api/me/preferences").body()).isEqualTo(DEFAULTS
-			.replace("\"accent\":\"auto\"", "\"accent\":\"graphite\"")
 			.replace("\"activeMarker\":false", "\"activeMarker\":true"));
+	}
+
+	@Test
+	void accentIsAutoOrAHexColourSavedLowerCase() throws Exception {
+		User owner = user("owner@example.com", Role.OWNER);
+		Client client = loggedIn("owner@example.com");
+
+		for (String[] sent : new String[][] { { "#B4461F", "#b4461f" }, { "b4461f", "#b4461f" }, { "#b44", "#bb4444" },
+				{ "auto", "auto" } }) {
+			String body = CUSTOM.replace("\"accent\":\"#b4461f\"", "\"accent\":" + "\"" + sent[0] + "\"");
+			HttpResponse<String> saved = client.put("/api/me/preferences", body);
+			assertThat(saved.statusCode()).as(sent[0]).isEqualTo(200);
+			assertThat(saved.body()).as(sent[0]).contains("\"accent\":\"" + sent[1] + "\"");
+			assertThat(client.get("/api/me/preferences").body()).contains("\"accent\":\"" + sent[1] + "\"");
+		}
+		for (String bad : new String[] { "zz12", "#12345", "blue", "" }) {
+			assertBadRequest(client, CUSTOM.replace("\"accent\":\"#b4461f\"", "\"accent\":" + "\"" + bad + "\""),
+					"accent: must be \\\"auto\\\" or a hex colour like #b4461f");
+		}
+		assertBadRequest(client, CUSTOM.replace("\"accent\":\"#b4461f\"", "\"accent\":" + "12"), "accent: must be");
+
+		// A saved preset name (before v4) loads as auto.
+		this.jdbc.update("UPDATE users SET preferences = ?::jsonb WHERE id = ?",
+				CUSTOM.replace("\"accent\":\"#b4461f\"", "\"accent\":" + "\"blue\""), owner.getId());
+		assertThat(client.get("/api/me/preferences").body()).isEqualTo(CUSTOM.replace("\"accent\":\"#b4461f\"", "\"accent\":" + "\"auto\""));
+	}
+
+	@Test
+	void customAccentsAreSavedNormalisedAndLimited() throws Exception {
+		User owner = user("owner@example.com", Role.OWNER);
+		Client client = loggedIn("owner@example.com");
+		String list = "\"customAccents\":[\"#b4461f\"]";
+
+		// Normalised, repeats removed, in the order sent. The accent does not have to be in the list.
+		HttpResponse<String> saved = client.put("/api/me/preferences", CUSTOM.replace(list,
+				"\"customAccents\":[\"#B4461F\",\"0a7\",\"b4461f\",\"#123456\"]"));
+		assertThat(saved.statusCode()).as(saved.body()).isEqualTo(200);
+		assertThat(saved.body()).contains("\"customAccents\":[\"#b4461f\",\"#00aa77\",\"#123456\"]");
+		assertThat(client.get("/api/me/preferences").body())
+			.contains("\"customAccents\":[\"#b4461f\",\"#00aa77\",\"#123456\"]");
+		assertThat(client.put("/api/me/preferences", CUSTOM.replace(list, "\"customAccents\":[\"#123456\"]"))
+			.statusCode()).isEqualTo(200);
+
+		// Left out (an older client): the saved list stays.
+		String without = CUSTOM.replace("," + list, "");
+		assertThat(client.put("/api/me/preferences", without).body()).contains("\"customAccents\":[\"#123456\"]");
+
+		// 8 is fine (repeats don't count), 9 is refused; bad items are refused with their place.
+		String eight = "\"customAccents\":[\"#000001\",\"#000002\",\"#000003\",\"#000004\",\"#000005\",\"#000006\","
+				+ "\"#000007\",\"#000008\",\"#000008\"]";
+		assertThat(client.put("/api/me/preferences", CUSTOM.replace(list, eight)).statusCode()).isEqualTo(200);
+		assertBadRequest(client, CUSTOM.replace(list, eight.replace("]", ",\"#000009\"]")),
+				"customAccents: at most 8 colours");
+		assertBadRequest(client, CUSTOM.replace(list, "\"customAccents\":[\"#b4461f\",\"zz12\"]"),
+				"customAccents[1]: must be a hex colour like #b4461f");
+		assertBadRequest(client, CUSTOM.replace(list, "\"customAccents\":[\"auto\"]"), "customAccents[0]");
+		assertBadRequest(client, CUSTOM.replace(list, "\"customAccents\":\"#b4461f\""), "customAccents: must be a list");
+		assertThat(client.get("/api/me/preferences").body()).contains("\"#000008\"]");
+		assertThat(AppearancePreferences.MAX_CUSTOM_ACCENTS).isEqualTo(8);
+
+		// Old rows have none: []. Bad saved items are skipped.
+		this.jdbc.update("UPDATE users SET preferences = ?::jsonb WHERE id = ?", "{\"version\":4,\"theme\":\"dark\"}",
+				owner.getId());
+		assertThat(client.get("/api/me/preferences").body()).endsWith("\"customAccents\":[]}");
+		this.jdbc.update("UPDATE users SET preferences = ?::jsonb WHERE id = ?",
+				"{\"customAccents\":[\"#ABC\",\"nope\",7,\"#aabbcc\"]}", owner.getId());
+		assertThat(client.get("/api/me/preferences").body()).endsWith("\"customAccents\":[\"#aabbcc\"]}");
 	}
 
 	@Test
@@ -238,9 +305,10 @@ class PreferencesIntegrationTests extends IntegrationTestBase {
 			assertBadRequest(client, CUSTOM.replace("\"dm-sans\"", "\"" + font + "\""), "font: must be one of geist, "
 					+ "dm-sans, manrope, poppins, montserrat, outfit, figtree, space-grotesk\"");
 		}
-		for (String template : new String[] { "vercel", "elegant-luxury" }) {
+		for (String template : new String[] { "vercel", "elegant-luxury", "violet-bloom", "sunset-horizon", "nature",
+				"mocha-mousse", "solar-dusk" }) {
 			assertBadRequest(client, CUSTOM.replace("\"ocean-breeze\"", "\"" + template + "\""),
-					"template: must be one of");
+					"template: must be one of atlas, claude, supabase, modern-minimal, ocean-breeze, sage-garden\"");
 		}
 		for (String sidebar : new String[] { "glass", "dual" }) {
 			assertBadRequest(client, CUSTOM.replace("\"sidebar\":\"lined\"", "\"sidebar\":\"" + sidebar + "\""),
@@ -266,8 +334,9 @@ class PreferencesIntegrationTests extends IntegrationTestBase {
 		}));
 		assertThat(AppearancePreferences.CHOICES.get("font")).hasSize(8);
 		assertThat(AppearancePreferences.CHOICES.get("sidebar")).hasSize(4);
-		assertThat(AppearancePreferences.CHOICES.get("template")).hasSize(11);
-		assertThat(AppearancePreferences.CHOICES.get("accent")).hasSize(22);
+		assertThat(AppearancePreferences.CHOICES.get("template")).containsExactly("atlas", "claude", "supabase",
+				"modern-minimal", "ocean-breeze", "sage-garden");
+		assertThat(AppearancePreferences.CHOICES.get("accent")).containsExactly("auto");
 	}
 
 	@Test
@@ -276,7 +345,10 @@ class PreferencesIntegrationTests extends IntegrationTestBase {
 		Client client = loggedIn("owner@example.com");
 
 		for (String[] saved : new String[][] { { "vercel", "roboto", "glass" },
-				{ "elegant-luxury", "ibm-plex", "dual" }, { "vercel", "inter", "glass" }, { "vercel", "plus-jakarta", "dual" } }) {
+				{ "elegant-luxury", "ibm-plex", "dual" }, { "vercel", "inter", "glass" }, { "vercel", "plus-jakarta", "dual" },
+				{ "violet-bloom", "roboto", "glass" }, { "sunset-horizon", "inter", "dual" },
+				{ "nature", "ibm-plex", "glass" }, { "mocha-mousse", "plus-jakarta", "dual" },
+				{ "solar-dusk", "roboto", "glass" } }) {
 			this.jdbc.update("UPDATE users SET preferences = ?::jsonb WHERE id = ?",
 					CUSTOM.replace("\"ocean-breeze\"", "\"" + saved[0] + "\"")
 						.replace("\"dm-sans\"", "\"" + saved[1] + "\"")

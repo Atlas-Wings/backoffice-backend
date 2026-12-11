@@ -51,17 +51,17 @@ public class ProductUsage {
 	}
 
 	/**
-	 * Bookings and seats taken per day, from {@code from} to {@code to} included. Every booking
-	 * except cancelled ones takes its seats.
+	 * Bookings and seats taken per day by one option, from {@code from} to {@code to} included.
+	 * Every booking except cancelled ones takes its seats (in its own option only, V34).
 	 */
-	public Map<LocalDate, Taken> taken(UUID productId, LocalDate from, LocalDate to) {
+	public Map<LocalDate, Taken> taken(UUID productId, UUID optionId, LocalDate from, LocalDate to) {
 		Map<LocalDate, Taken> taken = new HashMap<>();
 		this.jdbc.query("""
 				SELECT trip_date, count(*) AS n, sum(seats) AS s FROM bookings
-				WHERE product_id = ? AND trip_date BETWEEN ? AND ? AND status <> 'CANCELLED'
+				WHERE product_id = ? AND option_id = ? AND trip_date BETWEEN ? AND ? AND status <> 'CANCELLED'
 				GROUP BY trip_date""", (rs) -> {
 			taken.put(rs.getDate("trip_date").toLocalDate(), new Taken(rs.getInt("n"), rs.getInt("s")));
-		}, productId, Date.valueOf(from), Date.valueOf(to));
+		}, productId, optionId, Date.valueOf(from), Date.valueOf(to));
 		return taken;
 	}
 

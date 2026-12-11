@@ -6,6 +6,7 @@ import java.util.UUID;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 
+import ma.atlaswings.backoffice.permission.RequiresPermission;
 import ma.atlaswings.backoffice.auth.AuthUser;
 import ma.atlaswings.backoffice.configuration.VehicleClassService.VehicleClassRequest;
 import ma.atlaswings.backoffice.configuration.VehicleClassService.VehicleClassResponse;
@@ -25,7 +26,7 @@ import org.springframework.web.bind.annotation.RestController;
 @Tag(name = "Configuration")
 @RestController
 @RequestMapping("/api/config/vehicle-classes")
-@PreAuthorize("hasRole('OWNER')")
+@PreAuthorize("hasAnyRole('OWNER', 'MANAGER')")
 public class VehicleClassController {
 
 	private final VehicleClassService service;
@@ -36,12 +37,14 @@ public class VehicleClassController {
 
 	@Operation(summary = "All vehicle classes, in order (PRD-21)",
 			description = "Not linked to product prices for now. Never deleted, only turned off.")
+	@RequiresPermission("vehicle-classes.view")
 	@GetMapping
 	public List<VehicleClassResponse> list() {
 		return this.service.list();
 	}
 
 	@Operation(summary = "One vehicle class")
+	@RequiresPermission("vehicle-classes.view")
 	@GetMapping("/{id}")
 	public VehicleClassResponse get(@PathVariable UUID id) {
 		return this.service.get(id);
@@ -49,6 +52,7 @@ public class VehicleClassController {
 
 	@Operation(summary = "New vehicle class", description = "Added last. 400 validation_error, "
 			+ "409 vehicle_class_name_taken.")
+	@RequiresPermission("vehicle-classes.create")
 	@PostMapping
 	@ResponseStatus(HttpStatus.CREATED)
 	public VehicleClassResponse create(@AuthenticationPrincipal AuthUser actor,
@@ -58,6 +62,7 @@ public class VehicleClassController {
 
 	@Operation(summary = "Edit a vehicle class", description = "active left out: unchanged. 404 "
 			+ "vehicle_class_not_found, 400 validation_error, 409 vehicle_class_name_taken.")
+	@RequiresPermission("vehicle-classes.edit")
 	@PutMapping("/{id}")
 	public VehicleClassResponse update(@AuthenticationPrincipal AuthUser actor, @PathVariable UUID id,
 			@RequestBody VehicleClassRequest body) {
@@ -65,6 +70,7 @@ public class VehicleClassController {
 	}
 
 	@Operation(summary = "New order", description = "Body: {\"ids\": [every id, first first]}. 400 invalid_order.")
+	@RequiresPermission("vehicle-classes.edit")
 	@PutMapping("/order")
 	public List<VehicleClassResponse> reorder(@AuthenticationPrincipal AuthUser actor,
 			@RequestBody CategoryController.OrderRequest body) {
@@ -72,6 +78,7 @@ public class VehicleClassController {
 	}
 
 	@Operation(summary = "Turn a vehicle class on")
+	@RequiresPermission("vehicle-classes.edit")
 	@PostMapping("/{id}/activate")
 	public VehicleClassResponse activate(@AuthenticationPrincipal AuthUser actor, @PathVariable UUID id) {
 		return this.service.setActive(actor.id(), id, true);
@@ -79,6 +86,7 @@ public class VehicleClassController {
 
 	@Operation(summary = "Turn a vehicle class off",
 			description = "Hidden from the booking forms.")
+	@RequiresPermission("vehicle-classes.edit")
 	@PostMapping("/{id}/deactivate")
 	public VehicleClassResponse deactivate(@AuthenticationPrincipal AuthUser actor, @PathVariable UUID id) {
 		return this.service.setActive(actor.id(), id, false);
