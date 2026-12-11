@@ -260,7 +260,7 @@ class ProductsIntegrationTests extends IntegrationTestBase {
 				 "capacity":{"minPeople":4,"maxPeople":2,"seatsPerDay":3},
 				 "payment":{"depositType":"percent","depositValue":0},
 				 "extras":[{"name":"Guide","type":"guide","pricing":"perPerson","price":100},
-				           {"name":"Lunch","type":"meal","pricing":"perPerson","peopleTypePrices":[]},
+				           {"name":"Lunch","type":"food_drinks","item":"lunch","pricing":"perPerson","peopleTypePrices":[]},
 				           {"name":"Quad","type":"other","pricing":"perGroup","price":-1}]}"""
 			.formatted(tours, "o".repeat(161));
 		HttpResponse<String> response = client.post("/api/products", bad);
@@ -278,7 +278,7 @@ class ProductsIntegrationTests extends IntegrationTestBase {
 				"options[1].startTimes: 1 to 48 times", "options[1].prices: a price for Adult is required",
 				"freeCancellationHours: null (none), 24, 48 or 72", "capacity.maxPeople: at least minPeople",
 				"capacity.seatsPerDay: at least minPeople", "payment.depositValue: 1 to 100 (%)",
-				"extras[0].type: meal or other (the guide is set per option)",
+				"extras[0].type: one of food_drinks, accommodation, transport, experience, fees, other",
 				"extras[1].price: 0 to 1000000 EUR, 2 decimals at most",
 				"extras[2].price: 0 to 1000000 EUR");
 		assertError(client.post("/api/products", "{\"name\":\"Ourika\",\"categoryId\":\"" + tours + "\"}"), 400,
@@ -651,7 +651,7 @@ class ProductsIntegrationTests extends IntegrationTestBase {
 				 "capacity":{"minPeople":1,"maxPeople":16,"seatsPerDay":30},
 				 "payment":{"depositType":"percent","depositValue":30,"allowFullPayment":true},
 				 "extras":[{"name":"Guide","type":"other","pricing":"perGroup","price":30},
-				           {"name":"Lunch","type":"meal","pricing":"perPerson","price":12},
+				           {"name":"Lunch","type":"food_drinks","item":"lunch","pricing":"perPerson","price":12},
 				           {"name":"Quad ride","type":"other","pricing":"perPerson","price":25}]}"""
 			.formatted(categoryId);
 	}

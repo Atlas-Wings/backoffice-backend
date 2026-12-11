@@ -44,13 +44,15 @@ public final class PublicFormResponse {
 	 * @param trustSignals the product's trust signals that are on, in display order, with label and description
 	 * @param accessibility accessibility and fitness, as is (null = not answered)
 	 * @param additionalInfo {html} or null (V43)
+	 * @param perkTypes the perk catalog (labels of types and items, design/perks)
 	 */
 	public record Product(String ref, String name, boolean verified, Ref category, Ref subCategory, String overview,
 			String currency, BigDecimal priceFrom, List<Option> options, List<PeopleType> peopleTypes,
 			Capacity capacity, List<ProductRequest.Extra> extras, ProductRequest.Payment payment, Pickup pickup,
 			Integer freeCancellationHours, String imageUrl, List<ProductRequest.Faq> faqs, String slug,
 			List<ma.atlaswings.backoffice.product.ProductCatalog.TrustSignalDef> trustSignals,
-			ProductRequest.Accessibility accessibility, AdditionalInfo additionalInfo) {
+			ProductRequest.Accessibility accessibility, AdditionalInfo additionalInfo,
+			List<ma.atlaswings.backoffice.product.ProductCatalog.PerkTypeDef> perkTypes) {
 	}
 
 	public record Ref(UUID id, String name) {
@@ -116,8 +118,8 @@ public final class PublicFormResponse {
 			Map<UUID, OptionDay> options) {
 	}
 
-	/** @param status open, closed or full; @param seatsLeft 0 unless open */
-	public record OptionDay(String status, int seatsLeft) {
+	/** @param status open, closed or full; @param seatsLeft 0 unless open; null = open and unlimited */
+	public record OptionDay(String status, Integer seatsLeft) {
 	}
 
 	/** POST /api/public/requests → 201 */

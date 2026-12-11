@@ -46,6 +46,37 @@ public final class ProductCatalog {
 			new TrustSignalDef("hotel_pickup", "Door-to-Door",
 					"Pickup and drop-off at your Marrakech hotel or riad."));
 
+	/** "Other": a free name, no item list. */
+	public static final String PERK_OTHER = "other";
+
+	/** Perk types and their items, in display order (design/perks). Codes are never shown; never rename one. */
+	public static final List<PerkTypeDef> PERK_TYPES = List.of(
+			new PerkTypeDef("food_drinks", "Food & drinks", List.of(new PerkItemDef("coffee_tea", "Coffee or tea"),
+					new PerkItemDef("breakfast", "Breakfast"), new PerkItemDef("brunch", "Brunch"),
+					new PerkItemDef("lunch", "Lunch"), new PerkItemDef("dinner", "Dinner"),
+					new PerkItemDef("snacks", "Snacks"), new PerkItemDef("bottled_water", "Bottled water"))),
+			new PerkTypeDef("accommodation", "Hotel & accommodation", List.of(new PerkItemDef("hotel_night", "Hotel night"),
+					new PerkItemDef("riad_night", "Riad night"), new PerkItemDef("desert_camp_night", "Desert camp night"),
+					new PerkItemDef("room_upgrade", "Room upgrade"))),
+			new PerkTypeDef("transport", "Transportation & amenities", List.of(
+					new PerkItemDef("ac_vehicle", "Air-conditioned vehicle"),
+					new PerkItemDef("private_transport", "Private transportation"),
+					new PerkItemDef("wifi_on_board", "Wi-Fi on board"),
+					new PerkItemDef("luxury_transport", "Luxury transportation"))),
+			new PerkTypeDef("experience", "Experience", List.of(new PerkItemDef("camel_ride", "Camel ride"),
+					new PerkItemDef("quad", "Quad"), new PerkItemDef("buggy", "Buggy"))),
+			new PerkTypeDef("fees", "Fees", List.of(new PerkItemDef("admission_fee", "Admission fee"),
+					new PerkItemDef("entrance_fee", "Entrance fee"), new PerkItemDef("gratuities", "Gratuities"),
+					new PerkItemDef("local_guide", "Local guide"))),
+			new PerkTypeDef(PERK_OTHER, "Other", List.of()));
+
+	/** Perk pricing: included (free, never adds), per person, per group. */
+	public static final List<String> PERK_PRICINGS = List.of("included", "perPerson", "perGroup");
+
+	public static Optional<PerkTypeDef> perkType(String code) {
+		return PERK_TYPES.stream().filter((t) -> t.code().equals(code)).findFirst();
+	}
+
 	/** Free cancellation: off (null) or one of these, in hours before the start. */
 	public static final List<Integer> FREE_CANCELLATION_HOURS = List.of(24, 48, 72);
 
@@ -110,6 +141,18 @@ public final class ProductCatalog {
 
 	/** @param description one short line shown under the label */
 	public record TrustSignalDef(String code, String label, String description) {
+	}
+
+	/** @param items empty for "other" (free name) */
+	public record PerkTypeDef(String code, String label, List<PerkItemDef> items) {
+
+		public Optional<PerkItemDef> item(String code) {
+			return this.items.stream().filter((i) -> i.code().equals(code)).findFirst();
+		}
+
+	}
+
+	public record PerkItemDef(String code, String label) {
 	}
 
 }

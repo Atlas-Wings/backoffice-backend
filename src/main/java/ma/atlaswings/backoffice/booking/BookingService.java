@@ -348,7 +348,8 @@ public class BookingService {
 				: null;
 		return new Quote(problems.isEmpty(), problems, d.warnings, price, d.seats,
 				(d.day != null) ? new SeatsThatDay(d.taken, d.day.seatsLimit()) : null,
-				(d.day != null) ? Math.max(0, d.day.seatsLimit() - d.taken) : 0, d.day != null && d.day.open());
+				(d.day != null) ? seatsLeft(d.day.seatsLimit(), d.taken) : Integer.valueOf(0),
+				d.day != null && d.day.open());
 	}
 
 	/**
@@ -402,7 +403,7 @@ public class BookingService {
 		}
 		if (!d.reasons.isEmpty() || d.seatProblem != null) {
 			return new FormOutcome(null, List.copyOf(d.reasons), d.seatProblem != null,
-					(d.day != null) ? Math.max(0, d.day.seatsLimit() - d.taken) : 0);
+					(d.day != null && d.day.seatsLimit() != null) ? Math.max(0, d.day.seatsLimit() - d.taken) : 0);
 		}
 		UUID id = UUID.randomUUID();
 		Timestamp now = now();
@@ -429,6 +430,11 @@ public class BookingService {
 	 * @param seatsLeft seats left that day (only with notEnoughSeats)
 	 */
 	public record FormOutcome(String reference, List<String> reasons, boolean notEnoughSeats, int seatsLeft) {
+	}
+
+	/** Seats left of a day; null limit = unlimited = null. */
+	private static Integer seatsLeft(Integer limit, int taken) {
+		return (limit == null) ? null : Math.max(0, limit - taken);
 	}
 
 	/**
@@ -844,7 +850,7 @@ public class BookingService {
 				}
 			}
 			else if (quantity != null && quantity != 1) {
-				d.reasons.add("extras[" + i + "].quantity: 1 for a per person extra");
+				d.reasons.add("extras[" + i + "].quantity: 1 for a per person or included extra");
 			}
 		}
 		boolean pickup = product.pickup() != null && Boolean.TRUE.equals(product.pickup().available());
@@ -898,7 +904,8 @@ public class BookingService {
 		d.taken = (taken != null) ? taken.intValue() : 0;
 		boolean seatsMatter = existing == null || dateChanged || !existing.optionId().equals(option.id())
 				|| d.seats > existing.seats();
-		if (seatsMatter && d.taken + d.seats > day.seatsLimit()) {
+		// Unlimited (null limit, Update 3): no daily seat check.
+		if (seatsMatter && day.seatsLimit() != null && d.taken + d.seats > day.seatsLimit()) {
 			int left = Math.max(0, day.seatsLimit() - d.taken);
 			d.seatProblem = left + " seats left on " + date;
 		}

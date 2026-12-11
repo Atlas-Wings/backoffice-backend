@@ -155,6 +155,7 @@ public class CalendarService {
 		this.jdbc.query("""
 				SELECT p.id, p.name, p.active, p.category_id, p.seats_per_day, o ->> 'id' AS option_id,
 				       o ->> 'name' AS option_name, (o -> 'capacity' ->> 'seatsPerDay')::int AS option_seats,
+				       (o -> 'capacity') IS NOT NULL AS has_capacity,
 				       (o -> 'schedule' -> 'weekdays')::text AS option_weekdays
 				FROM products p CROSS JOIN LATERAL jsonb_array_elements(p.options) WITH ORDINALITY AS t(o, n)
 				ORDER BY lower(p.name), p.id, t.n""", (rs) -> {
@@ -167,7 +168,9 @@ public class CalendarService {
 				Integer seats = rs.getObject("option_seats", Integer.class);
 				String weekdays = rs.getString("option_weekdays");
 				options.add(new ProductOption(product, UUID.fromString(rs.getString("option_id")),
-						rs.getString("option_name"), (seats != null) ? seats : rs.getInt("seats_per_day"), weekdays));
+						rs.getString("option_name"),
+						(seats != null || rs.getBoolean("has_capacity")) ? seats : rs.getObject("seats_per_day", Integer.class),
+						weekdays));
 			}
 		});
 		Map<String, int[]> overrides = new HashMap<>();
@@ -251,18 +254,19 @@ public class CalendarService {
 			for (ProductOption option : options) {
 				Product product = option.product();
 				int[] override = overrides.get(key(option.id(), day));
-				int limit = (override != null && override[1] > 0) ? override[1] : option.seatsPerDay();
+				// Null = unlimited (Update 3): never full, not in busiest; a day override may still set a limit.
+				Integer limit = (override != null && override[1] > 0) ? Integer.valueOf(override[1]) : option.seatsPerDay();
 				int seatsTaken = taken.getOrDefault(key(option.id(), day), 0);
 				Set<UUID> productCategories = above(product.categoryId(), parents);
 				boolean stopped = onDay.stream()
 					.anyMatch((rule) -> "STOP".equals(rule.kind()) && hitsProduct(rule, product.id(), productCategories));
 				boolean open = product.active() && (override == null || override[0] == 1) && !stopped
 						&& option.runsOn(day);
-				boolean isFull = seatsTaken > 0 && seatsTaken >= limit;
+				boolean isFull = limit != null && seatsTaken > 0 && seatsTaken >= limit;
 				if (isFull) {
 					full++;
 				}
-				if (seatsTaken > 0) {
+				if (seatsTaken > 0 && limit != null) {
 					double ratio = BigDecimal.valueOf(seatsTaken)
 						.divide(BigDecimal.valueOf(limit), 2, RoundingMode.HALF_UP)
 						.doubleValue();
@@ -659,9 +663,12 @@ public class CalendarService {
 	private record Product(UUID id, String name, boolean active, UUID categoryId) {
 	}
 
-	/** One option of a product, with its seats per day. */
-	/** @param weekdays the schedule's weekdays as JSON text (null = every day) */
-	private record ProductOption(Product product, UUID id, String name, int seatsPerDay, String weekdays) {
+	/**
+	 * One option of a product, with its seats per day.
+	 * @param seatsPerDay null = unlimited
+	 * @param weekdays the schedule's weekdays as JSON text (null = every day)
+	 */
+	private record ProductOption(Product product, UUID id, String name, Integer seatsPerDay, String weekdays) {
 
 		boolean runsOn(LocalDate day) {
 			String code = List.of("mon", "tue", "wed", "thu", "fri", "sat", "sun").get(day.getDayOfWeek().getValue() - 1);

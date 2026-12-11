@@ -125,20 +125,20 @@ class ProductRulesTests {
 	void extraRules() {
 		List<Option> options = List.of(option("Group", List.of("09:00"), price("adult", "20"), price("child", "5")));
 		// V42: a meal per person has one price per person (no per-type prices).
-		Extra mealPerPerson = new Extra(null, "Lunch", "meal", "perPerson", new BigDecimal("12.5"), null);
-		Extra mealPerGroup = new Extra(null, "Dinner", "meal", "perGroup", new BigDecimal("50"), null);
+		Extra mealPerPerson = new Extra(null, "Lunch", "food_drinks", "lunch", "perPerson", new BigDecimal("12.5"), null);
+		Extra mealPerGroup = new Extra(null, "Dinner", "food_drinks", "dinner", "perGroup", new BigDecimal("50"), null);
 
 		ProductRequest clean = check(withExtras(options, List.of(mealPerPerson, mealPerGroup)));
 		assertThat(clean.extras().get(0).peopleTypePrices()).isNull();
 		assertThat(clean.extras().get(0).price()).isEqualTo(new BigDecimal("12.50"));
 		assertThat(clean.extras().get(1).price()).isEqualTo(new BigDecimal("50.00"));
-		assertReasons(withExtras(options, List.of(new Extra(null, "Lunch", "meal", "perPerson", null,
+		assertReasons(withExtras(options, List.of(new Extra(null, "Lunch", "food_drinks", "lunch", "perPerson", null,
 				List.of(new PeopleTypePrice("adult", new BigDecimal("12")))))),
 				"extras[0].peopleTypePrices: no longer used; give one price (per person or per group)",
 				"extras[0].price: 0 to 1000000 EUR, 2 decimals at most");
 
 		assertReasons(withExtras(options, List.of(new Extra(null, "Guide", "guide", "perPerson", BigDecimal.TEN, null))),
-				"extras[0].type: meal or other (the guide is set per option)");
+				"extras[0].type: one of food_drinks, accommodation, transport, experience, fees, other");
 		assertReasons(withExtras(options,
 				List.of(new Extra(null, "Quad", "other", "perGroup", new BigDecimal("1.005"), null))),
 				"extras[0].price: 0 to 1000000 EUR, 2 decimals at most");

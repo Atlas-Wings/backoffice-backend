@@ -184,7 +184,7 @@ class BookingsIntegrationTests extends IntegrationTestBase {
 				// V42: people are per option (no per-type min/max counts any more).
 				"people.infant: not a people type of this option",
 				"people.senior: not a people type of this option",
-				"people: at least 1 person", "extras[0].quantity: 1 for a per person extra",
+				"people: at least 1 person", "extras[0].quantity: 1 for a per person or included extra",
 				"customer.fullName: 2 to 100 characters", "customer.phone", "customer.email",
 				"status: CONFIRMED or NEW");
 		assertError(client.post("/api/bookings", booking(this.today.minusDays(1), "{\"adult\":1}")), 400,
@@ -462,7 +462,7 @@ class BookingsIntegrationTests extends IntegrationTestBase {
 				 "pickup":{"available":true},
 				 "capacity":{"minPeople":1,"maxPeople":16,"seatsPerDay":30},
 				 "payment":{"depositType":"percent","depositValue":30,"allowFullPayment":true},
-				 "extras":[{"name":"Lunch","type":"meal","pricing":"perPerson","price":10},
+				 "extras":[{"name":"Lunch","type":"food_drinks","item":"lunch","pricing":"perPerson","price":10},
 				           {"name":"Guide","type":"other","pricing":"perGroup","price":30}]}""".formatted(dayTrips)));
 		this.productId = product.get("id").asString();
 		this.groupOption = product.get("options").get(0).get("id").asString();

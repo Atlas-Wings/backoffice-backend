@@ -137,18 +137,13 @@ final class ProductRules {
 
 	static final int EXTRAS_MAX = 20;
 
-	static final int EXTRA_NAME_MAX = 60;
+	static final int EXTRA_NAME_MAX = 80;
 
 	static final BigDecimal PRICE_MAX = new BigDecimal("1000000");
 
 	static final BigDecimal HUNDRED = new BigDecimal("100");
 
 	static final List<String> DEPOSIT_TYPES = List.of("none", "fixed", "percent");
-
-	/** The guide is per option since V33 (no "guide" extra any more). */
-	static final List<String> EXTRA_TYPES = List.of("meal", "other");
-
-	static final List<String> PRICINGS = List.of("perPerson", "perGroup");
 
 	/** Full payment only: what a product gets when payment is left out. */
 	static final Payment NO_DEPOSIT = new Payment("none", null, true);
@@ -764,7 +759,9 @@ final class ProductRules {
 		if (min != null && max != null && max < min) {
 			reasons.add(at + ".maxPeople: at least minPeople");
 		}
-		Integer seats = number(value.seatsPerDay(), at + ".seatsPerDay", 1, SEATS_MAX, reasons);
+		// Update 3: null = unlimited seats per day.
+		Integer seats = (value.seatsPerDay() == null) ? null
+				: number(value.seatsPerDay(), at + ".seatsPerDay", 1, SEATS_MAX, reasons);
 		if (min != null && seats != null && seats < min) {
 			reasons.add(at + ".seatsPerDay: at least minPeople");
 		}
@@ -1050,7 +1047,8 @@ final class ProductRules {
 		if (min != null && max != null && max < min) {
 			reasons.add("capacity.maxPeople: at least minPeople");
 		}
-		Integer seats = number(value.seatsPerDay(), "capacity.seatsPerDay", 1, SEATS_MAX, reasons);
+		Integer seats = (value.seatsPerDay() == null) ? null
+				: number(value.seatsPerDay(), "capacity.seatsPerDay", 1, SEATS_MAX, reasons);
 		if (min != null && seats != null && seats < min) {
 			reasons.add("capacity.seatsPerDay: at least minPeople");
 		}
@@ -1114,28 +1112,49 @@ final class ProductRules {
 				reasons.add(at + ": required");
 				continue;
 			}
-			String name = text(extra.name(), at + ".name", 1, EXTRA_NAME_MAX, true, reasons);
-			if (name != null && !names.add(name.toLowerCase(Locale.ROOT))) {
-				reasons.add(at + ".name: already used");
-			}
 			UUID id = (extra.id() != null) ? extra.id() : UUID.randomUUID();
 			if (!ids.add(id)) {
 				reasons.add(at + ".id: already used");
 			}
-			String type = extra.type();
-			if (type == null || !EXTRA_TYPES.contains(type)) {
-				reasons.add(at + ".type: meal or other (the guide is set per option)");
+			// Perks (design/perks): type -> item (or a free name for "other") -> pricing -> price.
+			ProductCatalog.PerkTypeDef type = ProductCatalog.perkType(extra.type()).orElse(null);
+			String name = null;
+			String item = null;
+			if (type == null) {
+				reasons.add(at + ".type: one of " + String.join(", ",
+						ProductCatalog.PERK_TYPES.stream().map(ProductCatalog.PerkTypeDef::code).toList()));
+			}
+			else if (ProductCatalog.PERK_OTHER.equals(type.code())) {
+				name = text(extra.name(), at + ".name", 1, EXTRA_NAME_MAX, true, reasons);
+				if (name != null && !names.add("other:" + name.toLowerCase(Locale.ROOT))) {
+					reasons.add(at + ".name: already in the list");
+				}
+			}
+			else {
+				ProductCatalog.PerkItemDef def = type.item(extra.item()).orElse(null);
+				if (def == null) {
+					reasons.add(at + ".item: one of " + String.join(", ",
+							type.items().stream().map(ProductCatalog.PerkItemDef::code).toList()));
+				}
+				else {
+					item = def.code();
+					name = def.label();
+					if (!names.add("item:" + item)) {
+						reasons.add(at + ".item: already in the list");
+					}
+				}
 			}
 			String pricing = extra.pricing();
-			if (pricing == null || !PRICINGS.contains(pricing)) {
-				reasons.add(at + ".pricing: perPerson or perGroup");
+			if (pricing == null || !ProductCatalog.PERK_PRICINGS.contains(pricing)) {
+				reasons.add(at + ".pricing: included, perPerson or perGroup");
 			}
 			// One price per person for every extra (V42: people types are per option now).
 			if (extra.peopleTypePrices() != null && !extra.peopleTypePrices().isEmpty()) {
 				reasons.add(at + ".peopleTypePrices: no longer used; give one price (per person or per group)");
 			}
-			BigDecimal price = money(extra.price(), at + ".price", reasons);
-			clean.add(new Extra(id, name, type, pricing, price, null));
+			// Included: free, no price.
+			BigDecimal price = "included".equals(pricing) ? null : money(extra.price(), at + ".price", reasons);
+			clean.add(new Extra(id, name, (type != null) ? type.code() : extra.type(), item, pricing, price, null));
 		}
 		return clean;
 	}

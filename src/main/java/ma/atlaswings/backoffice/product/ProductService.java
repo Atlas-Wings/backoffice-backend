@@ -130,7 +130,7 @@ public class ProductService {
 	public Options options() {
 		return new Options(tree().options(null), ProductCatalog.PEOPLE_TYPES, ProductCatalog.TRUST_SIGNALS,
 				ProductCatalog.FREE_CANCELLATION_HOURS, this.formSettings.current().tickets().infantsCountTowardMax(),
-				CURRENCY);
+				CURRENCY, ProductCatalog.PERK_TYPES, ProductCatalog.PERK_PRICINGS);
 	}
 
 	/**
@@ -192,8 +192,10 @@ public class ProductService {
 		List<ProductResponse.Row> rows = this.jdbc.query("""
 				SELECT p.id, p.name, p.overview, p.category_id, p.active, p.updated_at, p.price_from, p.slug,
 				       p.price_from_old_price, (p.pickup ->> 'available')::boolean AS pickup_available,
-				       (SELECT coalesce(sum(coalesce((o -> 'capacity' ->> 'seatsPerDay')::int, p.seats_per_day)), 0)
-				        FROM jsonb_array_elements(p.options) o) AS seats_per_day,
+				       (SELECT CASE WHEN bool_or(s.seats IS NULL) THEN NULL ELSE coalesce(sum(s.seats), 0)::int END
+				        FROM (SELECT CASE WHEN o -> 'capacity' IS NOT NULL THEN (o -> 'capacity' ->> 'seatsPerDay')::int
+				                          ELSE p.seats_per_day END AS seats
+				              FROM jsonb_array_elements(p.options) o) s) AS seats_per_day,
 				       jsonb_array_length(p.options) AS option_count,
 				       (SELECT i.id FROM product_images i WHERE i.product_id = p.id
 				        ORDER BY i.position LIMIT 1) AS main_image
@@ -205,7 +207,7 @@ public class ProductService {
 					tree.path(category).stream().map(CategoryRef::name).toList(),
 					(mainImage != null) ? imageUrl(id, mainImage) : null, rs.getInt("option_count"),
 					rs.getBigDecimal("price_from"), rs.getBigDecimal("price_from_old_price"), CURRENCY,
-					rs.getInt("seats_per_day"), rs.getBoolean("pickup_available"), this.usage.requestCount(id), months(this.usage.requestsPerMonth(id, chartYear)),
+					rs.getObject("seats_per_day", Integer.class), rs.getBoolean("pickup_available"), this.usage.requestCount(id), months(this.usage.requestsPerMonth(id, chartYear)),
 					rs.getBoolean("active"), rs.getTimestamp("updated_at").toInstant(), rs.getString("slug"), List.of());
 		}, pageArgs.toArray());
 		Map<UUID, List<LabelService.LabelRef>> labels = this.labels
@@ -433,9 +435,9 @@ public class ProductService {
 		afterCommit(() -> keys.forEach(this.storage::delete));
 	}
 
-	/** PRD-20: full when the seats taken reach the seats limit of the day (product or day override). */
-	static boolean full(ProductUsage.Taken taken, int seatsLimit) {
-		return taken.seats() >= seatsLimit;
+	/** PRD-20: full when the seats taken reach the seats limit of the day; null limit = unlimited, never full. */
+	static boolean full(ProductUsage.Taken taken, Integer seatsLimit) {
+		return seatsLimit != null && taken.seats() >= seatsLimit;
 	}
 
 	/** Always 12 numbers (January to December): missing ones are 0, extra ones are ignored. */
@@ -581,7 +583,7 @@ public class ProductService {
 				read(rs.getString("trust_signals"), STRINGS), read(rs.getString("people_types"), PEOPLE_TYPES),
 				read(rs.getString("options"), OPTIONS), rs.getObject("free_cancellation_hours", Integer.class),
 				this.json.readValue(rs.getString("pickup"), Pickup.class),
-				new Capacity(rs.getInt("min_people"), rs.getInt("max_people"), rs.getInt("seats_per_day")),
+				new Capacity(rs.getInt("min_people"), rs.getInt("max_people"), rs.getObject("seats_per_day", Integer.class)),
 				this.json.readValue(rs.getString("payment"), Payment.class), read(rs.getString("extras"), EXTRAS),
 				rs.getBoolean("active"))
 			.withAccessibility(this.json.readValue(rs.getString("accessibility"), ProductRequest.Accessibility.class))
@@ -654,10 +656,12 @@ public class ProductService {
 	 * @param peopleTypes the types a product can turn on, with their default ages
 	 * @param trustSignals the signals a product can turn on
 	 * @param infantsCountTowardMax from Form settings: do infants count in seats
+	 * @param perkTypes the perk catalog: types and their items ("other" has none: a free name)
+	 * @param perkPricings included, perPerson, perGroup
 	 */
 	public record Options(List<CategoryOption> categories, List<PeopleTypeDef> peopleTypes,
 			List<TrustSignalDef> trustSignals, List<Integer> freeCancellationHours, boolean infantsCountTowardMax,
-			String currency) {
+			String currency, List<ProductCatalog.PerkTypeDef> perkTypes, List<String> perkPricings) {
 	}
 
 	public record CategoryOption(UUID id, UUID parentId, String name, boolean active, boolean visible,

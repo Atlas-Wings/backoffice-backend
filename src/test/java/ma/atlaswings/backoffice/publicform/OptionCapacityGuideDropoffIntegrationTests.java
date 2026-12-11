@@ -137,7 +137,7 @@ class OptionCapacityGuideDropoffIntegrationTests extends IntegrationTestBase {
 		// The guide extra type is gone.
 		HttpResponse<String> extra = owner.post("/api/products", product(OPTIONS).replace("\"faqs\":[]",
 				"\"extras\":[{\"name\":\"Guide\",\"type\":\"guide\",\"pricing\":\"perGroup\",\"price\":30}]"));
-		assertThat(extra.body()).contains("extras[0].type: meal or other (the guide is set per option)");
+		assertThat(extra.body()).contains("extras[0].type: one of food_drinks, accommodation, transport, experience, fees, other");
 		// Not provided: the rest is dropped.
 		JsonNode none = created(owner.post("/api/products", product("""
 				[{"name":"A tour","privacy":"shared","startTimes":["09:00"],"prices":[{"peopleType":"adult","price":20}],

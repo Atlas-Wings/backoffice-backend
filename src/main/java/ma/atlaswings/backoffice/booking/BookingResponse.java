@@ -53,7 +53,8 @@ public final class BookingResponse {
 	public record Customer(String fullName, String phone, String email) {
 	}
 
-	public record SeatsThatDay(int taken, int limit) {
+	/** @param limit null = unlimited */
+	public record SeatsThatDay(int taken, Integer limit) {
 	}
 
 	/**
@@ -104,9 +105,10 @@ public final class BookingResponse {
 	/**
 	 * @param problems the reasons a save would give; empty = it can be saved
 	 * @param warnings allowed, but show them (e.g. brand_stopped)
+	 * @param seatsLeft null = unlimited
 	 */
 	public record Quote(boolean ok, List<String> problems, List<String> warnings, Price price, int seats, SeatsThatDay seatsThatDay,
-			int seatsLeft, boolean dayOpen) {
+			Integer seatsLeft, boolean dayOpen) {
 	}
 
 	public record TripRef(UUID bookingId, String reference, String startTime, String productName) {

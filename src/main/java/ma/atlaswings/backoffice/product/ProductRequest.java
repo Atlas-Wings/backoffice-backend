@@ -313,13 +313,23 @@ public record ProductRequest(String name, UUID categoryId, String overview, Stri
 	}
 
 	/**
-	 * @param type "meal" or "other" (the guide is per option since V33)
-	 * @param pricing "perPerson" (price x people) or "perGroup" (counted once)
-	 * @param price for every case except a meal per person
-	 * @param peopleTypePrices only for a meal per person: one price for every enabled people type
+	 * A perk (design/perks).
+	 * @param name the catalog label (set by the server), or the free name for type "other"
+	 * @param type a perk type code (ProductCatalog.PERK_TYPES)
+	 * @param item the item code of that type; null for "other"
+	 * @param pricing "included" (free, never adds), "perPerson" (price x people) or "perGroup" (counted once)
+	 * @param price null when included
+	 * @param peopleTypePrices no longer used (old meals only)
 	 */
-	public record Extra(UUID id, String name, String type, String pricing, BigDecimal price,
+	public record Extra(UUID id, String name, String type, String item, String pricing, BigDecimal price,
 			List<PeopleTypePrice> peopleTypePrices) {
+
+		/** Without an item (old shape). */
+		public Extra(UUID id, String name, String type, String pricing, BigDecimal price,
+				List<PeopleTypePrice> peopleTypePrices) {
+			this(id, name, type, null, pricing, price, peopleTypePrices);
+		}
+
 	}
 
 	public record PeopleTypePrice(String peopleType, BigDecimal price) {

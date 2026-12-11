@@ -199,8 +199,9 @@ public class PublicFormService {
 				FormDay day = byOption.get(option.id()).get(i);
 				int minSeats = Math.max(1, OptionDefaults.capacity(product, option).minPeople());
 				boolean bookable = day.open() && inRange && hasTimeAfter(option, date, earliest);
-				String status = !bookable ? "closed" : (day.seatsLeft() < minSeats) ? "full" : "open";
-				optionDays.put(option.id(), new OptionDay(status, "open".equals(status) ? day.seatsLeft() : 0));
+				String status = !bookable ? "closed" : !day.hasSeats(minSeats) ? "full" : "open";
+				// Unlimited (Update 3): open with seatsLeft null.
+				optionDays.put(option.id(), new OptionDay(status, "open".equals(status) ? day.seatsLeft() : Integer.valueOf(0)));
 				anyFull |= "full".equals(status);
 				if ("open".equals(status)) {
 					Map<String, BigDecimal> byType = new LinkedHashMap<>();
@@ -370,10 +371,10 @@ public class PublicFormService {
 			if (!day.open()) {
 				reasons.put("date", "closed");
 			}
-			else if (day.seatsLeft() < Math.max(1, OptionDefaults.capacity(product, option).minPeople())) {
+			else if (!day.hasSeats(Math.max(1, OptionDefaults.capacity(product, option).minPeople()))) {
 				reasons.put("date", "full");
 			}
-			else if (counted > day.seatsLeft()) {
+			else if (!day.hasSeats(counted)) {
 				reasons.put("tickets", "not_enough_seats");
 			}
 		}
@@ -757,7 +758,8 @@ public class PublicFormService {
 				imageUrl, (p.faqs() != null) ? p.faqs() : List.of(), p.slug(),
 				ProductCatalog.trustSignals(p.trustSignals()),
 				OptionDefaults.accessibility(p.accessibility()),
-				(p.additionalInfo() != null) ? new PublicFormResponse.AdditionalInfo(p.additionalInfo().html()) : null);
+				(p.additionalInfo() != null) ? new PublicFormResponse.AdditionalInfo(p.additionalInfo().html()) : null,
+				ProductCatalog.PERK_TYPES);
 	}
 
 	/** The option's people (V42): travelers or its types with label, ages and whether they count in seats. */

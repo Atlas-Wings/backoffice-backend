@@ -245,13 +245,13 @@ public class ProductCalendarService {
 		Map<LocalDate, DayOverride> overrides = overrides(id, option.id(), first, last);
 		Map<LocalDate, ProductUsage.Taken> taken = this.usage.taken(id, option.id(), first, last);
 		BigDecimal basePrice = optionPriceFrom(option);
-		int productLimit = OptionDefaults.capacity(stored.product(), option).seatsPerDay();
+		Integer productLimit = OptionDefaults.capacity(stored.product(), option).seatsPerDay();
 		CalendarRules.ForProduct rules = this.rules.forProduct(id, stored.product().categoryId(), null, first, last);
 		List<Day> days = new ArrayList<>();
 		for (LocalDate date : dates) {
 			DayOverride override = overrides.get(date);
 			ProductUsage.Taken t = taken.getOrDefault(date, new ProductUsage.Taken(0, 0));
-			int limit = (override != null && override.seatsLimit() != null) ? override.seatsLimit() : productLimit;
+			Integer limit = (override != null && override.seatsLimit() != null) ? override.seatsLimit() : productLimit;
 			PriceChange change = (override != null) ? override.priceChange() : null;
 			// An unticked weekday of the option's schedule is closed (V41).
 			boolean active = (override == null || override.active()) && !rules.stopped(date)
@@ -326,14 +326,14 @@ public class ProductCalendarService {
 		Map<LocalDate, DayOverride> overrides = overrides(productId, option.id(), from, to);
 		Map<LocalDate, ProductUsage.Taken> taken = this.usage.taken(productId, option.id(), from, to);
 		CalendarRules.ForProduct rules = this.rules.forProduct(productId, product.categoryId(), brandId, from, to);
-		int productLimit = OptionDefaults.capacity(product, option).seatsPerDay();
+		Integer productLimit = OptionDefaults.capacity(product, option).seatsPerDay();
 		List<FormDay> days = new ArrayList<>();
 		for (LocalDate date = from; !date.isAfter(to); date = date.plusDays(1)) {
 			DayOverride override = overrides.get(date);
 			boolean stopped = rules.stopped(date) || rules.brandStopped(date);
 			boolean open = Boolean.TRUE.equals(product.active()) && (override == null || override.active())
 					&& !stopped && OptionDefaults.runsOn(option, date);
-			int limit = (override != null && override.seatsLimit() != null) ? override.seatsLimit() : productLimit;
+			Integer limit = (override != null && override.seatsLimit() != null) ? override.seatsLimit() : productLimit;
 			days.add(new FormDay(date, open, limit, taken.getOrDefault(date, new ProductUsage.Taken(0, 0)).seats(),
 					rules.raise(date), (override != null) ? override.priceChange() : null));
 		}
@@ -540,19 +540,19 @@ public class ProductCalendarService {
 	 * @param from first day, @param to last day (both included)
 	 * @param today in Casablanca
 	 * @param optionId the option shown (one calendar per option)
-	 * @param seatsPerDay the option's seats limit
+	 * @param seatsPerDay the option's seats limit (null = unlimited)
 	 * @param basePrice the option's price of a day: its Adult price (adult off: its lowest)
 	 * @param productActive the product switch (off = no day is on the form)
 	 */
 	public record Calendar(UUID productId, UUID optionId, String optionName, LocalDate from, LocalDate to,
-			LocalDate today, String currency, int seatsPerDay, BigDecimal basePrice, boolean productActive,
+			LocalDate today, String currency, Integer seatsPerDay, BigDecimal basePrice, boolean productActive,
 			List<Day> days) {
 	}
 
 	/**
 	 * One day.
 	 * @param active false = the form doesn't offer this day
-	 * @param seatsLimit the override's limit, else the product's
+	 * @param seatsLimit the override's limit, else the option's (null = unlimited, never full)
 	 * @param seatsTaken seats of the bookings of the day (0 until Module 4)
 	 * @param bookings bookings of the day (0 until Module 4)
 	 * @param full seatsTaken reached seatsLimit
@@ -561,7 +561,7 @@ public class ProductCalendarService {
 	 * @param custom the day has an override
 	 * @param override what is changed for this day (null = nothing)
 	 */
-	public record Day(LocalDate date, boolean active, int seatsLimit, int seatsTaken, int bookings, boolean full,
+	public record Day(LocalDate date, boolean active, Integer seatsLimit, int seatsTaken, int bookings, boolean full,
 			boolean past, BigDecimal basePrice, BigDecimal price, boolean custom, DayOverride override) {
 	}
 
@@ -625,13 +625,20 @@ public class ProductCalendarService {
 	/**
 	 * One day of the public booking form.
 	 * @param open the product is on, the day is on and no stop (brand included) hits it
+	 * @param seatsLimit null = unlimited
 	 * @param seatsTaken seats of the bookings of the day (cancelled ones not counted)
 	 */
-	public record FormDay(LocalDate date, boolean open, int seatsLimit, int seatsTaken, PriceChange rule,
+	public record FormDay(LocalDate date, boolean open, Integer seatsLimit, int seatsTaken, PriceChange rule,
 			PriceChange override) {
 
-		public int seatsLeft() {
-			return Math.max(0, this.seatsLimit - this.seatsTaken);
+		/** Null = unlimited. */
+		public Integer seatsLeft() {
+			return (this.seatsLimit == null) ? null : Math.max(0, this.seatsLimit - this.seatsTaken);
+		}
+
+		/** Enough seats left for {@code seats} (always, when unlimited). */
+		public boolean hasSeats(int seats) {
+			return this.seatsLimit == null || this.seatsLeft() >= seats;
 		}
 
 		public BigDecimal price(BigDecimal base) {
@@ -646,9 +653,10 @@ public class ProductCalendarService {
 	 * @param brandStopped a Module 5 stop for the booking's brand (form blocked, manual = warning)
 	 * @param rule the Module 5 price rule (null = none)
 	 * @param override the day override's price change (null = none)
+	 * @param seatsLimit null = unlimited
 	 */
 	public record ProductDay(UUID productId, ProductRequest product, boolean open, boolean stopped,
-			boolean brandStopped, int seatsLimit, PriceChange rule, PriceChange override) {
+			boolean brandStopped, Integer seatsLimit, PriceChange rule, PriceChange override) {
 
 		/** The day price of a product price. */
 		public BigDecimal price(BigDecimal base) {

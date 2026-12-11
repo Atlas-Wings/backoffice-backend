@@ -57,7 +57,12 @@ public final class BookingPricing {
 			Extra extra = productExtras.stream().filter((e) -> choice.id().equals(e.id())).findFirst().orElseThrow();
 			int quantity = (choice.quantity() != null) ? choice.quantity() : 1;
 			BigDecimal amount;
-			if ("perGroup".equals(extra.pricing())) {
+			if ("included".equals(extra.pricing())) {
+				// Included perks never add to the price (design/perks).
+				amount = BigDecimal.ZERO;
+				quantity = 1;
+			}
+			else if ("perGroup".equals(extra.pricing())) {
 				amount = money(extra.price()).multiply(BigDecimal.valueOf(quantity));
 			}
 			else if (extra.peopleTypePrices() != null && !extra.peopleTypePrices().isEmpty()) {

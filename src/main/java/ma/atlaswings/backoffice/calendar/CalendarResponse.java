@@ -28,7 +28,7 @@ public final class CalendarResponse {
 			List<ProductSeats> products) {
 	}
 
-	/** The fullest option of the day (seats are per option since V34). */
+	/** The fullest option of the day (seats are per option since V34; unlimited options are left out). */
 	public record Busiest(UUID productId, String productName, UUID optionId, String optionName, int seatsTaken,
 			int seatsLimit, double ratio) {
 	}
@@ -51,9 +51,10 @@ public final class CalendarResponse {
 	/**
 	 * One option of a product on a day (seats are per option since V34).
 	 * @param open bookings can be made (product on, the option's day active, not stopped)
+	 * @param seatsLimit null = unlimited (never full)
 	 */
 	public record ProductSeats(UUID productId, String productName, UUID optionId, String optionName, int seatsTaken,
-			int seatsLimit, boolean full, boolean open) {
+			Integer seatsLimit, boolean full, boolean open) {
 	}
 
 	public record Ref(UUID id, String name) {
