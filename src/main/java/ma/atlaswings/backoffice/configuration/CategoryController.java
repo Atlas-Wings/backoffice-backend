@@ -30,8 +30,12 @@ public class CategoryController {
 
 	private final CategoryService service;
 
-	public CategoryController(CategoryService service) {
+	private final ma.atlaswings.backoffice.permission.PermissionService permissions;
+
+	public CategoryController(CategoryService service,
+			ma.atlaswings.backoffice.permission.PermissionService permissions) {
 		this.service = service;
+		this.permissions = permissions;
 	}
 
 	@Operation(summary = "All categories, with their sub-categories",
@@ -67,6 +71,10 @@ public class CategoryController {
 	@PutMapping("/{id}")
 	public CategoryResponse update(@AuthenticationPrincipal AuthUser actor, @PathVariable UUID id,
 			@RequestBody CategoryRequest body) {
+		// Turning on/off is "categories.delete" (shown as "Turn on/off"), also through this PUT.
+		if (body != null && body.active() != null && body.active() != this.service.get(id).active()) {
+			this.permissions.require(actor.id(), actor.role(), "categories.delete");
+		}
 		return this.service.update(actor.id(), id, body);
 	}
 
@@ -105,7 +113,7 @@ public class CategoryController {
 	}
 
 	@Operation(summary = "Turn a category on (the status switch)")
-	@RequiresPermission("categories.edit")
+	@RequiresPermission("categories.delete")
 	@PostMapping("/{id}/activate")
 	public CategoryResponse activate(@AuthenticationPrincipal AuthUser actor, @PathVariable UUID id) {
 		return this.service.setActive(actor.id(), id, true);
@@ -114,7 +122,7 @@ public class CategoryController {
 	@Operation(summary = "Turn a category off (the status switch)", description = "Hidden from the booking forms, no "
 			+ "new products; turning a category off hides everything below it (visible false, their own "
 			+ "active stays). Categories are never deleted (owner decision): DELETE answers 405.")
-	@RequiresPermission("categories.edit")
+	@RequiresPermission("categories.delete")
 	@PostMapping("/{id}/deactivate")
 	public CategoryResponse deactivate(@AuthenticationPrincipal AuthUser actor, @PathVariable UUID id) {
 		return this.service.setActive(actor.id(), id, false);

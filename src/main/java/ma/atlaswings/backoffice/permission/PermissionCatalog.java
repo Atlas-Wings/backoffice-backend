@@ -27,7 +27,7 @@ public final class PermissionCatalog {
 					List.of(page("products", "Products", action("create", "Create"), action("edit", "Edit"),
 							action("toggle", "Turn on/off"), action("delete", "Delete")),
 							page("categories", "Categories", action("create", "Create"), action("edit", "Edit"),
-									action("delete", "Delete")),
+									action("delete", "Turn on/off")),
 							page("vehicle-classes", "Vehicle classes", action("create", "Create"),
 									action("edit", "Edit"), action("delete", "Delete")),
 							page("labels", "Labels", action("create", "Create"), action("edit", "Edit"),
@@ -39,7 +39,7 @@ public final class PermissionCatalog {
 					List.of(page("brands", "Brands", action("create", "Create"), action("edit", "Edit"),
 							action("disable", "Disable")),
 							page("channels", "Channels", action("create", "Create"), action("edit", "Edit"),
-									action("delete", "Delete")),
+									action("delete", "Turn on/off")),
 							page("form-settings", "Form settings", action("edit", "Edit")),
 							page("legal", "Legal pages", action("create", "Create"), action("edit", "Edit"),
 									action("delete", "Delete")))));

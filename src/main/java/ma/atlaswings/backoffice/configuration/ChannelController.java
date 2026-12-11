@@ -32,9 +32,13 @@ public class ChannelController {
 
 	private final ChannelStats stats;
 
-	public ChannelController(ChannelService service, ChannelStats stats) {
+	private final ma.atlaswings.backoffice.permission.PermissionService permissions;
+
+	public ChannelController(ChannelService service, ChannelStats stats,
+			ma.atlaswings.backoffice.permission.PermissionService permissions) {
 		this.service = service;
 		this.stats = stats;
+		this.permissions = permissions;
 	}
 
 	@Operation(summary = "All channels", description = "Direct and SEO first, then by name.")
@@ -76,11 +80,15 @@ public class ChannelController {
 	@PutMapping("/{id}")
 	public ChannelResponse update(@AuthenticationPrincipal AuthUser actor, @PathVariable UUID id,
 			@RequestBody ChannelRequest body) {
+		// Turning on/off is "channels.delete" (shown as "Turn on/off"), also through this PUT.
+		if (body != null && body.active() != null && body.active() != this.service.get(id).active()) {
+			this.permissions.require(actor.id(), actor.role(), "channels.delete");
+		}
 		return this.service.update(actor.id(), id, body);
 	}
 
 	@Operation(summary = "Activate a channel", description = "409 channel_built_in for Direct and SEO.")
-	@RequiresPermission("channels.edit")
+	@RequiresPermission("channels.delete")
 	@PostMapping("/{id}/activate")
 	public ChannelResponse activate(@AuthenticationPrincipal AuthUser actor, @PathVariable UUID id) {
 		return this.service.setActive(actor.id(), id, true);
@@ -89,7 +97,7 @@ public class ChannelController {
 	@Operation(summary = "Deactivate a channel", description = "No new links; old requests keep it. "
 			+ "409 channel_built_in for Direct and SEO. Channels are never deleted (owner decision): "
 			+ "DELETE answers 405.")
-	@RequiresPermission("channels.edit")
+	@RequiresPermission("channels.delete")
 	@PostMapping("/{id}/deactivate")
 	public ChannelResponse deactivate(@AuthenticationPrincipal AuthUser actor, @PathVariable UUID id) {
 		return this.service.setActive(actor.id(), id, false);
