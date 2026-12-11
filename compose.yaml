@@ -44,6 +44,10 @@ services:
       RESEND_API_KEY: ''
       # DEV ONLY key for the 2FA secrets. Public in git on purpose: NEVER use it in prod.
       APP_TOTP_ENCRYPTION_KEY: 'ZGV2LW9ubHktbm90LWEtc2VjcmV0LWF0bGFzd2luZ3M='
+      # Login bot check (Cloudflare Turnstile). OFF by default on this local stack until the login page
+      # has the widget (so a rebuild can't lock the owner out). TURNSTILE_ENABLED=true turns it on, with
+      # Cloudflare's public always-pass TEST secret (the default of application.yml, no setup needed).
+      TURNSTILE_ENABLED: ${TURNSTILE_ENABLED:-false}
       # The first OWNER's one-time password lands in ./bootstrap/owner-password.txt (git-ignored).
       APP_BOOTSTRAP_PASSWORD_FILE: '/app/bootstrap/owner-password.txt'
     volumes:

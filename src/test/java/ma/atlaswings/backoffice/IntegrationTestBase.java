@@ -267,7 +267,7 @@ public abstract class IntegrationTestBase {
 		}
 
 		public HttpResponse<String> login(String email, String password) throws Exception {
-			return post("/api/auth/login", json("email", email, "password", password));
+			return post("/api/auth/login", json("email", email, "password", password, "turnstileToken", "test-token"));
 		}
 
 		/** Sends this header on every request (e.g. X-Forwarded-For). */
@@ -334,6 +334,13 @@ public abstract class IntegrationTestBase {
 		@Primary
 		MutableClock mutableClock() {
 			return new MutableClock();
+		}
+
+		/** No network: Cloudflare's siteverify, faked (see FakeTurnstile). */
+		@Bean
+		@Primary
+		FakeTurnstile fakeTurnstile() {
+			return new FakeTurnstile();
 		}
 
 	}

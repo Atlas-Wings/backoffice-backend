@@ -79,6 +79,11 @@ app:
   storage:
     # Product images (Module 3). In Docker this must be a volume. R2 comes later behind ImageStorage.
     local-dir: ${APP_STORAGE_LOCAL_DIR:data/uploads}
+  turnstile:
+    # Cloudflare Turnstile bot check on login. Local runs and tests: Cloudflare's public always-pass TEST
+    # secret (not a real key). Prod: no default (application-prod.yml); set TURNSTILE_SECRET_KEY on the server.
+    enabled: ${TURNSTILE_ENABLED:true}
+    secret-key: ${TURNSTILE_SECRET_KEY:1x0000000000000000000000000000000AA}
   public-form:
     # Sites allowed to call /api/public/** directly (CORS, no cookies). The form normally goes through
     # its own /api rewrite (same site); this is for direct calls and local dev (Astro on port 4321).

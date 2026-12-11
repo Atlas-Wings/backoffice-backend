@@ -60,8 +60,12 @@ public class AuthController {
 	private final SecurityContextHolderStrategy securityContextHolderStrategy = SecurityContextHolder
 		.getContextHolderStrategy();
 
+	private final ma.atlaswings.backoffice.turnstile.TurnstileService turnstile;
+
 	public AuthController(AuthService authService, SessionLogin sessionLogin, UserSessions userSessions,
-			AuditLog auditLog, CsrfTokenRepository csrfTokenRepository) {
+			AuditLog auditLog, CsrfTokenRepository csrfTokenRepository,
+			ma.atlaswings.backoffice.turnstile.TurnstileService turnstile) {
+		this.turnstile = turnstile;
 		this.authService = authService;
 		this.sessionLogin = sessionLogin;
 		this.userSessions = userSessions;
@@ -83,6 +87,9 @@ public class AuthController {
 			+ "call the 2FA endpoints (10 minutes). "
 			+ "5 wrong passwords in a row lock the account for 15 minutes (the 5th already answers 423).")
 	@ApiResponse(responseCode = "200", description = "Logged in")
+	@ApiResponse(responseCode = "400", description = "captcha_failed (missing or bad turnstileToken, or Cloudflare "
+			+ "unreachable); validation_error",
+			content = @Content(schema = @Schema(implementation = ApiError.class)))
 	@ApiResponse(responseCode = "401", description = "invalid_credentials (unknown email or wrong password)",
 			content = @Content(schema = @Schema(implementation = ApiError.class)))
 	@ApiResponse(responseCode = "423", description = "locked, with retryAfterSeconds (also in the Retry-After header)",
@@ -90,6 +97,8 @@ public class AuthController {
 	@PostMapping("/login")
 	public Object login(@Valid @RequestBody LoginRequest body, HttpServletRequest request,
 			HttpServletResponse response) {
+		// The bot check first: a refusal says nothing about the account and counts no wrong password.
+		this.turnstile.check(body.turnstileToken(), ma.atlaswings.backoffice.audit.ClientIp.of(request).client());
 		User loggedIn = this.authService.login(body.email(), body.password());
 		return afterPassword(loggedIn, request, response);
 	}
@@ -215,7 +224,9 @@ public class AuthController {
 		this.csrfTokenRepository.saveToken(null, request, response);
 	}
 
-	public record LoginRequest(@NotBlank @Size(max = 320) String email, @NotNull String password) {
+	/** @param turnstileToken the Cloudflare Turnstile widget's token (required while the check is on) */
+	public record LoginRequest(@NotBlank @Size(max = 320) String email, @NotNull String password,
+			String turnstileToken) {
 	}
 
 	public record ForgotPasswordRequest(@NotBlank @Size(max = 320) String email) {

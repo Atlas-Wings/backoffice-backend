@@ -56,6 +56,10 @@ services:
       # AES key for the 2FA secrets (base64 of 32 bytes). Required. Never change it once set:
       # the stored 2FA secrets could not be read any more.
       APP_TOTP_ENCRYPTION_KEY: ${APP_TOTP_ENCRYPTION_KEY:?set APP_TOTP_ENCRYPTION_KEY in .env}
+      # Cloudflare Turnstile bot check on login: the real secret from the Cloudflare dashboard. Required
+      # while TURNSTILE_ENABLED is true (the default).
+      TURNSTILE_ENABLED: ${TURNSTILE_ENABLED:-true}
+      TURNSTILE_SECRET_KEY: ${TURNSTILE_SECRET_KEY:-}
     volumes:
       # First OWNER password, written once at the first start (file mode 600).
       # Host folder must belong to uid 10001 (the app user); the deploy job creates it.

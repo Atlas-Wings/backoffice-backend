@@ -32,6 +32,8 @@ import org.springframework.test.context.ActiveProfiles;
 				"SPRING_DATASOURCE_USERNAME=unused", "SPRING_DATASOURCE_PASSWORD=unused",
 				"APP_BASE_URL=https://app.example.test", "RESEND_API_KEY=re_test_placeholder",
 				"APP_TOTP_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+				// No network in tests: the login bot check is off here (FakeTurnstile covers it elsewhere).
+				"TURNSTILE_ENABLED=false",
 				"app.bootstrap.password-file=" + ProdProfileIntegrationTests.BOOTSTRAP_FILE })
 @ActiveProfiles("prod")
 @Import(TestcontainersConfiguration.class)

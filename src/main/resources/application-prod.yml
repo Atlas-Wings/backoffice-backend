@@ -30,6 +30,10 @@ server:
 
 app:
   base-url: ${APP_BASE_URL}
+  turnstile:
+    enabled: ${TURNSTILE_ENABLED:true}
+    # The real secret, only on the server (never in the repo). Missing while enabled = startup error.
+    secret-key: ${TURNSTILE_SECRET_KEY:}
   public-form:
     # Prod: only the booking form's site (no localhost).
     allowed-origins: ${APP_PUBLIC_FORM_ORIGINS:https://book.atlaswings.ma}
