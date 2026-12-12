@@ -39,12 +39,13 @@ import tools.jackson.databind.json.JsonMapper;
  * {@code #rrggbb}); saved preset names load as auto. Later in v4: {@code customAccents}, the
  * user's saved colours to pick from (default []; optional on PUT: missing keeps the saved list;
  * {@code accent} does not have to be in it). Later in v4: templates violet-bloom, sunset-horizon,
- * nature, mocha-mousse and solar-dusk removed (saved ones load as atlas).
+ * nature, mocha-mousse and solar-dusk removed (saved ones load as atlas). Later in v4:
+ * {@code subMenuOpenOnHover} (sub-menus open on hover, default off), optional like {@code menuOpenOnHover}.
  */
 public record AppearancePreferences(int version, String theme, String template, String accent, String shape,
 		String sidebar, String font, String textSize, String iconSet, String iconStyle, String density,
 		boolean reduceMotion, boolean activeMarker, boolean menuOpenOnHover, boolean stickyHeaders,
-		boolean showTooltips, boolean showNavCounts, List<String> customAccents) {
+		boolean showTooltips, boolean showNavCounts, boolean subMenuOpenOnHover, List<String> customAccents) {
 
 	public AppearancePreferences {
 		customAccents = (customAccents != null) ? List.copyOf(customAccents) : List.of();
@@ -69,7 +70,7 @@ public record AppearancePreferences(int version, String theme, String template, 
 
 	/** On/off fields a PUT may leave out: the saved value (or the default) is kept. */
 	static final Set<String> OPTIONAL_SWITCHES = Set.of("menuOpenOnHover", "stickyHeaders", "showTooltips",
-			"showNavCounts");
+			"showNavCounts", "subMenuOpenOnHover");
 
 	static final String VERSION = "version";
 
@@ -111,6 +112,7 @@ public record AppearancePreferences(int version, String theme, String template, 
 		switches.put("stickyHeaders", true);
 		switches.put("showTooltips", true);
 		switches.put("showNavCounts", true);
+		switches.put("subMenuOpenOnHover", false);
 		return Collections.unmodifiableMap(switches);
 	}
 
@@ -302,7 +304,7 @@ public record AppearancePreferences(int version, String theme, String template, 
 				value(values, "textSize"), value(values, "iconSet"), value(values, "iconStyle"),
 				value(values, "density"), flag(flags, "reduceMotion"), flag(flags, "activeMarker"),
 				flag(flags, "menuOpenOnHover"), flag(flags, "stickyHeaders"), flag(flags, "showTooltips"),
-				flag(flags, "showNavCounts"), customAccents);
+				flag(flags, "showNavCounts"), flag(flags, "subMenuOpenOnHover"), customAccents);
 	}
 
 	private static String value(Map<String, String> values, String key) {
@@ -322,6 +324,7 @@ public record AppearancePreferences(int version, String theme, String template, 
 			case "stickyHeaders" -> this.stickyHeaders;
 			case "showTooltips" -> this.showTooltips;
 			case "showNavCounts" -> this.showNavCounts;
+			case "subMenuOpenOnHover" -> this.subMenuOpenOnHover;
 			default -> throw new IllegalArgumentException(key);
 		};
 	}

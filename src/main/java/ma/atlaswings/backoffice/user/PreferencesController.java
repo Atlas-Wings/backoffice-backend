@@ -49,8 +49,8 @@ public class PreferencesController {
 
 	@Operation(summary = "Save my appearance settings (DEPRECATED)", deprecated = true,
 			description = "Full object with an allowed value for every field and version 4 (3 still accepted), "
-					+ "no other keys. iconSet, iconStyle, menuOpenOnHover, stickyHeaders and showTooltips may be "
-					+ "left out (a missing switch keeps its saved value).")
+					+ "no other keys. iconSet, iconStyle, menuOpenOnHover, subMenuOpenOnHover, stickyHeaders, "
+					+ "showTooltips and showNavCounts may be left out (a missing switch keeps its saved value).")
 	@ApiResponse(responseCode = "200", description = "Saved; returns the saved settings")
 	@ApiResponse(responseCode = "400", description = "invalid_preferences, with one reason per problem",
 			content = @Content(schema = @Schema(implementation = ApiError.class)))

@@ -14,13 +14,13 @@ class PreferencesIntegrationTests extends IntegrationTestBase {
 			{"version":4,"theme":"system","template":"atlas","accent":"auto","shape":"rounded","sidebar":"inset",\
 			"font":"geist","textSize":"md","iconSet":"iconsax","iconStyle":"bulk","density":"comfortable",\
 			"reduceMotion":false,"activeMarker":false,"menuOpenOnHover":false,"stickyHeaders":true,"showTooltips":true,\
-			"showNavCounts":true,"customAccents":[]}""";
+			"showNavCounts":true,"subMenuOpenOnHover":false,"customAccents":[]}""";
 
 	private static final String CUSTOM = """
 			{"version":4,"theme":"dark","template":"ocean-breeze","accent":"#b4461f","shape":"pill","sidebar":"lined",\
 			"font":"dm-sans","textSize":"lg","iconSet":"iconsax","iconStyle":"bulk","density":"compact",\
 			"reduceMotion":true,"activeMarker":true,"menuOpenOnHover":true,"stickyHeaders":false,"showTooltips":false,\
-			"showNavCounts":false,"customAccents":["#b4461f"]}""";
+			"showNavCounts":false,"subMenuOpenOnHover":true,"customAccents":["#b4461f"]}""";
 
 	@Test
 	void newUserGetsTheDefaults() throws Exception {
@@ -157,7 +157,7 @@ class PreferencesIntegrationTests extends IntegrationTestBase {
 				{"version":4,"theme":"dark","template":"atlas","accent":"auto","shape":"soft","sidebar":"floating",\
 				"font":"geist","textSize":"lg","iconSet":"iconsax","iconStyle":"bulk","density":"compact",\
 				"reduceMotion":true,"activeMarker":false,"menuOpenOnHover":false,"stickyHeaders":true,\
-				"showTooltips":true,"showNavCounts":true,"customAccents":[]}""");
+				"showTooltips":true,"showNavCounts":true,"subMenuOpenOnHover":false,"customAccents":[]}""");
 	}
 
 	@Test
@@ -201,7 +201,7 @@ class PreferencesIntegrationTests extends IntegrationTestBase {
 
 		assertThat(saved.statusCode()).isEqualTo(200);
 		assertThat(saved.body()).endsWith("\"menuOpenOnHover\":false,\"stickyHeaders\":true,\"showTooltips\":true,"
-				+ "\"showNavCounts\":false,\"customAccents\":[\"#b4461f\"]}");
+				+ "\"showNavCounts\":false,\"subMenuOpenOnHover\":true,\"customAccents\":[\"#b4461f\"]}");
 	}
 
 	@Test
@@ -381,6 +381,27 @@ class PreferencesIntegrationTests extends IntegrationTestBase {
 
 		assertBadRequest(client, CUSTOM.replace("\"showNavCounts\":false", "\"showNavCounts\":\"no\""),
 				"showNavCounts: must be true or false");
+	}
+
+	@Test
+	void subMenuOpenOnHoverIsOffByDefaultAndOptionalOnSave() throws Exception {
+		User owner = user("owner@example.com", Role.OWNER);
+		// Saved before the switch existed: it reads as off.
+		this.jdbc.update("UPDATE users SET preferences = ?::jsonb WHERE id = ?",
+				CUSTOM.replace(",\"subMenuOpenOnHover\":true", ""), owner.getId());
+		Client client = loggedIn("owner@example.com");
+		assertThat(client.get("/api/me/preferences").body()).contains("\"subMenuOpenOnHover\":false");
+
+		// Turned on, then a save that leaves it out keeps it on.
+		assertThat(client.put("/api/me/preferences", CUSTOM).body()).contains("\"subMenuOpenOnHover\":true");
+		HttpResponse<String> saved = client.put("/api/me/preferences",
+				CUSTOM.replace("\"theme\":\"dark\"", "\"theme\":\"light\"").replace(",\"subMenuOpenOnHover\":true", ""));
+		assertThat(saved.statusCode()).isEqualTo(200);
+		assertThat(saved.body()).contains("\"theme\":\"light\"").contains("\"subMenuOpenOnHover\":true");
+		assertThat(client.get("/api/auth/me").body()).contains("\"subMenuOpenOnHover\":true");
+
+		assertBadRequest(client, CUSTOM.replace("\"subMenuOpenOnHover\":true", "\"subMenuOpenOnHover\":1"),
+				"subMenuOpenOnHover: must be true or false");
 	}
 
 	private void assertBadRequest(Client client, String body, String reason) throws Exception {
