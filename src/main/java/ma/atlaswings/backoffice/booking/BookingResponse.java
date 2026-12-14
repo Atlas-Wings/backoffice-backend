@@ -99,7 +99,8 @@ public final class BookingResponse {
 			boolean toCheck, Instant updatedAt, Ref updatedBy, String cardText, List<String> warnings,
 			tools.jackson.databind.JsonNode formDetails, List<HistoryEntry> history,
 			ma.atlaswings.backoffice.product.PickupZones.Zone pickupZone, GuideCopy guide,
-			ma.atlaswings.backoffice.product.ProductRequest.OptionDropoff dropoff, String optionPrivacy) {
+			ma.atlaswings.backoffice.product.ProductRequest.OptionDropoff dropoff, String optionPrivacy,
+			tools.jackson.databind.JsonNode transfer) {
 	}
 
 	/**

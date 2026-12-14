@@ -1,0 +1,39 @@
+package ma.atlaswings.backoffice.transfer;
+
+import java.util.List;
+import java.util.Map;
+
+import com.fasterxml.jackson.annotation.JsonProperty;
+
+/**
+ * The body of POST /api/public/transfer/quote and /requests (design/transfer-form/api-contract.md c, d). The quote
+ * reads the trip part only.
+ * @param type airport, cityToCity, inCity or golf
+ * @param tripType oneWay or roundTrip
+ * @param returnTrip roundTrip only ("return" in JSON): the pickup at {@code to}, back to {@code from}
+ */
+public record TransferRequest(String type, String tripType, End from, End to, When pickup,
+		@JsonProperty("return") When returnTrip, Integer adults, Integer children, Integer bags, Integer golfBags,
+		List<ExtraChoice> extras, String vehicleClassId, String flight, String returnFlight, String fullName,
+		Phone phone, String email, Messaging messaging, String language, String note, String website, String startedAt,
+		Map<String, Object> channel, Map<String, Object> browser) {
+
+	/** @param kind airport (airportId), golf (golfCourseId) or address (label, lat, lng, placeId) */
+	public record End(String kind, String airportId, String golfCourseId, String label, Double lat, Double lng,
+			String placeId) {
+	}
+
+	/** @param date YYYY-MM-DD; @param time HH:mm (Africa/Casablanca) */
+	public record When(String date, String time) {
+	}
+
+	public record ExtraChoice(String id, Integer quantity) {
+	}
+
+	public record Phone(String country, String e164) {
+	}
+
+	public record Messaging(String app, String handle) {
+	}
+
+}

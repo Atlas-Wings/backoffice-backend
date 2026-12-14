@@ -249,6 +249,9 @@ public class BookingService {
 			where.append(" AND b.product_id = ?");
 			args.add(f.productId());
 		}
+		if ("transfer".equals(f.type())) {
+			where.append(" AND b.transfer IS NOT NULL");
+		}
 		if (f.categoryId() != null) {
 			where.append(" AND p.category_id IN").append("""
 					 (WITH RECURSIVE tree AS (SELECT id, 0 AS depth FROM categories WHERE id = ?
@@ -450,6 +453,11 @@ public class BookingService {
 		writable(before);
 		if ("CANCELLED".equals(before.status())) {
 			throw invalidStatus("A cancelled booking can't be edited.");
+		}
+		// Transfer form bookings (V51): the trip can't be edited in v1 (cancel and book again).
+		if (count("SELECT count(*) FROM bookings WHERE id = ? AND transfer IS NOT NULL", id) > 0) {
+			throw new ApiException(HttpStatus.CONFLICT, "transfer_booking_edit",
+					"A transfer's trip can't be edited. Cancel it and ask the client to book again.");
 		}
 		Draft d = build(in, before, false);
 		d.throwIfInvalid();
@@ -1331,6 +1339,7 @@ public class BookingService {
 				  JOIN path ON c.id = path.parent_id WHERE path.depth < 20)
 				SELECT name FROM path ORDER BY depth DESC""", String.class, s.productCategoryId());
 		ProductRef ref = productRef(s);
+		tools.jackson.databind.node.ObjectNode transfer = transfer(s.id());
 		return new Booking(s.id(), s.reference(), s.createdAt(),
 				new ProductDetails(s.productId(), s.productName(), ref.mainImageUrl(), path, s.productPickup()),
 				s.optionId(), s.optionName(), s.tripDate(), s.startTime(), s.peopleCount(), peopleCounts(s),
@@ -1345,9 +1354,51 @@ public class BookingService {
 				(s.cancelReason() != null) ? new CancelInfo(s.cancelReason(), s.cancelNote(), s.cancelledAt(),
 						ref(s.cancelledBy(), s.cancelledByName())) : null,
 				s.seenAt() != null, locked(s, today), s.lockedAt(), toCheck(s, today), s.updatedAt(),
-				ref(s.updatedBy(), s.updatedByName()), cardText(s),
+				ref(s.updatedBy(), s.updatedByName()), cardText(s) + transferCard(transfer),
 				(day.brandStopped() && !"CANCELLED".equals(s.status())) ? List.of("brand_stopped") : List.of(),
-				s.formDetails(), history(s.id()), s.pickupZone(), s.guide(), s.dropoff(), s.optionPrivacy());
+				s.formDetails(), history(s.id()), s.pickupZone(), s.guide(), s.dropoff(), s.optionPrivacy(), transfer);
+	}
+
+	/**
+	 * The transfer details of a transfer form booking (V51), with the other leg's reference; null otherwise.
+	 */
+	private tools.jackson.databind.node.ObjectNode transfer(UUID id) {
+		List<String> found = this.jdbc.queryForList("SELECT transfer::text FROM bookings WHERE id = ? AND transfer IS NOT NULL",
+				String.class, id);
+		if (found.isEmpty()) {
+			return null;
+		}
+		tools.jackson.databind.node.ObjectNode transfer = (tools.jackson.databind.node.ObjectNode) node(found.get(0));
+		String linked = transfer.path("linkedBookingId").asString(null);
+		if (linked != null && !linked.isBlank()) {
+			List<String> reference = this.jdbc.queryForList("SELECT reference FROM bookings WHERE id = ?::uuid",
+					String.class, linked);
+			transfer.put("linkedReference", reference.isEmpty() ? null : reference.get(0));
+		}
+		return transfer;
+	}
+
+	/** The transfer lines of the card: the route, the km, the bags, the other leg and the note. */
+	private static String transferCard(tools.jackson.databind.node.ObjectNode transfer) {
+		if (transfer == null) {
+			return "";
+		}
+		StringBuilder card = new StringBuilder();
+		card.append('\n').append("Route: ").append(transfer.path("from").path("label").asString(""))
+			.append(" → ").append(transfer.path("to").path("label").asString(""))
+			.append(" (").append(transfer.path("km").asDouble()).append(" km)");
+		card.append('\n').append("Bags: ").append(transfer.path("bags").asInt());
+		if (transfer.path("golfBags").asInt() > 0) {
+			card.append(", golf bags: ").append(transfer.path("golfBags").asInt());
+		}
+		if (transfer.hasNonNull("linkedReference")) {
+			card.append('\n').append("return".equals(transfer.path("leg").asString()) ? "Outbound: " : "Return: ")
+				.append(transfer.path("linkedReference").asString());
+		}
+		if (transfer.hasNonNull("note")) {
+			card.append('\n').append("Note for the driver: ").append(transfer.path("note").asString());
+		}
+		return card.toString();
 	}
 
 	private Trip trip(Stored s) {
@@ -1554,9 +1605,18 @@ public class BookingService {
 	}
 
 	/** The list filters (all optional). */
+	/** @param type "transfer" = transfer form bookings only (V51); null = all */
 	public record Filters(String search, String status, Boolean toCheck, String paymentStatus, String from, String to,
 			UUID productId, UUID categoryId, UUID brandId, UUID channelId, String assignedTo, Integer page,
-			Integer size, String sort) {
+			Integer size, String sort, String type) {
+
+		public Filters(String search, String status, Boolean toCheck, String paymentStatus, String from, String to,
+				UUID productId, UUID categoryId, UUID brandId, UUID channelId, String assignedTo, Integer page,
+				Integer size, String sort) {
+			this(search, status, toCheck, paymentStatus, from, to, productId, categoryId, brandId, channelId,
+					assignedTo, page, size, sort, null);
+		}
+
 	}
 
 	/** A booking as stored, with the names it points to. */

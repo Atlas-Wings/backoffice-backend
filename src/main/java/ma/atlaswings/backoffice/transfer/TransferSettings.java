@@ -1,0 +1,64 @@
+package ma.atlaswings.backoffice.transfer;
+
+import java.math.BigDecimal;
+import java.util.List;
+import java.util.UUID;
+
+/**
+ * The transfer form settings (design/transfer-form/api-contract.md, section a): one object, stored as JSON in
+ * {@code transfer_settings} (one row). Money in EUR.
+ */
+public record TransferSettings(int version, General general, Window window, Places places, List<ClassPrice> prices,
+		Night night, List<Extra> extras, Rules rules, Texts texts) {
+
+	public static final int CURRENT_VERSION = 1;
+
+	/** @param types airport, cityToCity, inCity, golf on/off */
+	public record General(boolean active, String offMessage, Types types, boolean roundTrip,
+			int roundTripDiscountPercent, BigDecimal roundingStep) {
+	}
+
+	public record Types(boolean airport, boolean cityToCity, boolean inCity, boolean golf) {
+	}
+
+	public record Window(int minNoticeHours, int maxMonthsAhead, Hours serviceHours) {
+	}
+
+	/** @param from HH:mm; @param to HH:mm */
+	public record Hours(String from, String to) {
+	}
+
+	public record Places(List<Airport> airports, List<GolfCourse> golfCourses, List<Area> serviceArea,
+			int inCityMaxKm) {
+	}
+
+	/** @param fee EUR per leg that starts or ends here */
+	public record Airport(UUID id, String code, String name, double lat, double lng, BigDecimal fee) {
+	}
+
+	public record GolfCourse(UUID id, String name, double lat, double lng) {
+	}
+
+	public record Area(UUID id, String name, double lat, double lng, int radiusKm) {
+	}
+
+	public record ClassPrice(UUID vehicleClassId, BigDecimal baseFare, BigDecimal perKm, BigDecimal minimumFare,
+			boolean active) {
+	}
+
+	/** @param type percent (of the leg) or fixed (EUR per leg) */
+	public record Night(boolean enabled, String from, String to, String type, BigDecimal value) {
+	}
+
+	public record Extra(UUID id, String name, BigDecimal price, int maxQuantity, boolean active) {
+	}
+
+	/** @param freeCancellationHours null = none */
+	public record Rules(boolean flightRequiredForAirportPickup, Integer freeCancellationHours) {
+	}
+
+	/** @param trustLine the step-1 line (SPEC section 6.2), e.g. "Fixed price · Free cancellation" */
+	public record Texts(String trustLine, String intro, String infoBox, String thankYou, UUID termsLegalPageId) {
+	}
+
+}

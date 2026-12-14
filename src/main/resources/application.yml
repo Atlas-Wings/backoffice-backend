@@ -87,7 +87,12 @@ app:
   public-form:
     # Sites allowed to call /api/public/** directly (CORS, no cookies). The form normally goes through
     # its own /api rewrite (same site); this is for direct calls and local dev (Astro on port 4321).
-    allowed-origins: ${APP_PUBLIC_FORM_ORIGINS:https://book.atlaswings.ma,http://localhost:4321}
+    # The back office itself (app.base-url) is always allowed too (its "Try a price" for transfers).
+    allowed-origins: ${APP_PUBLIC_FORM_ORIGINS:https://book.atlaswings.ma,https://transfer.atlaswings.ma,http://localhost:[*]}
+  transfer:
+    # Google Maps SERVER key (Routes API) for the transfer form's km and minutes. Set on the server only (never in
+    # git). Empty = the straight-line km x 1.3 estimate (dev, tests).
+    google-server-key: ${GOOGLE_MAPS_SERVER_KEY:}
   # Frontend address. Password reset links point to <base-url>/reset-password?token=...
   base-url: ${APP_BASE_URL:http://localhost:3000}
   mail:

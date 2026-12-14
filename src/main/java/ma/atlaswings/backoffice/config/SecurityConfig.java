@@ -89,9 +89,11 @@ public class SecurityConfig {
 				.requestMatchers(HttpMethod.GET, "/api/public/brands/*/logo", "/api/public/form",
 						"/api/public/availability", "/api/public/products/*/image", "/api/public/favicon",
 						"/api/public/workspace", "/api/public/legal", "/api/public/legal/*",
-						"/api/public/vehicle-classes/*/images/*")
+						"/api/public/vehicle-classes/*/images/*", "/api/public/transfer/settings")
 				.permitAll()
-				.requestMatchers(HttpMethod.POST, "/api/public/requests")
+				// The public transfer form (TransferPublicController: limited per IP).
+				.requestMatchers(HttpMethod.POST, "/api/public/requests", "/api/public/transfer/quote",
+						"/api/public/transfer/requests")
 				.permitAll();
 			if (openApiDocs) {
 				requests.requestMatchers(HttpMethod.GET, API_DOCS_PATHS).permitAll();
@@ -122,7 +124,7 @@ public class SecurityConfig {
 		// The public form sends no cookies (credentials: omit), so there is nothing for CSRF to protect.
 		http.csrf((csrf) -> csrf.spa().csrfTokenRepository(csrfTokenRepository)
 			.ignoringRequestMatchers("/api/public/**"));
-		http.cors((cors) -> cors.configurationSource(publicCors(publicOrigins)));
+		http.cors((cors) -> cors.configurationSource(publicCors(publicOrigins, properties.baseUrl())));
 		http.securityContext((context) -> context.securityContextRepository(securityContextRepository));
 		http.requestCache((cache) -> cache.requestCache(new NullRequestCache()));
 		// Login and logout are our own JSON endpoints (AuthController).
@@ -155,9 +157,20 @@ public class SecurityConfig {
 	 * form normally calls through a same-site rewrite (no CORS needed); this is for direct calls
 	 * (local dev). Every other path keeps no CORS (the back office is same-site).
 	 */
-	static CorsConfigurationSource publicCors(List<String> origins) {
+	/**
+	 * CORS for /api/public/** only: the form sites (app.public-form.allowed-origins, patterns like
+	 * http://localhost:[*] allowed) and always the back office itself (app.base-url): its "Try a price" calls the
+	 * public transfer quote through its own /api proxy, so the Origin is the back office.
+	 */
+	static CorsConfigurationSource publicCors(List<String> origins, String backOfficeUrl) {
+		List<String> allowed = new java.util.ArrayList<>(
+				origins.stream().map(String::strip).filter((o) -> !o.isEmpty()).toList());
+		String backOffice = origin(backOfficeUrl);
+		if (backOffice != null && !allowed.contains(backOffice)) {
+			allowed.add(backOffice);
+		}
 		CorsConfiguration config = new CorsConfiguration();
-		config.setAllowedOrigins(origins.stream().map(String::strip).filter((o) -> !o.isEmpty()).toList());
+		config.setAllowedOriginPatterns(allowed);
 		config.setAllowedMethods(List.of("GET", "POST"));
 		config.setAllowedHeaders(List.of("Content-Type", "Accept"));
 		config.setExposedHeaders(List.of("Retry-After"));
@@ -166,6 +179,23 @@ public class SecurityConfig {
 		UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
 		source.registerCorsConfiguration("/api/public/**", config);
 		return source;
+	}
+
+	/** scheme://host[:port] of a URL (no path), or null. */
+	static String origin(String url) {
+		if (url == null || url.isBlank()) {
+			return null;
+		}
+		try {
+			java.net.URI uri = java.net.URI.create(url.strip());
+			if (uri.getScheme() == null || uri.getHost() == null) {
+				return null;
+			}
+			return uri.getScheme() + "://" + uri.getHost() + ((uri.getPort() != -1) ? ":" + uri.getPort() : "");
+		}
+		catch (IllegalArgumentException ex) {
+			return null;
+		}
 	}
 
 	/** XSRF-TOKEN cookie: readable by JavaScript, SameSite=Lax, path /, Secure in prod. */

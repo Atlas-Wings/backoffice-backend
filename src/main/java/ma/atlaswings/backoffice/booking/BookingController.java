@@ -43,7 +43,8 @@ public class BookingController {
 
 	@Operation(summary = "The bookings list", description = "Newest first. Filters: search, status, toCheck, "
 			+ "paymentStatus, from, to (trip date), productId, categoryId, brandId, channelId, assignedTo (id or "
-			+ "none). sort: -createdAt, createdAt, tripDate, -tripDate. counts = the tab counts.")
+			+ "none), type (transfer = transfer form bookings). sort: -createdAt, createdAt, tripDate, -tripDate. "
+			+ "counts = the tab counts.")
 	@RequiresPermission("bookings.view")
 	@GetMapping
 	public BookingResponse.Page list(@RequestParam(required = false) String search,
@@ -53,9 +54,9 @@ public class BookingController {
 			@RequestParam(required = false) UUID categoryId, @RequestParam(required = false) UUID brandId,
 			@RequestParam(required = false) UUID channelId, @RequestParam(required = false) String assignedTo,
 			@RequestParam(required = false) Integer page, @RequestParam(required = false) Integer size,
-			@RequestParam(required = false) String sort) {
+			@RequestParam(required = false) String sort, @RequestParam(required = false) String type) {
 		return this.bookings.list(new BookingService.Filters(search, status, toCheck, paymentStatus, from, to,
-				productId, categoryId, brandId, channelId, assignedTo, page, size, sort));
+				productId, categoryId, brandId, channelId, assignedTo, page, size, sort, type));
 	}
 
 	@Operation(summary = "The Assign dialog", description = "Active drivers and cars, with their trips that day.")

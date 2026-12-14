@@ -1,0 +1,100 @@
+package ma.atlaswings.backoffice.transfer;
+
+import java.time.Clock;
+import java.time.Duration;
+
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.servlet.http.HttpServletRequest;
+
+import ma.atlaswings.backoffice.audit.ClientIp;
+import ma.atlaswings.backoffice.auth.AttemptLimiter;
+import ma.atlaswings.backoffice.publicform.PublicFormException;
+
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+/**
+ * The public transfer form API (transfer.atlaswings.ma), no login (design/transfer-form/api-contract.md b, c, d).
+ * Limits per IP (in memory): 120 reads (settings and quotes) per 10 minutes, 10 requests per hour.
+ */
+@Tag(name = "Public")
+@RestController
+@RequestMapping("/api/public/transfer")
+public class TransferPublicController {
+
+	static final int READS = 120;
+
+	static final int SENDS = 10;
+
+	private final TransferService service;
+
+	private final AttemptLimiter reads;
+
+	private final AttemptLimiter sends;
+
+	public TransferPublicController(TransferService service, Clock clock) {
+		this.service = service;
+		this.reads = new AttemptLimiter(READS, Duration.ofMinutes(10), clock);
+		this.sends = new AttemptLimiter(SENDS, Duration.ofHours(1), clock);
+	}
+
+	@Operation(summary = "What the transfer form needs",
+			description = "brand = the brand's public id. 410 transfer_form_off {offMessage}; the brand errors of the "
+					+ "booking form; 429 too_many_requests.")
+	@GetMapping("/settings")
+	public TransferResponse.Settings settings(@RequestParam(required = false) String brand, HttpServletRequest request) {
+		limit(this.reads, request);
+		return this.service.publicSettings(brand);
+	}
+
+	@Operation(summary = "Price a transfer for every car", description = "Saves nothing. 400 invalid_request {reasons}.")
+	@PostMapping("/quote")
+	public TransferResponse.Quote quote(@RequestParam(required = false) String brand,
+			@RequestBody(required = false) TransferRequest body, HttpServletRequest request) {
+		limit(this.reads, request);
+		return this.service.quote(brand, body);
+	}
+
+	@Operation(summary = "Send a transfer request (NEW bookings, one per leg)",
+			description = "201 {reference, returnReference}. The price is calculated again by the server. 400 "
+					+ "invalid_request {reasons}, 410 transfer_form_off, 429 too_many_requests.")
+	@PostMapping("/requests")
+	public ResponseEntity<TransferResponse.Created> send(@RequestParam(required = false) String brand,
+			@RequestBody(required = false) TransferRequest body, HttpServletRequest request) {
+		limit(this.sends, request);
+		return ResponseEntity.status(HttpStatus.CREATED).body(this.service.request(brand, body));
+	}
+
+	@ExceptionHandler(PublicFormException.class)
+	ResponseEntity<Object> error(PublicFormException ex) {
+		ResponseEntity.BodyBuilder response = ResponseEntity.status(ex.getStatus());
+		if (ex.extra("retryAfterSeconds") != null) {
+			response.header(HttpHeaders.RETRY_AFTER, String.valueOf(ex.extra("retryAfterSeconds")));
+		}
+		return response.body(ex.body());
+	}
+
+	/** Forgets the counts (tests). */
+	public void clearLimits() {
+		this.reads.clear();
+		this.sends.clear();
+	}
+
+	private static void limit(AttemptLimiter limiter, HttpServletRequest request) {
+		String ip = ClientIp.of(request).client();
+		if (!limiter.tryAcquire(ip)) {
+			throw new PublicFormException(HttpStatus.TOO_MANY_REQUESTS, "too_many_requests",
+					"Too many requests. Try again later").with("retryAfterSeconds", limiter.secondsLeft(ip));
+		}
+	}
+
+}

@@ -1,0 +1,357 @@
+package ma.atlaswings.backoffice.transfer;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.net.http.HttpResponse;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.util.UUID;
+
+import ma.atlaswings.backoffice.IntegrationTestBase;
+import ma.atlaswings.backoffice.user.Role;
+import ma.atlaswings.backoffice.user.User;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
+/**
+ * The transfer form (design/transfer-form/api-contract.md): the owner's settings, the public settings, the quote
+ * (straight-line km x 1.3 here: no Google key in tests) and the request (NEW bookings, one per leg).
+ */
+class TransferFormIntegrationTests extends IntegrationTestBase {
+
+	private static final JsonMapper JSON = JsonMapper.builder().build();
+
+	private static final String BRAND = "brand_testtrf01";
+
+	private static final String AIRPORT = "5b000000-0000-4000-8000-0000000000a1";
+
+	private static final String CHILD_SEAT = "5f000000-0000-4000-8000-0000000000e1";
+
+	@Autowired
+	private TransferPublicController form;
+
+	private String sedan;
+
+	private String van;
+
+	private String original;
+
+	private LocalDate day;
+
+	@BeforeEach
+	void setUp() {
+		this.original = this.jdbc.queryForObject("SELECT settings::text FROM transfer_settings WHERE id = 1",
+				String.class);
+		clean();
+		this.form.clearLimits();
+		this.day = LocalDate.now(ZoneId.of("Africa/Casablanca")).plusDays(10);
+		this.jdbc.update("""
+				INSERT INTO brands (id, public_id, name, website_url, active, created_at, updated_at)
+				VALUES (?, ?, 'Atlas Transfers', 'https://transfer.atlaswings.ma', true, now(), now())""",
+				UUID.randomUUID(), BRAND);
+		this.sedan = UUID.randomUUID().toString();
+		this.van = UUID.randomUUID().toString();
+		this.jdbc.update("""
+				INSERT INTO vehicle_classes (id, name, display_order, active, capacity, max_bags, created_at, updated_at)
+				VALUES (?::uuid, 'Test T sedan', 50, true, 3, 3, now(), now()),
+				       (?::uuid, 'Test T van', 51, true, 7, 6, now(), now())""", this.sedan, this.van);
+	}
+
+	@AfterEach
+	void clean() {
+		this.jdbc.update("DELETE FROM bookings");
+		this.jdbc.update("DELETE FROM brands WHERE public_id = ?", BRAND);
+		this.jdbc.update("DELETE FROM vehicle_classes WHERE name LIKE 'Test T %'");
+		if (this.original != null) {
+			this.jdbc.update("UPDATE transfer_settings SET settings = ?::jsonb WHERE id = 1", this.original);
+		}
+	}
+
+	@Test
+	void theOwnerReadsAndSavesTheSettings() throws Exception {
+		user("owner@example.com", Role.OWNER);
+		Client owner = loggedIn("owner@example.com");
+		JsonNode defaults = ok(owner.get("/api/config/transfer-settings"));
+		assertThat(defaults.get("general").get("active").asBoolean()).isFalse();
+		assertThat(defaults.get("places").get("airports").get(0).get("code").asString()).isEqualTo("RAK");
+		assertThat(defaults.get("places").get("airports").get(1).get("code").asString()).isEqualTo("CMN");
+		assertThat(defaults.get("places").get("serviceArea").get(0).get("radiusKm").asInt()).isEqualTo(40);
+		assertThat(defaults.get("texts").get("trustLine").asString()).contains("Fixed price");
+
+		// Turning it on needs a price row.
+		HttpResponse<String> empty = owner.put("/api/config/transfer-settings",
+				settings(true, "[]", false, 0, "[]"));
+		assertError(empty, 400, "invalid_transfer_settings");
+		assertThat(empty.body()).contains("general.active: give at least one vehicle class a price first");
+		HttpResponse<String> bad = owner.put("/api/config/transfer-settings", settings(false, """
+				[{"vehicleClassId":"%s","baseFare":-1,"perKm":1,"minimumFare":25,"active":true}]""".formatted(this.sedan),
+				false, 70, "[]").replace("\"code\":\"TST\"", "\"code\":\"T1\"").replace("\"roundingStep\":1",
+						"\"roundingStep\":3"));
+		assertError(bad, 400, "invalid_transfer_settings");
+		assertThat(bad.body()).contains("prices[0].baseFare: 0 to 10000", "general.roundTripDiscountPercent: 0 to 50",
+				"general.roundingStep: 0.01, 0.5, 1, 5 or 10", "places.airports[0].code: 3 letters");
+
+		JsonNode saved = ok(owner.put("/api/config/transfer-settings", settings(true, prices(), false, 10, extras())));
+		assertThat(saved.get("general").get("active").asBoolean()).isTrue();
+		assertThat(saved.get("texts").get("trustLine").asString()).isEqualTo("Fixed price · Meet & greet");
+		assertThat(this.jdbc.queryForObject(
+				"SELECT count(*) FROM audit_log WHERE action = 'TRANSFER_SETTINGS_CHANGED'", Integer.class))
+			.isGreaterThanOrEqualTo(1);
+
+		// Managers need the form-settings keys.
+		User manager = user("manager@example.com", Role.MANAGER);
+		Client client = loggedIn("manager@example.com");
+		assertError(client.get("/api/config/transfer-settings"), 403, "missing_permission");
+		ok(owner.put("/api/users/" + manager.getId() + "/permissions", "{\"permissions\":[\"form-settings.view\"]}"));
+		assertThat(client.get("/api/config/transfer-settings").statusCode()).isEqualTo(200);
+		assertError(client.put("/api/config/transfer-settings", settings(true, prices(), false, 10, extras())), 403,
+				"missing_permission");
+
+		// Vehicle classes get max bags.
+		JsonNode bus = created(owner.post("/api/config/vehicle-classes",
+				"{\"name\":\"Test T bus\",\"capacity\":20,\"maxBags\":15}"));
+		assertThat(bus.get("maxBags").asInt()).isEqualTo(15);
+		assertThat(owner.post("/api/config/vehicle-classes", "{\"name\":\"Test T bad\",\"capacity\":2,\"maxBags\":61}")
+			.body()).contains("maxBags: 0 to 60");
+	}
+
+	@Test
+	void theFormReadsItsSettingsAndPricesEveryCar() throws Exception {
+		user("owner@example.com", Role.OWNER);
+		Client owner = loggedIn("owner@example.com");
+		Client visitor = client();
+		assertError(visitor.get("/api/public/transfer/settings?brand=" + BRAND), 410, "transfer_form_off");
+		ok(owner.put("/api/config/transfer-settings", settings(true, prices(), false, 10, extras())));
+
+		JsonNode publicSettings = ok(visitor.get("/api/public/transfer/settings?brand=" + BRAND));
+		assertThat(publicSettings.get("currency").asString()).isEqualTo("EUR");
+		assertThat(publicSettings.get("types").toString()).isEqualTo("[\"airport\",\"cityToCity\",\"inCity\",\"golf\"]");
+		assertThat(publicSettings.get("vehicleClasses")).hasSize(2);
+		assertThat(publicSettings.get("vehicleClasses").get(0).get("name").asString()).isEqualTo("Test T sedan");
+		assertThat(publicSettings.get("airports").get(0).has("fee")).isFalse();
+		assertThat(publicSettings.get("texts").get("trustLine").asString()).isEqualTo("Fixed price · Meet & greet");
+
+		// One way, airport -> address 0.1 degree north: 11.12 km x 1.3 = 14.5 km.
+		JsonNode oneWay = ok(visitor.post(quote(), trip("oneWay", 2, 2, "10:00", null, "")));
+		assertThat(oneWay.get("route").get("outbound").get("km").asDouble()).isEqualTo(14.5);
+		assertThat(oneWay.get("route").get("outbound").get("source").asString()).isEqualTo("estimate");
+		JsonNode cheapest = oneWay.get("vehicles").get(0);
+		// Sedan: max(25, 5 + 14.5 x 1) = 25, + airport fee 5 = 30. Van: 10 + 14.5 x 2 = 39, + 5 = 44.
+		assertThat(cheapest.get("name").asString()).isEqualTo("Test T sedan");
+		assertThat(cheapest.get("price").get("total").decimalValue()).isEqualByComparingTo("30");
+		assertThat(cheapest.get("price").get("outbound").get("airportFee").decimalValue()).isEqualByComparingTo("5");
+		assertThat(cheapest.get("fits").asBoolean()).isTrue();
+		assertThat(oneWay.get("vehicles").get(1).get("price").get("total").decimalValue()).isEqualByComparingTo("44");
+
+		// Round trip, 10 % off each leg, a child seat x 2 (5 each, once): sedan 27 + 27 + 10 = 64.
+		JsonNode round = ok(visitor.post(quote(), trip("roundTrip", 2, 2, "10:00", "18:00",
+				",\"extras\":[{\"id\":\"" + CHILD_SEAT + "\",\"quantity\":2}]")));
+		JsonNode sedanRound = round.get("vehicles").get(0);
+		assertThat(sedanRound.get("price").get("return").get("total").decimalValue()).isEqualByComparingTo("27");
+		assertThat(sedanRound.get("price").get("discount").decimalValue()).isEqualByComparingTo("6");
+		assertThat(sedanRound.get("price").get("extras").decimalValue()).isEqualByComparingTo("10");
+		assertThat(sedanRound.get("price").get("total").decimalValue()).isEqualByComparingTo("64");
+		assertThat(round.get("route").get("return").get("km").asDouble()).isEqualTo(14.5);
+
+		// Too small: people, then bags.
+		JsonNode four = ok(visitor.post(quote(), trip("oneWay", 4, 1, "10:00", null, "")));
+		assertThat(sedanOf(four).get("fits").asBoolean()).isFalse();
+		assertThat(sedanOf(four).get("tooSmall").asString()).isEqualTo("people");
+		JsonNode bags = ok(visitor.post(quote(), trip("oneWay", 2, 5, "10:00", null, "")));
+		assertThat(sedanOf(bags).get("tooSmall").asString()).isEqualTo("bags");
+
+		// Night extra (22:00-06:00, 20 % of the base): 25 + 5 + 5 = 35.
+		ok(owner.put("/api/config/transfer-settings", settings(true, prices(), true, 10, extras())));
+		JsonNode night = ok(visitor.post(quote(), trip("oneWay", 2, 2, "23:00", null, "")));
+		assertThat(sedanOf(night).get("price").get("outbound").get("night").decimalValue()).isEqualByComparingTo("5");
+		assertThat(sedanOf(night).get("price").get("total").decimalValue()).isEqualByComparingTo("35");
+	}
+
+	@Test
+	void theQuoteChecksTheTrip() throws Exception {
+		user("owner@example.com", Role.OWNER);
+		ok(loggedIn("owner@example.com").put("/api/config/transfer-settings",
+				settings(true, prices(), false, 10, extras())));
+		Client visitor = client();
+		// Outside the service area.
+		HttpResponse<String> far = visitor.post(quote(),
+				trip("oneWay", 2, 2, "10:00", null, "").replace("\"lat\":31.7", "\"lat\":35.7"));
+		assertError(far, 400, "invalid_request");
+		assertThat(far.body()).contains("\"to\":\"outside_area\"");
+		// The airport type needs an airport.
+		assertThat(visitor.post(quote(), trip("oneWay", 2, 2, "10:00", null, "").replace("\"type\":\"airport\"",
+				"\"type\":\"golf\"")).body()).contains("golf_required");
+		// In the city: at most 10 km here.
+		String inCity = """
+				{"type":"inCity","tripType":"oneWay",
+				 "from":{"kind":"address","label":"Jemaa el-Fna","lat":31.6,"lng":-8.0},
+				 "to":{"kind":"address","label":"Palmeraie","lat":31.7,"lng":-8.0},
+				 "pickup":{"date":"%s","time":"10:00"},"adults":2}""".formatted(this.day);
+		assertThat(visitor.post(quote(), inCity).body()).contains("\"to\":\"too_far_for_in_city\"");
+		// Too soon, outside the hours, the return before the arrival.
+		assertThat(visitor.post(quote(), trip("oneWay", 2, 2, "10:00", null, "").replace(this.day.toString(),
+				LocalDate.now(ZoneId.of("Africa/Casablanca")).toString())).body()).contains("\"pickup\":\"too_soon\"");
+		assertThat(visitor.post(quote(), trip("roundTrip", 2, 2, "10:00", "10:05", "")).body())
+			.contains("\"return\":\"before_arrival\"");
+		assertThat(visitor.post(quote(), trip("oneWay", 0, 0, "10:00", null, "")).body())
+			.contains("\"tickets\":\"invalid\"");
+	}
+
+	@Test
+	void aRoundTripRequestMakesTwoLinkedNewBookings() throws Exception {
+		user("owner@example.com", Role.OWNER);
+		Client owner = loggedIn("owner@example.com");
+		ok(owner.put("/api/config/transfer-settings", settings(true, prices(), false, 10, extras())));
+		Client visitor = client();
+		String body = request(trip("roundTrip", 2, 2, "10:00", "18:00",
+				",\"extras\":[{\"id\":\"" + CHILD_SEAT + "\",\"quantity\":2}]"), this.sedan, "\"flight\":\"at 805\",");
+		// A pickup AT the airport needs the flight number.
+		HttpResponse<String> noFlight = visitor.post(requests(), request(trip("oneWay", 2, 2, "10:00", null, ""),
+				this.sedan, ""));
+		assertThat(noFlight.body()).contains("\"flight\":\"required\"");
+		assertThat(visitor.post(requests(), request(trip("oneWay", 4, 2, "10:00", null, ""), this.sedan,
+				"\"flight\":\"AT805\",")).body()).contains("\"vehicle\":\"too_small\"");
+
+		HttpResponse<String> sent = visitor.post(requests(), body);
+		assertThat(sent.statusCode()).as(sent.body()).isEqualTo(201);
+		JsonNode created = JSON.readTree(sent.body());
+		String outbound = created.get("reference").asString();
+		String back = created.get("returnReference").asString();
+		assertThat(back).isNotEqualTo(outbound);
+
+		JsonNode list = ok(owner.get("/api/bookings?type=transfer&sort=tripDate"));
+		assertThat(list.get("items")).hasSize(2);
+		String outboundId = this.jdbc.queryForObject("SELECT id::text FROM bookings WHERE reference = ?", String.class,
+				outbound);
+		JsonNode booking = ok(owner.get("/api/bookings/" + outboundId));
+		assertThat(booking.get("status").asString()).isEqualTo("NEW");
+		assertThat(booking.get("source").asString()).isEqualTo("FORM");
+		assertThat(booking.get("product").get("name").asString()).isEqualTo("Transfer");
+		assertThat(booking.get("optionName").asString()).isEqualTo("Airport transfer");
+		assertThat(booking.get("startTime").asString()).isEqualTo("10:00");
+		assertThat(booking.get("flight").asString()).isEqualTo("AT 805");
+		assertThat(booking.get("vehicleClass").get("id").asString()).isEqualTo(this.sedan);
+		// Outbound: the leg (27) + the extras (10) = 37; return: 27.
+		assertThat(booking.get("total").decimalValue()).isEqualByComparingTo("37");
+		assertThat(booking.get("transfer").get("leg").asString()).isEqualTo("outbound");
+		assertThat(booking.get("transfer").get("linkedReference").asString()).isEqualTo(back);
+		assertThat(booking.get("transfer").get("from").get("code").asString()).isEqualTo("TST");
+		assertThat(booking.get("cardText").asString()).contains("Route: Test airport (TST) → Riad Yasmine", "Bags: 2",
+				"Return: " + back);
+		String returnId = this.jdbc.queryForObject("SELECT id::text FROM bookings WHERE reference = ?", String.class,
+				back);
+		JsonNode returnLeg = ok(owner.get("/api/bookings/" + returnId));
+		assertThat(returnLeg.get("total").decimalValue()).isEqualByComparingTo("27");
+		assertThat(returnLeg.get("startTime").asString()).isEqualTo("18:00");
+		assertThat(returnLeg.get("pickupAddress").asString()).startsWith("Riad Yasmine");
+
+		// v1: the trip of a transfer can't be edited; the system product is hidden and locked.
+		assertError(owner.put("/api/bookings/" + outboundId, "{}"), 409, "transfer_booking_edit");
+		String productId = this.jdbc.queryForObject("SELECT id::text FROM products WHERE system_key = 'transfer'",
+				String.class);
+		JsonNode products = ok(owner.get("/api/products"));
+		for (JsonNode row : products.get("items")) {
+			assertThat(row.get("id").asString()).isNotEqualTo(productId);
+		}
+		assertError(owner.post("/api/products/" + productId + "/deactivate", ""), 409, "system_product");
+		assertError(owner.delete("/api/products/" + productId), 409, "system_product");
+		assertThat(client().get("/api/public/form?brand=" + BRAND + "&product=" + productId).statusCode())
+			.isEqualTo(404);
+
+		// The honeypot: a reference that looks real, nothing saved.
+		int before = this.jdbc.queryForObject("SELECT count(*) FROM bookings", Integer.class);
+		HttpResponse<String> spam = visitor.post(requests(), body.replace("\"website\":\"\"", "\"website\":\"x\""));
+		assertThat(spam.statusCode()).isEqualTo(201);
+		assertThat(this.jdbc.queryForObject("SELECT count(*) FROM bookings", Integer.class)).isEqualTo(before);
+	}
+
+	// ---------------------------------------------------------------- helpers
+
+	private String prices() {
+		return """
+				[{"vehicleClassId":"%s","baseFare":5,"perKm":1,"minimumFare":25,"active":true},
+				 {"vehicleClassId":"%s","baseFare":10,"perKm":2,"minimumFare":25,"active":true}]"""
+			.formatted(this.sedan, this.van);
+	}
+
+	private static String extras() {
+		return """
+				[{"id":"%s","name":"Child seat","price":5,"maxQuantity":3,"active":true}]""".formatted(CHILD_SEAT);
+	}
+
+	private static String settings(boolean active, String prices, boolean night, int discount, String extras) {
+		return """
+				{"version":1,
+				 "general":{"active":%s,"offMessage":"Paused","types":{"airport":true,"cityToCity":true,"inCity":true,
+				   "golf":true},"roundTrip":true,"roundTripDiscountPercent":%d,"roundingStep":1},
+				 "window":{"minNoticeHours":6,"maxMonthsAhead":12,"serviceHours":{"from":"00:00","to":"23:59"}},
+				 "places":{"airports":[{"id":"%s","code":"TST","name":"Test airport","lat":31.6,"lng":-8.0,"fee":5}],
+				   "golfCourses":[{"name":"Test golf","lat":31.62,"lng":-8.01}],
+				   "serviceArea":[{"name":"Marrakech","lat":31.65,"lng":-8.0,"radiusKm":40}],"inCityMaxKm":10},
+				 "prices":%s,
+				 "night":{"enabled":%s,"from":"22:00","to":"06:00","type":"percent","value":20},
+				 "extras":%s,
+				 "rules":{"flightRequiredForAirportPickup":true,"freeCancellationHours":24},
+				 "texts":{"trustLine":"Fixed price · Meet & greet","intro":"","infoBox":"","thankYou":"Thanks",
+				   "termsLegalPageId":null}}""".formatted(active, discount, AIRPORT, prices, night, extras);
+	}
+
+	private String trip(String tripType, int adults, int bags, String time, String returnTime, String more) {
+		return """
+				{"type":"airport","tripType":"%s",
+				 "from":{"kind":"airport","airportId":"%s"},
+				 "to":{"kind":"address","label":"Riad Yasmine, Medina","lat":31.7,"lng":-8.0,"placeId":"ChIJtest"},
+				 "pickup":{"date":"%s","time":"%s"},%s
+				 "adults":%d,"children":0,"bags":%d,"golfBags":0%s}"""
+			.formatted(tripType, AIRPORT, this.day, time,
+					(returnTime != null) ? "\"return\":{\"date\":\"" + this.day + "\",\"time\":\"" + returnTime + "\"},"
+							: "",
+					adults, bags, more);
+	}
+
+	private static String request(String trip, String vehicle, String flight) {
+		return trip.substring(0, trip.lastIndexOf('}')) + """
+				,"vehicleClassId":"%s",%s
+				 "fullName":"Emma Laurent","phone":{"country":"FR","e164":"+33612345678"},"email":"emma@example.com",
+				 "language":"en","note":"Big suitcase","website":"","startedAt":"%s"}"""
+			.formatted(vehicle, flight, Instant.now().minusSeconds(60));
+	}
+
+	private JsonNode sedanOf(JsonNode quote) {
+		for (JsonNode vehicle : quote.get("vehicles")) {
+			if (vehicle.get("vehicleClassId").asString().equals(this.sedan)) {
+				return vehicle;
+			}
+		}
+		throw new AssertionError("no sedan");
+	}
+
+	private static String quote() {
+		return "/api/public/transfer/quote?brand=" + BRAND;
+	}
+
+	private static String requests() {
+		return "/api/public/transfer/requests?brand=" + BRAND;
+	}
+
+	private static JsonNode ok(HttpResponse<String> response) {
+		assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
+		return JSON.readTree(response.body());
+	}
+
+	private static JsonNode created(HttpResponse<String> response) {
+		assertThat(response.statusCode()).as(response.body()).isEqualTo(201);
+		return JSON.readTree(response.body());
+	}
+
+	private static void assertError(HttpResponse<String> response, int status, String error) {
+		assertThat(response.statusCode()).as(response.body()).isEqualTo(status);
+		assertThat(response.body()).contains("\"error\":\"" + error + "\"");
+	}
+
+}

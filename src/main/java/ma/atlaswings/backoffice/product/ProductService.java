@@ -173,7 +173,8 @@ public class ProductService {
 		}
 		int chartYear = (year != null) ? year : LocalDate.ofInstant(this.clock.instant(), this.zone).getYear();
 		Tree tree = tree();
-		StringBuilder where = new StringBuilder(" WHERE TRUE");
+		// System products (the transfer form's "Transfer") are not in the list (V51).
+		StringBuilder where = new StringBuilder(" WHERE p.system_key IS NULL");
 		List<Object> args = new ArrayList<>();
 		if (search != null && !search.isBlank()) {
 			where.append(" AND lower(p.name) LIKE ? ESCAPE '\\'");
@@ -299,6 +300,7 @@ public class ProductService {
 	 */
 	@Transactional
 	public ProductResponse update(UUID actorId, UUID id, ProductRequest body) {
+		requireNotSystem(id);
 		Stored stored = load(id);
 		Tree tree = tree();
 		ProductRequest before = stored.product();
@@ -483,6 +485,7 @@ public class ProductService {
 	/** The switch: off hides the product from the booking forms (PRD-32); its requests stay. */
 	@Transactional
 	public ProductResponse setActive(UUID actorId, UUID id, boolean active) {
+		requireNotSystem(id);
 		Stored stored = load(id);
 		if (stored.product().active() != active) {
 			this.jdbc.update("UPDATE products SET active = ?, updated_at = ?, updated_by = ? WHERE id = ?", active,
@@ -500,6 +503,7 @@ public class ProductService {
 	 */
 	@Transactional
 	public void delete(UUID actorId, UUID id) {
+		requireNotSystem(id);
 		Stored stored = load(id);
 		long requests = this.usage.requestCount(id);
 		if (requests > 0) {
@@ -563,6 +567,18 @@ public class ProductService {
 			.multiply(new BigDecimal("100"))
 			.setScale(0, java.math.RoundingMode.HALF_UP)
 			.intValueExact();
+	}
+
+	/**
+	 * A system product (V51: the transfer form's "Transfer") can't be edited, turned off or deleted.
+	 * @throws ApiException 409 system_product
+	 */
+	void requireNotSystem(UUID id) {
+		if (!this.jdbc.queryForList("SELECT system_key FROM products WHERE id = ? AND system_key IS NOT NULL",
+				String.class, id).isEmpty()) {
+			throw new ApiException(HttpStatus.CONFLICT, "system_product",
+					"This product is used by the transfer form. It can't be changed here.");
+		}
 	}
 
 	/** @throws ApiException 404 product_not_found */

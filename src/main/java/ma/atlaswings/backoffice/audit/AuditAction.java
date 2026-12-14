@@ -73,6 +73,8 @@ public enum AuditAction {
 	CHANNEL_ACTIVATED(AuditCategory.CONFIG),
 	CHANNEL_DEACTIVATED(AuditCategory.CONFIG),
 	FORM_SETTINGS_CHANGED(AuditCategory.CONFIG),
+	/** The transfer form settings changed (target TRANSFER_SETTINGS): old / new objects. */
+	TRANSFER_SETTINGS_CHANGED(AuditCategory.CONFIG),
 	/** A booking form type edited (target BOOKING_FORM, id = its key; batch 5). */
 	BOOKING_FORM_UPDATED(AuditCategory.CONFIG),
 	/** Batch 9: booking forms are created, turned on/off and deleted (target BOOKING_FORM, id = its key). */

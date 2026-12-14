@@ -37,7 +37,8 @@ public class VehicleClassService {
 	static final int CAPACITY_MAX = 60;
 
 	private static final String SELECT = """
-			SELECT v.id, v.name, v.description, v.display_order, v.active, v.capacity, v.created_at, v.updated_at,
+			SELECT v.id, v.name, v.description, v.display_order, v.active, v.capacity, v.max_bags, v.created_at,
+			       v.updated_at,
 			       u.id AS by_id, u.display_name AS by_name
 			FROM vehicle_classes v LEFT JOIN users u ON u.id = v.updated_by""";
 
@@ -100,7 +101,8 @@ public class VehicleClassService {
 			.images(classes.stream().map(VehicleClassResponse::id).toList());
 		return classes.stream()
 			.map((c) -> new VehicleClassResponse(c.id(), c.name(), c.description(), c.displayOrder(), c.active(),
-					c.capacity(), c.createdAt(), c.updatedAt(), c.updatedBy(), found.getOrDefault(c.id(), List.of())))
+					c.capacity(), c.maxBags(), c.createdAt(), c.updatedAt(), c.updatedBy(),
+					found.getOrDefault(c.id(), List.of())))
 			.toList();
 	}
 
@@ -114,6 +116,7 @@ public class VehicleClassService {
 		String name = name(body);
 		String description = description(body);
 		Integer capacity = capacity(body, true);
+		Integer maxBags = maxBags(body);
 		requireFreeName(name, null);
 		UUID id = UUID.randomUUID();
 		Integer last = this.jdbc.queryForObject("SELECT coalesce(max(display_order), 0) FROM vehicle_classes",
@@ -121,9 +124,9 @@ public class VehicleClassService {
 		boolean active = (body.active() == null) || body.active();
 		Instant now = this.clock.instant();
 		this.jdbc.update("""
-				INSERT INTO vehicle_classes (id, name, description, display_order, active, capacity, created_at,
+				INSERT INTO vehicle_classes (id, name, description, display_order, active, capacity, max_bags, created_at,
 				                             updated_at, updated_by)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""", id, name, description, last + 1, active, capacity,
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""", id, name, description, last + 1, active, capacity, maxBags,
 				Timestamp.from(now), Timestamp.from(now), actorId);
 		VehicleClassResponse created = get(id);
 		this.auditLog.record(AuditAction.VEHICLE_CLASS_CREATED, actorId, TARGET, id, null, values(created));
@@ -140,14 +143,16 @@ public class VehicleClassService {
 		boolean active = (body.active() != null) ? body.active() : before.active();
 		Integer given = capacity(body, false);
 		Integer capacity = (given != null) ? given : before.capacity();
+		Integer bags = maxBags(body);
+		Integer maxBags = (bags != null) ? bags : before.maxBags();
 		VehicleClassResponse probe = new VehicleClassResponse(id, name, description, before.displayOrder(), active,
-				capacity, null, null, null, List.of());
+				capacity, maxBags, null, null, null, List.of());
 		if (!values(before).equals(values(probe))) {
 			this.jdbc.update("""
-					UPDATE vehicle_classes SET name = ?, description = ?, active = ?, capacity = ?, updated_at = ?,
-					       updated_by = ?
-					WHERE id = ?""", name, description, active, capacity, Timestamp.from(this.clock.instant()), actorId,
-					id);
+					UPDATE vehicle_classes SET name = ?, description = ?, active = ?, capacity = ?, max_bags = ?,
+					       updated_at = ?, updated_by = ?
+					WHERE id = ?""", name, description, active, capacity, maxBags, Timestamp.from(this.clock.instant()),
+					actorId, id);
 			this.auditLog.record(AuditAction.VEHICLE_CLASS_UPDATED, actorId, TARGET, id, values(before),
 					values(probe));
 		}
@@ -212,6 +217,15 @@ public class VehicleClassService {
 		return value;
 	}
 
+	/** Max bags 0..60 (transfer form): optional; left out = none (create) or unchanged (edit). */
+	private static Integer maxBags(VehicleClassRequest body) {
+		Integer value = body.maxBags();
+		if (value != null && (value < 0 || value > CAPACITY_MAX)) {
+			throw ConfigRules.invalid("maxBags: 0 to " + CAPACITY_MAX);
+		}
+		return value;
+	}
+
 	private static String description(VehicleClassRequest body) {
 		return ConfigRules.optional(body.description(), "description", DESCRIPTION_MAX);
 	}
@@ -222,6 +236,7 @@ public class VehicleClassService {
 		values.put("description", item.description());
 		values.put("active", item.active());
 		values.put("capacity", item.capacity());
+		values.put("maxBags", item.maxBags());
 		return values;
 	}
 
@@ -229,7 +244,8 @@ public class VehicleClassService {
 		UUID byId = rs.getObject("by_id", UUID.class);
 		return new VehicleClassResponse(rs.getObject("id", UUID.class), rs.getString("name"),
 				rs.getString("description"), rs.getInt("display_order"), rs.getBoolean("active"),
-				rs.getObject("capacity", Integer.class), rs.getTimestamp("created_at").toInstant(),
+				rs.getObject("capacity", Integer.class), rs.getObject("max_bags", Integer.class),
+				rs.getTimestamp("created_at").toInstant(),
 				rs.getTimestamp("updated_at").toInstant(),
 				(byId != null) ? new UserResponse.Inviter(byId, rs.getString("by_name")) : null, List.of());
 	}
@@ -240,20 +256,22 @@ public class VehicleClassService {
 	 * @param active left out: true (create) or unchanged (edit)
 	 * @param capacity max passengers 1..60 (batch 6): required on create; left out on edit = unchanged
 	 */
-	public record VehicleClassRequest(String name, String description, Boolean active, Integer capacity) {
+	public record VehicleClassRequest(String name, String description, Boolean active, Integer capacity,
+			Integer maxBags) {
 
 		public VehicleClassRequest(String name, String description, Boolean active) {
-			this(name, description, active, null);
+			this(name, description, active, null, null);
 		}
 
 	}
 
 	/**
 	 * @param capacity max passengers; null for classes made before batch 6 (fill it before a by-vehicle option)
+	 * @param maxBags max bags (transfer form); null = no bag limit
 	 * @param images cover first (design/vehicle-class-images)
 	 */
 	public record VehicleClassResponse(UUID id, String name, String description, int displayOrder, boolean active,
-			Integer capacity, Instant createdAt, Instant updatedAt, UserResponse.Inviter updatedBy,
+			Integer capacity, Integer maxBags, Instant createdAt, Instant updatedAt, UserResponse.Inviter updatedBy,
 			List<VehicleClassImageService.ImageResponse> images) {
 	}
 

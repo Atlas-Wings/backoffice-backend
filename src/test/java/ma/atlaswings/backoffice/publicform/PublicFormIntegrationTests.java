@@ -438,6 +438,13 @@ class PublicFormIntegrationTests extends IntegrationTestBase {
 		assertThat(preflight("/api/public/form", "http://localhost:4321").headers()
 			.firstValue("Access-Control-Allow-Origin")).hasValue("http://localhost:4321");
 		assertThat(preflight("/api/public/requests", "https://evil.example").statusCode()).isEqualTo(403);
+		// The back office itself (app.base-url, here http://localhost:3000) for "Try a price", and dev ports.
+		HttpResponse<String> backOffice = preflight("/api/public/transfer/quote", "http://localhost:3000");
+		assertThat(backOffice.statusCode()).isEqualTo(200);
+		assertThat(backOffice.headers().firstValue("Access-Control-Allow-Origin")).hasValue("http://localhost:3000");
+		assertThat(preflight("/api/public/transfer/quote", "http://localhost:3005").headers()
+			.firstValue("Access-Control-Allow-Origin")).hasValue("http://localhost:3005");
+		assertThat(preflight("/api/public/transfer/quote", "https://evil.example").statusCode()).isEqualTo(403);
 		assertThat(preflight("/api/bookings", "https://book.atlaswings.ma").headers()
 			.firstValue("Access-Control-Allow-Origin")).isEmpty();
 	}

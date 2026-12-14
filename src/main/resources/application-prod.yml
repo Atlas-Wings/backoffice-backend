@@ -35,8 +35,8 @@ app:
     # The real secret, only on the server (never in the repo). Missing while enabled = startup error.
     secret-key: ${TURNSTILE_SECRET_KEY:}
   public-form:
-    # Prod: only the booking form's site (no localhost).
-    allowed-origins: ${APP_PUBLIC_FORM_ORIGINS:https://book.atlaswings.ma}
+    # Prod: only the booking and transfer forms' sites (no localhost).
+    allowed-origins: ${APP_PUBLIC_FORM_ORIGINS:https://book.atlaswings.ma,https://transfer.atlaswings.ma}
   mail:
     resend-api-key: ${RESEND_API_KEY}
     # Fail at startup instead of silently not sending reset emails.
