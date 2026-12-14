@@ -78,11 +78,12 @@ public record ProductResponse(UUID id, String name, UUID categoryId, List<Catego
 	 * @param seatsPerDay the seats per day of all the options together; null = unlimited (an option is unlimited)
 	 * @param pickupAvailable the product offers a pickup
 	 * @param requestsPerMonth 12 numbers, January to December of the year asked for (the Requests chart)
+	 * @param destinations the product's destinations, A to Z (batch 7)
 	 */
 	public record Row(UUID id, String name, String overview, UUID categoryId, List<String> categoryPath,
 			String mainImageUrl, int optionCount, BigDecimal priceFrom, BigDecimal priceFromOldPrice, String currency,
 			Integer seatsPerDay, boolean pickupAvailable, long requestCount, List<Long> requestsPerMonth, boolean active, Instant updatedAt,
-			String slug, List<LabelService.LabelRef> labels) {
+			String slug, List<LabelService.LabelRef> labels, List<DestinationService.DestinationRef> destinations) {
 	}
 
 }

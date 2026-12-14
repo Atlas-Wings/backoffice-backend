@@ -214,6 +214,25 @@ public class UserController {
 		return this.service.setPasswordResetAllowed(actor.id(), id, body.allowed());
 	}
 
+	@Operation(summary = "Change a user's name and/or email (OWNER only)",
+			description = "{displayName? 1-80, email?}. A new email signs the user out, ends their invite and "
+					+ "reset links, and sends a notice to the old and new address (best effort). 400 invalid_profile, "
+					+ "403 forbidden, 404, 409 email_taken. Action log USER_PROFILE_CHANGED.")
+	@ApiResponse(responseCode = "403", description = "forbidden (not OWNER)",
+			content = @Content(schema = @Schema(implementation = ApiError.class)))
+	@RequiresPermission(ownerOnly = true)
+	@PutMapping("/{id}/profile")
+	@PreAuthorize("hasRole('OWNER')")
+	public UserResponse updateProfile(@AuthenticationPrincipal AuthUser actor, @PathVariable UUID id,
+			@RequestBody(required = false) ProfileRequest body) {
+		return this.service.updateProfile(actor.id(), id, (body != null) ? body.displayName() : null,
+				(body != null) ? body.email() : null);
+	}
+
+	/** @param displayName left out = unchanged; @param email left out = unchanged */
+	public record ProfileRequest(String displayName, String email) {
+	}
+
 	public record TwoFactorRequiredRequest(@NotNull Boolean required) {
 	}
 

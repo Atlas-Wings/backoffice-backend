@@ -399,6 +399,18 @@ public class User {
 		return this.phone;
 	}
 
+	/** @param displayName trimmed, 1 to 80 characters (batch 7: the OWNER edits it) */
+	public void setDisplayName(String displayName, Instant now) {
+		this.displayName = displayName;
+		this.updatedAt = now;
+	}
+
+	/** @param email normalised and unique (batch 7: the OWNER edits it) */
+	public void setEmail(String email, Instant now) {
+		this.email = email;
+		this.updatedAt = now;
+	}
+
 	/** @param phone already normalised, or null */
 	public void setPhone(String phone, Instant now) {
 		this.phone = phone;

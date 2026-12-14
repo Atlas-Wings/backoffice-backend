@@ -87,7 +87,7 @@ public class CategoryService {
 		List<Category> siblings = tree.children(parentId);
 		requireFreeName(siblings, name, null);
 		int order = (body.displayOrder() != null) ? displayOrder(body.displayOrder()) : last(siblings);
-		Category category = new Category(parentId, name, description(body), order, bookingFormKey(body, null),
+		Category category = new Category(parentId, name, description(body), order, bookingFormKey(body, null, parentId),
 				(body.active() == null) || body.active(), actor(actorId), now());
 		this.categories.saveAndFlush(category);
 		this.auditLog.record(AuditAction.CATEGORY_CREATED, actorId, TARGET, category.getId(), null, category.values());
@@ -108,8 +108,8 @@ public class CategoryService {
 		Map<String, Object> before = category.values();
 		int order = (body.displayOrder() != null) ? displayOrder(body.displayOrder()) : category.getDisplayOrder();
 		boolean active = (body.active() != null) ? body.active() : category.isActive();
-		category.update(name, description(body), order, bookingFormKey(body, category.getBookingFormKey()), active,
-				actor(actorId), now());
+		category.update(name, description(body), order,
+				bookingFormKey(body, category.getBookingFormKey(), category.getParentId()), active, actor(actorId), now());
 		this.categories.flush();
 		if (!before.equals(category.values())) {
 			this.auditLog.record(AuditAction.CATEGORY_UPDATED, actorId, TARGET, id, before, category.values());
@@ -148,6 +148,10 @@ public class CategoryService {
 		Instant now = now();
 		if (!sameParent) {
 			category.moveTo(parentId, place + 1, actor, now);
+			// A sub-category moved to the top must have a form; a sub with none follows its new main category.
+			if (parentId == null && category.getBookingFormKey() == null) {
+				category.useForm(defaultForm(this.forms.keys()), actor, now);
+			}
 			List<Category> old = new ArrayList<>(tree.children(oldParentId));
 			old.removeIf((item) -> item.getId().equals(id));
 			renumber(old, actor, now);
@@ -233,7 +237,7 @@ public class CategoryService {
 			.toList();
 		return new CategoryResponse(category.getId(), category.getParentId(), category.getName(),
 				category.getDescription(), category.getDisplayOrder(), category.isActive(), tree.visible(category),
-				category.getBookingFormKey(), this.usage.productCount(category.getId()), category.getCreatedAt(),
+				category.getBookingFormKey(), tree.effectiveForm(category), this.usage.productCount(category.getId()), category.getCreatedAt(),
 				category.getUpdatedAt(), ConfigRules.person(category.getUpdatedBy()), children);
 	}
 
@@ -268,19 +272,32 @@ public class CategoryService {
 	}
 
 	/**
-	 * Empty, or the key of an existing booking form (batch 5). A key saved before the forms table
-	 * existed may be kept as it is.
+	 * The key of an existing booking form. A main category must have one (batch 9; left out = the default
+	 * form, "booking"); a sub-category may leave it empty = same as its main category.
 	 * @param current the category's key now (null for a new category)
+	 * @param parentId null for a main category
 	 */
-	private String bookingFormKey(CategoryRequest body, String current) {
+	private String bookingFormKey(CategoryRequest body, String current, UUID parentId) {
 		String key = ConfigRules.optional(body.bookingFormKey(), "bookingFormKey", BOOKING_FORM_KEY_MAX);
-		if (key != null && !key.equals(current)) {
-			List<String> keys = this.forms.keys();
-			if (!keys.contains(key)) {
-				throw ConfigRules.invalid("bookingFormKey: one of " + String.join(", ", keys));
-			}
+		List<String> keys = this.forms.keys();
+		if (key != null && !key.equals(current) && !keys.contains(key)) {
+			throw ConfigRules.invalid("bookingFormKey: one of " + String.join(", ", keys));
+		}
+		if (key == null && parentId == null) {
+			return defaultForm(keys);
 		}
 		return key;
+	}
+
+	/** The form a main category gets when none is given: booking, else the first form. */
+	private static String defaultForm(List<String> keys) {
+		if (keys.contains("booking")) {
+			return "booking";
+		}
+		if (keys.isEmpty()) {
+			throw ConfigRules.invalid("bookingFormKey: make a booking form first");
+		}
+		return keys.get(0);
 	}
 
 	private static int displayOrder(int value) {
@@ -339,6 +356,19 @@ public class CategoryService {
 		/** The children of a parent (null: the top level), in order. */
 		List<Category> children(UUID parentId) {
 			return (parentId == null) ? this.topLevel : this.children.getOrDefault(parentId, List.of());
+		}
+
+		/** Its own form, else the nearest category above with one (batch 9). */
+		String effectiveForm(Category category) {
+			Category current = category;
+			Set<UUID> seen = new HashSet<>();
+			while (current != null && seen.add(current.getId())) {
+				if (current.getBookingFormKey() != null) {
+					return current.getBookingFormKey();
+				}
+				current = (current.getParentId() != null) ? this.byId.get(current.getParentId()) : null;
+			}
+			return null;
 		}
 
 		/** Active, its booking form (if any) on, and the same for every ancestor. */

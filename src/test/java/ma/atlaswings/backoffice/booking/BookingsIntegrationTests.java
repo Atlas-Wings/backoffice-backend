@@ -382,6 +382,60 @@ class BookingsIntegrationTests extends IntegrationTestBase {
 	}
 
 	@Test
+	void theAmountPaidIsTheTruthAndTheStatusFollows() throws Exception {
+		user("owner@example.com", Role.OWNER);
+		Client client = loggedIn("owner@example.com");
+		product(client);
+		LocalDate day = this.today.plusDays(6);
+		// 2 adults x 20 = 40, deposit 30 % = 12.
+		String id = created(client.post("/api/bookings", booking(day, "{\"adult\":2}"))).get("id").asString();
+		String path = "/api/bookings/" + id + "/payment";
+
+		// "Other amount": the status is derived.
+		JsonNode partly = ok(client.put(path, "{\"amountPaid\":25}"));
+		assertThat(partly.get("paymentStatus").asString()).isEqualTo("PARTIALLY_PAID");
+		assertThat(partly.get("price").get("amountPaid").decimalValue()).isEqualByComparingTo("25");
+		assertThat(partly.get("price").get("leftToPay").decimalValue()).isEqualByComparingTo("15");
+		assertThat(ok(client.put(path, "{\"amountPaid\":12}")).get("paymentStatus").asString()).isEqualTo("DEPOSIT_PAID");
+		assertThat(ok(client.put(path, "{\"amountPaid\":40}")).get("paymentStatus").asString()).isEqualTo("FULLY_PAID");
+		assertThat(ok(client.put(path, "{\"amountPaid\":0}")).get("paymentStatus").asString()).isEqualTo("UNPAID");
+		// A menu choice sets the amount; a status that contradicts the amount is refused.
+		assertThat(ok(client.put(path, "{\"paymentStatus\":\"FULLY_PAID\"}")).get("price").get("amountPaid")
+			.decimalValue()).isEqualByComparingTo("40");
+		assertError(client.put(path, "{\"paymentStatus\":\"DEPOSIT_PAID\",\"amountPaid\":20}"), 400,
+				"payment_mismatch");
+		assertError(client.put(path, "{\"paymentStatus\":\"PARTIALLY_PAID\"}"), 400, "invalid_payment");
+		assertError(client.put(path, "{}"), 400, "invalid_payment");
+		assertThat(ok(client.put(path, "{\"paymentStatus\":\"PARTIALLY_PAID\",\"amountPaid\":30}"))
+			.get("paymentStatus").asString()).isEqualTo("PARTIALLY_PAID");
+		// Every change is logged with old -> new amount and status.
+		assertThat(this.jdbc.queryForObject("""
+				SELECT new_value::text FROM audit_log WHERE action = 'BOOKING_PAYMENT_CHANGED' AND target_id = ?
+				ORDER BY id DESC LIMIT 1""", String.class, id)).contains("\"amountPaid\": \"30.00\"",
+						"\"paymentStatus\": \"PARTIALLY_PAID\"");
+		// The same payment again: no new entry.
+		int entries = this.jdbc.queryForObject(
+				"SELECT count(*) FROM audit_log WHERE action = 'BOOKING_PAYMENT_CHANGED' AND target_id = ?", Integer.class, id);
+		ok(client.put(path, "{\"amountPaid\":30}"));
+		assertThat(this.jdbc.queryForObject(
+				"SELECT count(*) FROM audit_log WHERE action = 'BOOKING_PAYMENT_CHANGED' AND target_id = ?", Integer.class,
+				id)).isEqualTo(entries);
+
+		// The total changes (an edit): the status follows the amount paid. 30 of 20 = fully paid (capped).
+		JsonNode edited = ok(client.put("/api/bookings/" + id, booking(day, "{\"adult\":1}")));
+		assertThat(edited.get("paymentStatus").asString()).isEqualTo("FULLY_PAID");
+		assertThat(edited.get("price").get("amountPaid").decimalValue()).isEqualByComparingTo("20");
+		assertThat(ok(client.get("/api/bookings?paymentStatus=FULLY_PAID")).get("items")).hasSize(1);
+		assertThat(ok(client.get("/api/bookings?paymentStatus=PARTIALLY_PAID")).get("items")).isEmpty();
+
+		// Cancelled: no payment change, nothing left to pay.
+		JsonNode cancelled = ok(client.post("/api/bookings/" + id + "/cancel", "{\"reason\":\"weather\"}"));
+		assertThat(cancelled.get("price").get("leftToPay").isNull()).isTrue();
+		assertThat(cancelled.get("cardText").asString()).doesNotContain("Left to pay");
+		assertError(client.put(path, "{\"amountPaid\":0}"), 400, "booking_cancelled");
+	}
+
+	@Test
 	void theDayAfterTheTripTheBookingLocks() throws Exception {
 		user("owner@example.com", Role.OWNER);
 		User driver = fleet("driver@example.com", null);

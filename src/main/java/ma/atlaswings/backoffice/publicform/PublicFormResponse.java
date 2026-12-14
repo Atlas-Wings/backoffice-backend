@@ -58,8 +58,11 @@ public final class PublicFormResponse {
 			List<Destination> destinations, BookingForm bookingForm) {
 	}
 
-	/** @param key transfer, circuit or day-trip; @param name and @param description as set in Forms */
-	public record BookingForm(String key, String name, String description) {
+	/**
+	 * @param key booking, transfer or a form made later; @param name and @param description as set in Forms
+	 * @param url the site that serves this form (batch 9)
+	 */
+	public record BookingForm(String key, String name, String description, String url) {
 	}
 
 	/** @param colour a named colour or "#rrggbb" */

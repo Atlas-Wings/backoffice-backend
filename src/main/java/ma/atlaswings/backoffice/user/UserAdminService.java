@@ -17,6 +17,7 @@ import jakarta.persistence.criteria.Predicate;
 import ma.atlaswings.backoffice.audit.AuditAction;
 import ma.atlaswings.backoffice.audit.AuditLog;
 import ma.atlaswings.backoffice.auth.InvitationTokens;
+import ma.atlaswings.backoffice.auth.PasswordResetTokens;
 import ma.atlaswings.backoffice.auth.UserSessions;
 import ma.atlaswings.backoffice.common.ApiException;
 import ma.atlaswings.backoffice.common.Emails;
@@ -54,8 +55,17 @@ public class UserAdminService {
 
 	private final PermissionService permissions;
 
+	private final PasswordResetTokens resetTokens;
+
+	static final int DISPLAY_NAME_MAX = 80;
+
+	private static final java.util.regex.Pattern EMAIL = java.util.regex.Pattern
+		.compile("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$");
+
 	public UserAdminService(UserRepository users, InvitationTokens invitationTokens, AuthMails mails,
-			UserSessions sessions, AuditLog auditLog, Clock clock, PermissionService permissions) {
+			UserSessions sessions, AuditLog auditLog, Clock clock, PermissionService permissions,
+			PasswordResetTokens resetTokens) {
+		this.resetTokens = resetTokens;
 		this.permissions = permissions;
 		this.auditLog = auditLog;
 		this.users = users;
@@ -286,6 +296,75 @@ public class UserAdminService {
 			user.setPasswordResetAllowed(allowed, now());
 			this.auditLog.record(AuditAction.PASSWORD_RESET_ALLOWED_CHANGED, actorId, AuditLog.TARGET_USER,
 					user.getId(), Map.of("allowed", before), Map.of("allowed", allowed));
+		}
+		return UserResponse.from(user, now());
+	}
+
+	/**
+	 * Batch 7: the OWNER changes a user's display name and/or email (also their own). A new email signs
+	 * the user out everywhere, ends their invite and reset links (they went to the old address) and sends
+	 * a notice to the old and the new address (best effort).
+	 * @throws ApiException 403 {@code forbidden}, 400 {@code invalid_profile}, 409 {@code email_taken}
+	 */
+	@Transactional
+	public UserResponse updateProfile(UUID actorId, UUID id, String displayName, String email) {
+		User actor = actor(actorId);
+		if (actor.getRole() != Role.OWNER) {
+			throw forbidden();
+		}
+		User user = visible(actor, id);
+		List<String> reasons = new java.util.ArrayList<>();
+		String name = null;
+		if (displayName != null) {
+			name = displayName.strip().replaceAll("\\s+", " ");
+			if (name.isEmpty() || name.length() > DISPLAY_NAME_MAX) {
+				reasons.add("displayName: 1 to " + DISPLAY_NAME_MAX + " characters");
+			}
+		}
+		String address = null;
+		if (email != null) {
+			address = Emails.normalize(email);
+			if (address == null || address.isEmpty() || address.length() > 320 || !EMAIL.matcher(address).matches()) {
+				reasons.add("email: a valid email address");
+			}
+		}
+		if (displayName == null && email == null) {
+			reasons.add("body: give displayName and/or email");
+		}
+		if (!reasons.isEmpty()) {
+			throw ApiException.badRequest("invalid_profile", "The profile is not valid", reasons);
+		}
+		boolean nameChanged = name != null && !name.equals(user.getDisplayName());
+		boolean emailChanged = address != null && !address.equals(user.getEmail());
+		if (emailChanged && this.users.existsByEmail(address)) {
+			throw new ApiException(HttpStatus.CONFLICT, "email_taken", "A user with this email already exists");
+		}
+		if (!nameChanged && !emailChanged) {
+			return UserResponse.from(user, now());
+		}
+		Map<String, Object> before = new LinkedHashMap<>();
+		Map<String, Object> after = new LinkedHashMap<>();
+		String oldEmail = user.getEmail();
+		if (nameChanged) {
+			before.put("displayName", user.getDisplayName());
+			after.put("displayName", name);
+			user.setDisplayName(name, now());
+		}
+		if (emailChanged) {
+			before.put("email", oldEmail);
+			after.put("email", address);
+			user.setEmail(address, now());
+			// Their login name changed: sign them out; the old invite and reset links stop working.
+			this.sessions.invalidateAll(user.getId());
+			this.invitationTokens.deleteAll(user);
+			this.resetTokens.deleteAll(user);
+		}
+		this.users.flush();
+		this.auditLog.record(AuditAction.USER_PROFILE_CHANGED, actorId, AuditLog.TARGET_USER, user.getId(), before,
+				after);
+		if (emailChanged) {
+			this.mails.sendEmailChanged(oldEmail, user.getDisplayName(), oldEmail, address);
+			this.mails.sendEmailChanged(address, user.getDisplayName(), oldEmail, address);
 		}
 		return UserResponse.from(user, now());
 	}

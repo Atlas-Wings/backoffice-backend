@@ -785,7 +785,7 @@ public class PublicFormService {
 				  UNION ALL SELECT c.id, c.parent_id, c.name, c.active, c.booking_form_key, path.depth + 1
 				  FROM categories c JOIN path ON c.id = path.parent_id WHERE path.depth < 20)
 				SELECT path.id, path.name, path.active, path.booking_form_key, f.name AS form_name,
-				       f.description AS form_description, f.active AS form_active
+				       f.description AS form_description, f.active AS form_active, f.url AS form_url
 				FROM path LEFT JOIN booking_forms f ON f.key = path.booking_form_key
 				ORDER BY path.depth DESC""", product.categoryId())) {
 			path.add(new Ref((UUID) row.get("id"), (String) row.get("name")));
@@ -793,7 +793,7 @@ public class PublicFormService {
 			visible &= !Boolean.FALSE.equals(row.get("form_active"));
 			if (row.get("form_name") != null) {
 				form = new PublicFormResponse.BookingForm((String) row.get("booking_form_key"),
-						(String) row.get("form_name"), (String) row.get("form_description"));
+						(String) row.get("form_name"), (String) row.get("form_description"), (String) row.get("form_url"));
 			}
 		}
 		if (!visible) {

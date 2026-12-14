@@ -133,6 +133,27 @@ class DestinationsIntegrationTests extends IntegrationTestBase {
 		assertThat(owner.post("/api/products", withDestinations(product("Third"), medina)).body())
 			.contains("destinationIds[0]: this destination is turned off");
 
+		// The products list (batch 7): rows carry destinations; destinationId filters (any of them).
+		String other = created(owner.post("/api/products", withDestinations(product("No place"), agafay))).get("id")
+			.asString();
+		created(owner.post("/api/products", product("Nowhere")));
+		JsonNode rows = ok(owner.get("/api/products?sort=name")).get("items");
+		JsonNode desert = null;
+		for (JsonNode row : rows) {
+			if (row.get("id").asString().equals(productId)) {
+				desert = row;
+			}
+		}
+		assertThat(desert).isNotNull();
+		// (Only Medina is left on it since the last save.)
+		assertThat(names(desert.get("destinations"))).containsExactly("Medina");
+		assertThat(desert.get("destinations").get(0).get("colour").asString()).isEqualTo("#123456");
+		assertThat(ok(owner.get("/api/products?destinationId=" + medina)).get("items")).hasSize(1);
+		assertThat(ok(owner.get("/api/products?destinationId=" + medina + "&destinationId=" + agafay)).get("items"))
+			.hasSize(2);
+		assertThat(ok(owner.get("/api/products?destinationId=" + agafay)).get("items")).hasSize(1);
+		assertThat(other).isNotBlank();
+
 		// Deleting removes it from its products.
 		JsonNode removed = ok(owner.delete("/api/destinations/" + medina));
 		assertThat(removed.get("removedFromProducts").asInt()).isEqualTo(1);

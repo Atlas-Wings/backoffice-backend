@@ -83,6 +83,12 @@ public class Category {
 	}
 
 	/** Moves the category to another parent (or to the top level), at this place. */
+	/** Batch 9: a sub-category moved to the top gets a form (main categories must have one). */
+	public void useForm(String bookingFormKey, User by, Instant now) {
+		this.bookingFormKey = bookingFormKey;
+		changed(by, now);
+	}
+
 	public void moveTo(UUID parentId, int displayOrder, User by, Instant now) {
 		this.parentId = parentId;
 		this.displayOrder = displayOrder;

@@ -89,7 +89,8 @@ public class BookingService {
 
 	static final List<String> STATUSES = List.of("NEW", "CONFIRMED", "ASSIGNED", "DONE", "CANCELLED");
 
-	static final List<String> PAYMENT_STATUSES = List.of("UNPAID", "DEPOSIT_PAID", "FULLY_PAID");
+	/** Batch 8: derived from amountPaid ({@link #paymentStatus}); PARTIALLY_PAID = "Partly paid". */
+	static final List<String> PAYMENT_STATUSES = List.of("UNPAID", "DEPOSIT_PAID", "PARTIALLY_PAID", "FULLY_PAID");
 
 	public static final List<String> CANCEL_REASONS = List.of("customer_request", "no_show", "weather",
 			"vehicle_problem", "duplicate", "other");
@@ -464,6 +465,7 @@ public class BookingService {
 				d.total, d.pickupAddress, d.flight, d.customerName, d.customerPhone, d.customerEmail, d.brandId,
 				d.channelId, d.internalNote, zoneJson(d.pickupZone), json(d.guide), json(d.dropoff), d.optionPrivacy,
 				vehicleId(d), id);
+		rederivePayment(id);
 		return logChange(actorId, AuditAction.BOOKING_UPDATED, before);
 	}
 
@@ -530,34 +532,83 @@ public class BookingService {
 	}
 
 	/**
-	 * Payment status set by hand (no payment provider in v1).
-	 * @throws ApiException 400 invalid_payment
+	 * Payment set by hand (no payment provider in v1). Batch 8: amountPaid is the truth and the status is
+	 * derived from it. A menu choice (status only) sets the amount: Unpaid = 0, Deposit paid = the deposit
+	 * due, Fully paid = the total ("Other amount" sends amountPaid). Both sent and not matching = 400
+	 * payment_mismatch. Not on a cancelled booking.
+	 * @throws ApiException 400 invalid_payment / payment_mismatch / booking_cancelled, 409 booking_locked
 	 */
 	@Transactional
 	public Booking payment(UUID actorId, UUID id, BookingInput.PaymentChange body) {
 		Stored before = loadForUpdate(id);
 		writable(before);
+		if ("CANCELLED".equals(before.status())) {
+			throw ApiException.badRequest("booking_cancelled", "A cancelled booking's payment can't be changed",
+					List.of("status: CANCELLED"));
+		}
 		String status = (body != null) ? upper(body.paymentStatus()) : null;
-		if (status == null || !PAYMENT_STATUSES.contains(status)) {
+		BigDecimal amount = (body != null) ? body.amountPaid() : null;
+		if (status == null && amount == null) {
+			throw ApiException.badRequest("invalid_payment", "The payment is not valid",
+					List.of("paymentStatus or amountPaid: required"));
+		}
+		if (status != null && !PAYMENT_STATUSES.contains(status)) {
 			throw ApiException.badRequest("invalid_payment", "The payment is not valid",
 					List.of("paymentStatus: one of " + String.join(", ", PAYMENT_STATUSES)));
 		}
-		BigDecimal amount = body.amountPaid();
 		if (amount == null) {
 			amount = switch (status) {
 				case "UNPAID" -> BigDecimal.ZERO;
 				case "DEPOSIT_PAID" -> before.depositDue();
-				default -> before.total();
+				case "FULLY_PAID" -> before.total();
+				default -> throw ApiException.badRequest("invalid_payment", "The payment is not valid",
+						List.of("amountPaid: required for PARTIALLY_PAID"));
 			};
 		}
 		if (amount.signum() < 0 || amount.compareTo(before.total()) > 0 || amount.stripTrailingZeros().scale() > 2) {
 			throw ApiException.badRequest("invalid_payment", "The payment is not valid",
 					List.of("amountPaid: 0 to " + before.total().toPlainString() + " EUR, 2 decimals at most"));
 		}
+		amount = amount.setScale(2, RoundingMode.HALF_UP);
+		String derived = paymentStatus(amount, before.total(), before.depositDue());
+		if (status != null && !status.equals(derived)) {
+			throw ApiException.badRequest("payment_mismatch", "The payment status does not match the amount paid",
+					List.of("paymentStatus: " + amount.toPlainString() + " EUR paid of " + before.total().toPlainString()
+							+ " is " + derived));
+		}
+		if (amount.compareTo(before.amountPaid()) == 0 && derived.equals(before.paymentStatus())) {
+			return details(before);
+		}
 		this.jdbc.update(
 				"UPDATE bookings SET payment_status = ?, amount_paid = ?, paid_by_system = false WHERE id = ?",
-				status, amount.setScale(2, RoundingMode.HALF_UP), id);
+				derived, amount, id);
 		return logChange(actorId, AuditAction.BOOKING_PAYMENT_CHANGED, before);
+	}
+
+	/**
+	 * Batch 8: the payment status of an amount paid. 0 = UNPAID; the total or more = FULLY_PAID; exactly the
+	 * deposit due (below the total) = DEPOSIT_PAID; anything else = PARTIALLY_PAID.
+	 */
+	static String paymentStatus(BigDecimal amountPaid, BigDecimal total, BigDecimal depositDue) {
+		if (amountPaid == null || amountPaid.signum() <= 0) {
+			return "UNPAID";
+		}
+		if (amountPaid.compareTo(total) >= 0) {
+			return "FULLY_PAID";
+		}
+		if (depositDue != null && amountPaid.compareTo(depositDue) == 0) {
+			return "DEPOSIT_PAID";
+		}
+		return "PARTIALLY_PAID";
+	}
+
+	/** Batch 8: after the total changed (an edit), the status follows the amount paid again. */
+	private void rederivePayment(UUID id) {
+		Stored s = load(id);
+		String derived = paymentStatus(s.amountPaid(), s.total(), s.depositDue());
+		if (!derived.equals(s.paymentStatus())) {
+			this.jdbc.update("UPDATE bookings SET payment_status = ? WHERE id = ?", derived, id);
+		}
 	}
 
 	// ---------------------------------------------------------------- assignment
@@ -1303,12 +1354,17 @@ public class BookingService {
 		return new Trip(s.id(), s.reference(), s.tripDate(), s.startTime(), s.status(), s.productName(),
 				s.optionName(), peopleCounts(s), s.peopleCount(), s.pickupAddress(), s.flight(), s.vehicleClassName(),
 				s.internalNote(), new Customer(s.customerName(), s.customerPhone(), null),
-				s.total().subtract(s.amountPaid()), CURRENCY);
+				leftToPay(s), CURRENCY);
+	}
+
+	/** What is left to pay; null on a cancelled booking (batch 8 / audit LOG-03: not shown). */
+	private static BigDecimal leftToPay(Stored s) {
+		return "CANCELLED".equals(s.status()) ? null : s.total().subtract(s.amountPaid());
 	}
 
 	private static Price price(Stored s) {
 		return new Price(s.people(), s.extras(), s.total(), s.depositDue(), s.amountPaid(),
-				s.total().subtract(s.amountPaid()), s.paymentRule(),
+				leftToPay(s), s.paymentRule(),
 				(s.pickupZone() != null) ? s.pickupZone().price() : null,
 				(s.guide() != null) ? s.guide().price() : null);
 	}
@@ -1362,8 +1418,13 @@ public class BookingService {
 			card.append("Flight: ").append(s.flight()).append('\n');
 		}
 		card.append("Customer: ").append(s.customerName()).append(' ').append(s.customerPhone()).append('\n');
-		card.append("Left to pay: ").append(s.total().subtract(s.amountPaid()).toPlainString()).append(' ')
-			.append(CURRENCY);
+		if (!"CANCELLED".equals(s.status())) {
+			card.append("Left to pay: ").append(s.total().subtract(s.amountPaid()).toPlainString()).append(' ')
+				.append(CURRENCY);
+		}
+		else {
+			card.append("Cancelled");
+		}
 		if (s.internalNote() != null) {
 			card.append('\n').append("Note: ").append(s.internalNote());
 		}

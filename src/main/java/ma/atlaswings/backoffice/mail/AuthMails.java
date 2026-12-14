@@ -96,6 +96,30 @@ public class AuthMails {
 		return this.baseUrl + "/reset-password?token=" + rawToken;
 	}
 
+	/**
+	 * Batch 7: the OWNER changed this account's email. Sent to the old and the new address; best effort
+	 * (a failed or switched-off mail service changes nothing).
+	 */
+	public void sendEmailChanged(String to, String displayName, String oldEmail, String newEmail) {
+		String subject = "Your Atlas Wings login email changed";
+		String text = """
+				Hello %s,
+
+				The owner changed the email you use to log in to the Atlas Wings back office
+				from %s to %s. You were signed out; log in again with the new email.
+
+				If you did not expect this, contact the owner.
+				""".formatted(displayName, oldEmail, newEmail);
+		String html = """
+				<p>Hello %s,</p>
+				<p>The owner changed the email you use to log in to the Atlas Wings back office
+				from <b>%s</b> to <b>%s</b>. You were signed out; log in again with the new email.</p>
+				<p>If you did not expect this, contact the owner.</p>
+				""".formatted(HtmlUtils.htmlEscape(displayName), HtmlUtils.htmlEscape(oldEmail),
+				HtmlUtils.htmlEscape(newEmail));
+		sendAfterCommit(new MailMessage(to, subject, html, text));
+	}
+
 	private void sendAfterCommit(MailMessage message) {
 		if (TransactionSynchronizationManager.isSynchronizationActive()) {
 			TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {

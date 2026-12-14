@@ -25,7 +25,7 @@ class BookingFormsIntegrationTests extends IntegrationTestBase {
 	private static final String BRAND = "brand_testform1";
 
 	private static final String TRANSFER = """
-			{"name":"Transfer form","description":"From A to B: pickup, drop-off, flight number.","active":true}""";
+			{"name":"Transfer form","description":"","active":true}""";
 
 	@BeforeEach
 	@AfterEach
@@ -34,60 +34,91 @@ class BookingFormsIntegrationTests extends IntegrationTestBase {
 		this.jdbc.update("DELETE FROM products");
 		this.jdbc.update("DELETE FROM categories");
 		this.jdbc.update("DELETE FROM brands WHERE public_id = ?", BRAND);
+		this.jdbc.update("DELETE FROM booking_forms WHERE key NOT IN ('booking', 'transfer')");
 		this.jdbc.update("""
 				UPDATE booking_forms SET active = TRUE, name = CASE key WHEN 'transfer' THEN 'Transfer form'
-				  WHEN 'circuit' THEN 'Circuit form' ELSE 'Day trip form' END,
-				  description = CASE key WHEN 'transfer' THEN 'From A to B: pickup, drop-off, flight number.'
-				  WHEN 'circuit' THEN 'Several days: start date, number of days, hotels.'
-				  ELSE 'One day: date, pickup place, number of people.' END""");
+				  ELSE 'Booking form' END,
+				  description = CASE key WHEN 'transfer' THEN '' ELSE 'Tours, day trips, circuits and more.' END,
+				  url = CASE key WHEN 'transfer' THEN 'https://transfer.atlaswings.ma'
+				  ELSE 'https://book.atlaswings.ma' END""");
 	}
 
 	@Test
-	void theThreeTypesAreSeededAndCanBeEdited() throws Exception {
+	void theFormsAreATableWithCreateEditAndDelete() throws Exception {
 		user("owner@example.com", Role.OWNER);
 		Client owner = loggedIn("owner@example.com");
 		created(owner.post("/api/config/categories", "{\"name\":\"Airport\",\"bookingFormKey\":\"transfer\"}"));
 
 		JsonNode list = ok(owner.get("/api/config/booking-forms"));
-		assertThat(list).hasSize(3);
-		assertThat(list.get(0).get("key").asString()).isEqualTo("transfer");
-		assertThat(list.get(0).get("name").asString()).isEqualTo("Transfer form");
-		assertThat(list.get(0).get("categoryCount").asLong()).isEqualTo(1);
-		assertThat(list.get(1).get("key").asString()).isEqualTo("circuit");
-		assertThat(list.get(2).get("key").asString()).isEqualTo("day-trip");
-		assertThat(list.get(2).get("description").asString()).isEqualTo("One day: date, pickup place, number of people.");
+		assertThat(list).hasSize(2);
+		assertThat(list.get(0).get("key").asString()).isEqualTo("booking");
+		assertThat(list.get(0).get("url").asString()).isEqualTo("https://book.atlaswings.ma");
+		assertThat(list.get(1).get("key").asString()).isEqualTo("transfer");
+		assertThat(list.get(1).get("url").asString()).isEqualTo("https://transfer.atlaswings.ma");
+		assertThat(list.get(1).get("categoryCount").asLong()).isEqualTo(1);
 
+		// Create.
+		JsonNode golf = created(owner.post("/api/config/booking-forms",
+				"{\"key\":\"golf\",\"name\":\" Golf  form \",\"url\":\"https://golf.atlaswings.ma\"}"));
+		assertThat(golf.get("name").asString()).isEqualTo("Golf form");
+		assertThat(golf.get("active").asBoolean()).isTrue();
+		assertThat(ok(owner.get("/api/config/booking-forms")).get(2).get("key").asString()).isEqualTo("golf");
+		assertError(owner.post("/api/config/booking-forms",
+				"{\"key\":\"golf\",\"name\":\"Golf\",\"url\":\"https://golf.atlaswings.ma\"}"), 409,
+				"booking_form_key_taken");
+		HttpResponse<String> bad = owner.post("/api/config/booking-forms",
+				"{\"key\":\"Golf Form\",\"name\":\"\",\"url\":\"http://golf.ma\",\"x\":1}");
+		assertError(bad, 400, "invalid_booking_form");
+		assertThat(bad.body()).contains("key: 2 to 30 small letters, digits or -", "name: 1 to 40 characters",
+				"url: an https address", "x: unknown field");
+
+		// Edit (url left out = unchanged), on/off.
 		JsonNode edited = ok(owner.put("/api/config/booking-forms/transfer",
 				"{\"name\":\"  Airport   transfer \",\"description\":\"\",\"active\":false}"));
 		assertThat(edited.get("name").asString()).isEqualTo("Airport transfer");
-		assertThat(edited.get("description").asString()).isEmpty();
+		assertThat(edited.get("url").asString()).isEqualTo("https://transfer.atlaswings.ma");
 		assertThat(edited.get("active").asBoolean()).isFalse();
-		assertThat(this.jdbc.queryForObject(
-				"SELECT count(*) FROM audit_log WHERE action = 'BOOKING_FORM_UPDATED' AND target_id = 'transfer'",
-				Integer.class)).isEqualTo(1);
-
-		HttpResponse<String> bad = owner.put("/api/config/booking-forms/circuit",
-				"{\"name\":\"" + "x".repeat(41) + "\",\"description\":\"" + "y".repeat(161) + "\",\"x\":1}");
-		assertError(bad, 400, "invalid_booking_form");
-		assertThat(bad.body()).contains("name: 1 to 40 characters", "description: 160 characters at most",
-				"active: true or false", "x: unknown field");
+		assertThat(ok(owner.patch("/api/config/booking-forms/transfer/active", "{\"active\":true}")).get("active")
+			.asBoolean()).isTrue();
+		assertThat(ok(owner.put("/api/config/booking-forms/golf",
+				"{\"name\":\"Golf\",\"url\":\"https://golf2.atlaswings.ma\",\"active\":true}")).get("url").asString())
+			.isEqualTo("https://golf2.atlaswings.ma");
 		assertError(owner.put("/api/config/booking-forms/cruise", TRANSFER), 404, "booking_form_not_found");
+
+		// Delete: only when no category uses it.
+		assertError(owner.delete("/api/config/booking-forms/transfer"), 409, "booking_form_in_use");
+		assertThat(owner.delete("/api/config/booking-forms/golf").statusCode()).isEqualTo(204);
+		assertThat(this.jdbc.queryForList("""
+				SELECT action FROM audit_log WHERE target_type = 'BOOKING_FORM' AND target_id IN ('golf', 'transfer')
+				ORDER BY id""", String.class)).containsExactly("BOOKING_FORM_CREATED", "BOOKING_FORM_UPDATED",
+						"BOOKING_FORM_ACTIVATED", "BOOKING_FORM_UPDATED", "BOOKING_FORM_DELETED");
 	}
 
 	@Test
-	void aCategoryMayOnlyPointToAnExistingForm() throws Exception {
+	void mainCategoriesHaveAFormAndSubCategoriesMayFollowTheirs() throws Exception {
 		user("owner@example.com", Role.OWNER);
 		Client owner = loggedIn("owner@example.com");
 		HttpResponse<String> bad = owner.post("/api/config/categories",
 				"{\"name\":\"Boats\",\"bookingFormKey\":\"cruise\"}");
 		assertError(bad, 400, "validation_error");
-		assertThat(bad.body()).contains("bookingFormKey: one of transfer, circuit, day-trip");
-		String id = created(owner.post("/api/config/categories", "{\"name\":\"Trips\",\"bookingFormKey\":\"day-trip\"}"))
-			.get("id").asString();
-		// A key saved before the forms table existed may stay as it is.
-		this.jdbc.update("UPDATE categories SET booking_form_key = 'old-form' WHERE id = ?::uuid", id);
-		assertThat(owner.put("/api/config/categories/" + id, "{\"name\":\"Trips 2\",\"bookingFormKey\":\"old-form\"}")
-			.statusCode()).isEqualTo(200);
+		assertThat(bad.body()).contains("bookingFormKey: one of booking, transfer");
+		// A main category without a form gets the booking form.
+		JsonNode tours = created(owner.post("/api/config/categories", "{\"name\":\"Tours\"}"));
+		assertThat(tours.get("bookingFormKey").asString()).isEqualTo("booking");
+		String toursId = tours.get("id").asString();
+		// A sub-category: none = same as its main category; or its own.
+		JsonNode same = created(owner.post("/api/config/categories",
+				"{\"name\":\"Desert\",\"parentId\":\"" + toursId + "\"}"));
+		assertThat(same.get("bookingFormKey").isNull()).isTrue();
+		assertThat(same.get("effectiveBookingFormKey").asString()).isEqualTo("booking");
+		JsonNode own = created(owner.post("/api/config/categories",
+				"{\"name\":\"Airport runs\",\"parentId\":\"" + toursId + "\",\"bookingFormKey\":\"transfer\"}"));
+		assertThat(own.get("effectiveBookingFormKey").asString()).isEqualTo("transfer");
+
+		// A sub with none moved to the top gets the booking form.
+		JsonNode moved = ok(owner.put("/api/config/categories/" + same.get("id").asString() + "/move",
+				"{\"parentId\":null}"));
+		assertThat(moved.get("bookingFormKey").asString()).isEqualTo("booking");
 	}
 
 	@Test
@@ -98,8 +129,11 @@ class BookingFormsIntegrationTests extends IntegrationTestBase {
 				INSERT INTO brands (id, public_id, name, website_url, active, created_at, updated_at)
 				VALUES (?, ?, 'Form Tours', 'https://form-tours.example', true, now(), now())""", UUID.randomUUID(),
 				BRAND);
-		String tours = created(owner.post("/api/config/categories", "{\"name\":\"Tours\",\"bookingFormKey\":\"day-trip\"}"))
+		String main = created(owner.post("/api/config/categories", "{\"name\":\"Tours\",\"bookingFormKey\":\"booking\"}"))
 			.get("id").asString();
+		// A sub-category without its own form: the public form uses its main category's (the effective one).
+		String tours = created(owner.post("/api/config/categories",
+				"{\"name\":\"Desert\",\"parentId\":\"" + main + "\"}")).get("id").asString();
 		JsonNode category = ok(owner.get("/api/config/categories/" + tours));
 		assertThat(category.get("visible").asBoolean()).isTrue();
 		String productId = created(owner.post("/api/products", """
@@ -111,10 +145,15 @@ class BookingFormsIntegrationTests extends IntegrationTestBase {
 
 		JsonNode form = ok(client().get("/api/public/form?brand=" + BRAND + "&product=" + productId)).get("product");
 		assertThat(form.get("bookingForm").toString()).isEqualTo(
-				"{\"key\":\"day-trip\",\"name\":\"Day trip form\",\"description\":\"One day: date, pickup place, number of people.\"}");
+				"{\"key\":\"booking\",\"name\":\"Booking form\",\"description\":\"Tours, day trips, circuits and more.\","
+						+ "\"url\":\"https://book.atlaswings.ma\"}");
+		// The sub-category's own form wins.
+		ok(owner.put("/api/config/categories/" + tours, "{\"name\":\"Desert\",\"bookingFormKey\":\"transfer\"}"));
+		assertThat(ok(client().get("/api/public/form?brand=" + BRAND + "&product=" + productId)).get("product")
+			.get("bookingForm").get("key").asString()).isEqualTo("transfer");
+		ok(owner.put("/api/config/categories/" + tours, "{\"name\":\"Desert\"}"));
 
-		ok(owner.put("/api/config/booking-forms/day-trip",
-				"{\"name\":\"Day trip form\",\"description\":\"\",\"active\":false}"));
+		ok(owner.patch("/api/config/booking-forms/booking/active", "{\"active\":false}"));
 		assertThat(ok(owner.get("/api/config/categories/" + tours)).get("visible").asBoolean()).isFalse();
 		HttpResponse<String> hidden = client().get("/api/public/form?brand=" + BRAND + "&product=" + productId);
 		assertThat(hidden.statusCode()).isEqualTo(410);

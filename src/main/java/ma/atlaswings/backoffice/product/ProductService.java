@@ -152,6 +152,13 @@ public class ProductService {
 	@Transactional(readOnly = true)
 	public PageResponse<ProductResponse.Row> list(String search, UUID categoryId, Boolean active, List<UUID> labelIds,
 			int page, int size, String sort, Integer year) {
+		return list(search, categoryId, active, labelIds, List.of(), page, size, sort, year);
+	}
+
+	/** @param destinationIds products with any of these destinations (empty = no filter; batch 7) */
+	@Transactional(readOnly = true)
+	public PageResponse<ProductResponse.Row> list(String search, UUID categoryId, Boolean active, List<UUID> labelIds,
+			List<UUID> destinationIds, int page, int size, String sort, Integer year) {
 		if (page < 0 || size < 1 || size > PAGE_SIZE_MAX) {
 			throw ApiException.badRequest("validation_error", "The request is not valid",
 					List.of("page: 0 or more; size: 1 to " + PAGE_SIZE_MAX));
@@ -188,6 +195,11 @@ public class ProductService {
 			where.append(" AND EXISTS (SELECT 1 FROM product_labels pl WHERE pl.product_id = p.id AND pl.label_id = ANY (?))");
 			args.add(labelIds.toArray(new UUID[0]));
 		}
+		if (destinationIds != null && !destinationIds.isEmpty()) {
+			where.append(" AND EXISTS (SELECT 1 FROM product_destinations pd WHERE pd.product_id = p.id"
+					+ " AND pd.destination_id = ANY (?))");
+			args.add(destinationIds.toArray(new UUID[0]));
+		}
 		Long total = this.jdbc.queryForObject("SELECT count(*) FROM products p" + where, Long.class, args.toArray());
 		List<Object> pageArgs = new ArrayList<>(args);
 		pageArgs.add(size);
@@ -211,15 +223,19 @@ public class ProductService {
 					(mainImage != null) ? imageUrl(id, mainImage) : null, rs.getInt("option_count"),
 					rs.getBigDecimal("price_from"), rs.getBigDecimal("price_from_old_price"), CURRENCY,
 					rs.getObject("seats_per_day", Integer.class), rs.getBoolean("pickup_available"), this.usage.requestCount(id), months(this.usage.requestsPerMonth(id, chartYear)),
-					rs.getBoolean("active"), rs.getTimestamp("updated_at").toInstant(), rs.getString("slug"), List.of());
+					rs.getBoolean("active"), rs.getTimestamp("updated_at").toInstant(), rs.getString("slug"), List.of(),
+					List.of());
 		}, pageArgs.toArray());
 		Map<UUID, List<LabelService.LabelRef>> labels = this.labels
+			.ofProducts(rows.stream().map(ProductResponse.Row::id).toList());
+		Map<UUID, List<DestinationService.DestinationRef>> places = this.destinations
 			.ofProducts(rows.stream().map(ProductResponse.Row::id).toList());
 		rows = rows.stream()
 			.map((r) -> new ProductResponse.Row(r.id(), r.name(), r.overview(), r.categoryId(), r.categoryPath(),
 					r.mainImageUrl(), r.optionCount(), r.priceFrom(), r.priceFromOldPrice(), r.currency(),
 					r.seatsPerDay(), r.pickupAvailable(), r.requestCount(), r.requestsPerMonth(), r.active(),
-					r.updatedAt(), r.slug(), labels.getOrDefault(r.id(), List.of())))
+					r.updatedAt(), r.slug(), labels.getOrDefault(r.id(), List.of()),
+					places.getOrDefault(r.id(), List.of())))
 			.toList();
 		long totalItems = (total != null) ? total : 0;
 		return new PageResponse<>(rows, page, size, totalItems, (int) ((totalItems + size - 1) / size));

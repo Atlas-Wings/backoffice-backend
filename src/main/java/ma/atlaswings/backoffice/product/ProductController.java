@@ -62,16 +62,18 @@ public class ProductController {
 	@Operation(summary = "The products list", description = "search: part of the name. categoryId: that category "
 			+ "and all its sub-categories. sort: name (default), -name, updatedAt, -updatedAt, priceFrom, "
 			+ "-priceFrom. size 1-100. Each row has requestsPerMonth (12 numbers, Jan..Dec of year, default "
-			+ "this year; zeros until Module 4).")
+			+ "this year; zeros until Module 4). labelIds and destinationId (repeatable): any of them. Rows have "
+			+ "labels and destinations.")
 	@RequiresPermission("products.view")
 	@GetMapping
 	public PageResponse<ProductResponse.Row> list(@RequestParam(required = false) String search,
 			@RequestParam(required = false) UUID categoryId, @RequestParam(required = false) Boolean active,
 			@RequestParam(required = false) java.util.List<UUID> labelIds,
+			@RequestParam(required = false) java.util.List<UUID> destinationId,
 			@RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "25") int size,
 			@RequestParam(required = false) String sort, @RequestParam(required = false) Integer year) {
-		return this.products.list(search, categoryId, active, (labelIds != null) ? labelIds : java.util.List.of(), page,
-				size, sort, year);
+		return this.products.list(search, categoryId, active, (labelIds != null) ? labelIds : java.util.List.of(),
+				(destinationId != null) ? destinationId : java.util.List.of(), page, size, sort, year);
 	}
 
 	@Operation(summary = "Is this website slug free?",

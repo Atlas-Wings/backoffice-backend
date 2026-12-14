@@ -39,6 +39,8 @@ public enum AuditAction {
 	USER_DISABLED(AuditCategory.USERS),
 	USER_ENABLED(AuditCategory.USERS),
 	ROLE_CHANGED(AuditCategory.USERS),
+	/** The OWNER changed a user's display name and/or email (batch 7): old / new of the changed fields. */
+	USER_PROFILE_CHANGED(AuditCategory.USERS),
 	/** A manager's permission keys changed (also on invite): new = {permissions, added, removed}. */
 	PERMISSIONS_CHANGED(AuditCategory.USERS),
 	/** The OWNER turned "2FA required" on or off for a user. */
@@ -73,6 +75,11 @@ public enum AuditAction {
 	FORM_SETTINGS_CHANGED(AuditCategory.CONFIG),
 	/** A booking form type edited (target BOOKING_FORM, id = its key; batch 5). */
 	BOOKING_FORM_UPDATED(AuditCategory.CONFIG),
+	/** Batch 9: booking forms are created, turned on/off and deleted (target BOOKING_FORM, id = its key). */
+	BOOKING_FORM_CREATED(AuditCategory.CONFIG),
+	BOOKING_FORM_ACTIVATED(AuditCategory.CONFIG),
+	BOOKING_FORM_DEACTIVATED(AuditCategory.CONFIG),
+	BOOKING_FORM_DELETED(AuditCategory.CONFIG),
 	// Legal pages (target LEGAL_PAGE): title, slug, brand, active; contentChanged on edits.
 	LEGAL_PAGE_CREATED(AuditCategory.CONFIG),
 	LEGAL_PAGE_UPDATED(AuditCategory.CONFIG),
