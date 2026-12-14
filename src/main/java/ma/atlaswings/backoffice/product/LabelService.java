@@ -8,7 +8,6 @@ import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -34,8 +33,8 @@ public class LabelService {
 
 	static final String TARGET = "LABEL";
 
-	public static final List<String> COLOURS = List.of("gray", "red", "orange", "amber", "green", "teal", "blue",
-			"violet", "pink");
+	/** The named colours (a custom #rrggbb is allowed too, see TagColours). */
+	public static final List<String> COLOURS = TagColours.NAMED;
 
 	static final int NAME_MAX = 40;
 
@@ -259,9 +258,9 @@ public class LabelService {
 		}
 		JsonNode colour = body.get("colour");
 		if (colour != null) {
-			String text = colour.isString() ? colour.stringValue().strip().toLowerCase(Locale.ROOT) : "";
-			if (!COLOURS.contains(text)) {
-				reasons.add("colour: one of " + String.join(", ", COLOURS));
+			String text = colour.isString() ? TagColours.normalize(colour.stringValue()) : null;
+			if (text == null) {
+				reasons.add("colour: " + TagColours.RULE);
 			}
 			else {
 				values.put("colour", text);

@@ -37,7 +37,7 @@ class VehicleClassImagesIntegrationTests extends IntegrationTestBase {
 		clean();
 		user("owner@example.com", Role.OWNER);
 		this.classId = created(loggedIn("owner@example.com").post("/api/config/vehicle-classes",
-				"{\"name\":\"Test van\"}")).get("id").asString();
+				"{\"name\":\"Test van\",\"capacity\":8}")).get("id").asString();
 	}
 
 	@AfterEach
@@ -152,7 +152,7 @@ class VehicleClassImagesIntegrationTests extends IntegrationTestBase {
 	@Test
 	void aClassUsedByABookingCantBeDeleted() throws Exception {
 		Client owner = loggedIn("owner@example.com");
-		String used = created(owner.post("/api/config/vehicle-classes", "{\"name\":\"Test used\"}")).get("id")
+		String used = created(owner.post("/api/config/vehicle-classes", "{\"name\":\"Test used\",\"capacity\":4}")).get("id")
 			.asString();
 		this.jdbc.update("ALTER TABLE bookings DISABLE TRIGGER ALL");
 		try {

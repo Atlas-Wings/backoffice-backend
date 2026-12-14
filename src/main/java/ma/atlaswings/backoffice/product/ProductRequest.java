@@ -23,13 +23,14 @@ import java.util.UUID;
  * @param accessibility accessibility and fitness (V39): left out = all unanswered (create) or unchanged (edit)
  * @param additionalInfo rich text (V43): left out = none (create) or unchanged (edit); content null or an
  * empty document clears it
+ * @param destinationIds the product's destinations (DestinationService), like labelIds
  */
 public record ProductRequest(String name, UUID categoryId, String overview, String description,
 		List<String> highlights, List<String> included, List<String> notIncluded,
 		NeedToKnow needToKnow, List<String> trustSignals, List<PeopleType> peopleTypes, List<Option> options,
 		Integer freeCancellationHours, Pickup pickup, Capacity capacity, Payment payment, List<Extra> extras,
 		Boolean active, List<Faq> faqs, String slug, List<UUID> labelIds, Accessibility accessibility,
-		AdditionalInfo additionalInfo) {
+		AdditionalInfo additionalInfo, List<UUID> destinationIds) {
 
 	/** Without the FAQ (the rules and the stored columns; the FAQ is added from its table). */
 	public ProductRequest(String name, UUID categoryId, String overview, String description, List<String> highlights,
@@ -38,7 +39,7 @@ public record ProductRequest(String name, UUID categoryId, String overview, Stri
 			Capacity capacity, Payment payment, List<Extra> extras, Boolean active) {
 		this(name, categoryId, overview, description, highlights, included, notIncluded, needToKnow, trustSignals,
 				peopleTypes, options, freeCancellationHours, pickup, capacity, payment, extras, active, null, null, null,
-				null, null);
+				null, null, null);
 	}
 
 	/** The same product with this FAQ list. */
@@ -46,7 +47,7 @@ public record ProductRequest(String name, UUID categoryId, String overview, Stri
 		return new ProductRequest(this.name, this.categoryId, this.overview, this.description, this.highlights,
 				this.included, this.notIncluded, this.needToKnow, this.trustSignals, this.peopleTypes, this.options,
 				this.freeCancellationHours, this.pickup, this.capacity, this.payment, this.extras, this.active, list,
-				this.slug, this.labelIds, this.accessibility, this.additionalInfo);
+				this.slug, this.labelIds, this.accessibility, this.additionalInfo, this.destinationIds);
 	}
 
 	/** The same product with this product-level capacity. */
@@ -54,7 +55,7 @@ public record ProductRequest(String name, UUID categoryId, String overview, Stri
 		return new ProductRequest(this.name, this.categoryId, this.overview, this.description, this.highlights,
 				this.included, this.notIncluded, this.needToKnow, this.trustSignals, this.peopleTypes, this.options,
 				this.freeCancellationHours, this.pickup, value, this.payment, this.extras, this.active, this.faqs,
-				this.slug, this.labelIds, this.accessibility, this.additionalInfo);
+				this.slug, this.labelIds, this.accessibility, this.additionalInfo, this.destinationIds);
 	}
 
 	/** The same product with this slug. */
@@ -62,7 +63,7 @@ public record ProductRequest(String name, UUID categoryId, String overview, Stri
 		return new ProductRequest(this.name, this.categoryId, this.overview, this.description, this.highlights,
 				this.included, this.notIncluded, this.needToKnow, this.trustSignals, this.peopleTypes, this.options,
 				this.freeCancellationHours, this.pickup, this.capacity, this.payment, this.extras, this.active,
-				this.faqs, value, this.labelIds, this.accessibility, this.additionalInfo);
+				this.faqs, value, this.labelIds, this.accessibility, this.additionalInfo, this.destinationIds);
 	}
 
 	/** The same product with these options. */
@@ -70,7 +71,7 @@ public record ProductRequest(String name, UUID categoryId, String overview, Stri
 		return new ProductRequest(this.name, this.categoryId, this.overview, this.description, this.highlights,
 				this.included, this.notIncluded, this.needToKnow, this.trustSignals, this.peopleTypes, value,
 				this.freeCancellationHours, this.pickup, this.capacity, this.payment, this.extras, this.active,
-				this.faqs, this.slug, this.labelIds, this.accessibility, this.additionalInfo);
+				this.faqs, this.slug, this.labelIds, this.accessibility, this.additionalInfo, this.destinationIds);
 	}
 
 	/** The same product with this accessibility block. */
@@ -78,7 +79,7 @@ public record ProductRequest(String name, UUID categoryId, String overview, Stri
 		return new ProductRequest(this.name, this.categoryId, this.overview, this.description, this.highlights,
 				this.included, this.notIncluded, this.needToKnow, this.trustSignals, this.peopleTypes, this.options,
 				this.freeCancellationHours, this.pickup, this.capacity, this.payment, this.extras, this.active,
-				this.faqs, this.slug, this.labelIds, value, this.additionalInfo);
+				this.faqs, this.slug, this.labelIds, value, this.additionalInfo, this.destinationIds);
 	}
 
 	/** The same product with this additional information. */
@@ -86,7 +87,7 @@ public record ProductRequest(String name, UUID categoryId, String overview, Stri
 		return new ProductRequest(this.name, this.categoryId, this.overview, this.description, this.highlights,
 				this.included, this.notIncluded, this.needToKnow, this.trustSignals, this.peopleTypes, this.options,
 				this.freeCancellationHours, this.pickup, this.capacity, this.payment, this.extras, this.active,
-				this.faqs, this.slug, this.labelIds, this.accessibility, value);
+				this.faqs, this.slug, this.labelIds, this.accessibility, value, this.destinationIds);
 	}
 
 	/**
@@ -129,7 +130,16 @@ public record ProductRequest(String name, UUID categoryId, String overview, Stri
 	public record Option(UUID id, String name, String description, Integer durationMinutes, List<String> startTimes,
 			List<String> included, List<String> notIncluded, List<OptionPrice> prices, OptionPickup pickup,
 			Capacity capacity, OptionGuide guide, OptionDropoff dropoff, String privacy, OptionItinerary itinerary,
-			OptionSchedule schedule, OptionPeople people) {
+			OptionSchedule schedule, OptionPeople people, List<UUID> perkIds) {
+
+		/** Without perks (batch 6): null = every product perk. */
+		public Option(UUID id, String name, String description, Integer durationMinutes, List<String> startTimes,
+				List<String> included, List<String> notIncluded, List<OptionPrice> prices, OptionPickup pickup,
+				Capacity capacity, OptionGuide guide, OptionDropoff dropoff, String privacy, OptionItinerary itinerary,
+				OptionSchedule schedule, OptionPeople people) {
+			this(id, name, description, durationMinutes, startTimes, included, notIncluded, prices, pickup, capacity,
+					guide, dropoff, privacy, itinerary, schedule, people, null);
+		}
 
 		public Option(UUID id, String name, String description, Integer durationMinutes, List<String> startTimes,
 				List<String> included, List<String> notIncluded, List<OptionPrice> prices, OptionPickup pickup,
@@ -149,7 +159,21 @@ public record ProductRequest(String name, UUID categoryId, String overview, Stri
 		public Option withItinerary(OptionItinerary value) {
 			return new Option(this.id, this.name, this.description, this.durationMinutes, this.startTimes,
 					this.included, this.notIncluded, this.prices, this.pickup, this.capacity, this.guide, this.dropoff,
-					this.privacy, value, this.schedule, this.people);
+					this.privacy, value, this.schedule, this.people, this.perkIds);
+		}
+
+		/** The same option with these perks. */
+		public Option withPerkIds(List<UUID> value) {
+			return new Option(this.id, this.name, this.description, this.durationMinutes, this.startTimes,
+					this.included, this.notIncluded, this.prices, this.pickup, this.capacity, this.guide, this.dropoff,
+					this.privacy, this.itinerary, this.schedule, this.people, value);
+		}
+
+		/** The same option with these people and prices. */
+		public Option withPeople(OptionPeople value, List<OptionPrice> pricesValue) {
+			return new Option(this.id, this.name, this.description, this.durationMinutes, this.startTimes,
+					this.included, this.notIncluded, pricesValue, this.pickup, this.capacity, this.guide, this.dropoff,
+					this.privacy, this.itinerary, this.schedule, value, this.perkIds);
 		}
 
 		/** Without pickup zones, own capacity, guide or drop-off. */
@@ -196,9 +220,10 @@ public record ProductRequest(String name, UUID categoryId, String overview, Stri
 	/**
 	 * When an option runs (V41). The same times on every ticked weekday.
 	 * @param weekdays mon..sun, 1 to 7; unticked days are closed for this option
-	 * @param mode fixed (times) or repeating (windows stepped by everyMinutes)
+	 * @param mode fixed (times), repeating (windows stepped by everyMinutes) or open (batch 6: windows, no
+	 * start times; the customer comes any time in a window)
 	 * @param times fixed: 1 to 48, HH:mm, unique, sorted
-	 * @param windows repeating: 1 to 6, from before to, no overlap
+	 * @param windows repeating and open: 1 to 6, from before to, no overlap
 	 * @param everyMinutes repeating: 15, 30, 45 or 60
 	 */
 	public record OptionSchedule(List<String> weekdays, String mode, List<String> times, List<TimeWindow> windows,
@@ -211,10 +236,28 @@ public record ProductRequest(String name, UUID categoryId, String overview, Stri
 
 	/**
 	 * Who the option prices (V42).
-	 * @param mode travelers (one price, peopleType "traveler") or byType
+	 * @param mode travelers (one price, peopleType "traveler"), byType, or byVehicle (batch 6: a price per vehicle)
 	 * @param types byType: 1 to 5 of adult, senior, youth, child, infant (adult required), ages 0..99, no overlap
+	 * @param vehicles byVehicle: 1 to 10 rows, one per vehicle class, cheapest first
 	 */
-	public record OptionPeople(String mode, List<OptionPeopleType> types) {
+	public record OptionPeople(String mode, List<OptionPeopleType> types, List<VehicleRow> vehicles) {
+
+		public OptionPeople {
+			vehicles = (vehicles != null) ? vehicles : List.of();
+		}
+
+		public OptionPeople(String mode, List<OptionPeopleType> types) {
+			this(mode, types, null);
+		}
+
+	}
+
+	/**
+	 * One vehicle of a byVehicle option.
+	 * @param maxPeople left out = the class capacity; at most the class capacity
+	 * @param price per vehicle (EUR, 2 decimals)
+	 */
+	public record VehicleRow(UUID vehicleClassId, Integer maxPeople, BigDecimal price) {
 	}
 
 	public record OptionPeopleType(String code, Integer minAge, Integer maxAge) {

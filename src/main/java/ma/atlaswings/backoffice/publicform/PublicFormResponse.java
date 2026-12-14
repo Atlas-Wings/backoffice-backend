@@ -45,6 +45,8 @@ public final class PublicFormResponse {
 	 * @param accessibility accessibility and fitness, as is (null = not answered)
 	 * @param additionalInfo {html} or null (V43)
 	 * @param perkTypes the perk catalog (labels of types and items, design/perks)
+	 * @param destinations the product's destinations that are on, A to Z (batch 5)
+	 * @param bookingForm the booking form of its category (the deepest one with a form), or null (batch 5)
 	 */
 	public record Product(String ref, String name, boolean verified, Ref category, Ref subCategory, String overview,
 			String currency, BigDecimal priceFrom, List<Option> options, List<PeopleType> peopleTypes,
@@ -52,7 +54,16 @@ public final class PublicFormResponse {
 			Integer freeCancellationHours, String imageUrl, List<ProductRequest.Faq> faqs, String slug,
 			List<ma.atlaswings.backoffice.product.ProductCatalog.TrustSignalDef> trustSignals,
 			ProductRequest.Accessibility accessibility, AdditionalInfo additionalInfo,
-			List<ma.atlaswings.backoffice.product.ProductCatalog.PerkTypeDef> perkTypes) {
+			List<ma.atlaswings.backoffice.product.ProductCatalog.PerkTypeDef> perkTypes,
+			List<Destination> destinations, BookingForm bookingForm) {
+	}
+
+	/** @param key transfer, circuit or day-trip; @param name and @param description as set in Forms */
+	public record BookingForm(String key, String name, String description) {
+	}
+
+	/** @param colour a named colour or "#rrggbb" */
+	public record Destination(String name, String colour) {
 	}
 
 	public record Ref(UUID id, String name) {
@@ -68,20 +79,30 @@ public final class PublicFormResponse {
 	 * @param privacy private, shared or both (null on migrated options until the next save)
 	 * @param itinerary the stops and the STORED road route (the form never calls the router)
 	 * @param weekdays the days this option runs (mon..sun); availability already closes the others
-	 * @param people travelers or by type (V42)
+	 * @param people travelers, by type (V42) or by vehicle (batch 6)
+	 * @param scheduleMode fixed, repeating or open (batch 6: no start times, shows the windows)
+	 * @param windows open: the opening windows {from, to}; else empty
+	 * @param perkIds the product perks (extras) this option offers (batch 6)
 	 */
 	public record Option(UUID id, String name, String description, Integer durationMinutes, List<String> startTimes,
 			List<String> included, List<String> notIncluded, List<ProductRequest.OptionPrice> prices,
 			ProductRequest.OptionPickup pickup, Capacity capacity, ProductRequest.OptionGuide guide,
 			ProductRequest.OptionDropoff dropoff, String privacy, ProductRequest.OptionItinerary itinerary,
-			List<String> weekdays, OptionPeople people) {
+			List<String> weekdays, OptionPeople people, String scheduleMode, List<ProductRequest.TimeWindow> windows,
+			List<UUID> perkIds) {
 	}
 
 	/**
 	 * Who the option prices (V42). travelers: the form asks "Travelers: N" (tickets {"traveler": N});
-	 * byType: a count per type (tickets {"adult": 2, ...}).
+	 * byType: a count per type (tickets {"adult": 2, ...}); byVehicle (batch 6): "Travelers: N"
+	 * (tickets {"traveler": N}) then one vehicle whose maxPeople fits (request vehicleClassId).
+	 * @param vehicles byVehicle: cheapest first; else empty
 	 */
-	public record OptionPeople(String mode, List<OptionPeopleType> types) {
+	public record OptionPeople(String mode, List<OptionPeopleType> types, List<Vehicle> vehicles) {
+	}
+
+	/** @param price per vehicle (the product price; the day price is in availability, keyed by vehicleClassId) */
+	public record Vehicle(UUID vehicleClassId, String name, Integer maxPeople, java.math.BigDecimal price) {
 	}
 
 	/** @param countsInSeats false for infants when the form settings say infants don't count */

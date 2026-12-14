@@ -106,13 +106,16 @@ public class ProductService {
 
 	private final LabelService labels;
 
+	private final DestinationService destinations;
+
 	private final ma.atlaswings.backoffice.routing.RoutingService routing;
 
 	public ProductService(JdbcTemplate jdbc, JsonMapper json, CategoryRepository categories,
 			FormSettingsService formSettings, ProductUsage usage, ImageStorage storage, AuditLog auditLog, Clock clock,
-			@Value("${app.time-zone}") String timeZone, LabelService labels,
+			@Value("${app.time-zone}") String timeZone, LabelService labels, DestinationService destinations,
 			ma.atlaswings.backoffice.routing.RoutingService routing) {
 		this.labels = labels;
+		this.destinations = destinations;
 		this.routing = routing;
 		this.jdbc = jdbc;
 		this.json = json;
@@ -231,8 +234,10 @@ public class ProductService {
 	@Transactional
 	public ProductResponse create(UUID actorId, ProductRequest body) {
 		Tree tree = tree();
-		List<String> labelProblems = this.labels.problems((body != null) ? body.labelIds() : null, Set.of());
-		ProductRequest checked = ProductRules.check(body, tree::problem, true, labelProblems);
+		List<String> labelProblems = new ArrayList<>(
+				this.labels.problems((body != null) ? body.labelIds() : null, Set.of()));
+		labelProblems.addAll(this.destinations.problems((body != null) ? body.destinationIds() : null, Set.of()));
+		ProductRequest checked = vehicleRows(ProductRules.check(body, tree::problem, true, labelProblems));
 		if (checked.slug() != null && slugTaken(checked.slug(), null)) {
 			throw ProductRules.invalid(List.of("slug: already taken"));
 		}
@@ -265,6 +270,9 @@ public class ProductService {
 		if (body.labelIds() != null) {
 			this.labels.setForProduct(actorId, id, body.labelIds());
 		}
+		if (body.destinationIds() != null) {
+			this.destinations.setForProduct(actorId, id, body.destinationIds());
+		}
 		return get(id);
 	}
 
@@ -280,13 +288,18 @@ public class ProductService {
 		ProductRequest before = stored.product();
 		Set<UUID> currentLabels = new HashSet<>(
 				this.labels.ofProduct(id).stream().map(LabelService.LabelRef::id).toList());
-		List<String> labelProblems = this.labels.problems((body != null) ? body.labelIds() : null, currentLabels);
+		List<String> labelProblems = new ArrayList<>(
+				this.labels.problems((body != null) ? body.labelIds() : null, currentLabels));
+		Set<UUID> currentDestinations = new HashSet<>(
+				this.destinations.ofProduct(id).stream().map(DestinationService.DestinationRef::id).toList());
+		labelProblems.addAll(this.destinations.problems((body != null) ? body.destinationIds() : null,
+				currentDestinations));
 		// The product-level capacity is passed through: left out = unchanged.
 		ProductRequest given = (body != null && body.capacity() == null) ? body.withCapacity(before.capacity()) : body;
-		ProductRequest checked = ProductRules.check(given,
+		ProductRequest checked = vehicleRows(ProductRules.check(given,
 				(categoryId) -> (categoryId.equals(before.categoryId()) && tree.contains(categoryId)) ? null
 						: tree.problem(categoryId),
-				before.active(), labelProblems);
+				before.active(), labelProblems));
 		// Left out: the FAQ and the slug stay as they are.
 		if (checked.slug() != null && slugTaken(checked.slug(), id)) {
 			throw ProductRules.invalid(List.of("slug: already taken"));
@@ -322,7 +335,56 @@ public class ProductService {
 		if (body.labelIds() != null) {
 			this.labels.setForProduct(actorId, id, body.labelIds());
 		}
+		if (body.destinationIds() != null) {
+			this.destinations.setForProduct(actorId, id, body.destinationIds());
+		}
 		return get(id);
+	}
+
+	/**
+	 * byVehicle rows against the vehicle classes (batch 6): the class must exist and have a capacity.
+	 * maxPeople = the class capacity (owner, 2026-12-14: no per-option limit; a sent value is ignored, and
+	 * {@link #liveVehicles} follows later capacity changes).
+	 * @throws ApiException 400 invalid_product
+	 */
+	private ProductRequest vehicleRows(ProductRequest product) {
+		if (product.options().stream().noneMatch((o) -> o.people() != null && "byVehicle".equals(o.people().mode()))) {
+			return product;
+		}
+		Map<UUID, Integer> capacities = new HashMap<>();
+		this.jdbc.query("SELECT id, capacity FROM vehicle_classes", (rs) -> {
+			capacities.put(rs.getObject("id", UUID.class), rs.getObject("capacity", Integer.class));
+		});
+		List<String> reasons = new ArrayList<>();
+		List<Option> options = new ArrayList<>();
+		for (int i = 0; i < product.options().size(); i++) {
+			Option option = product.options().get(i);
+			if (option.people() == null || !"byVehicle".equals(option.people().mode())) {
+				options.add(option);
+				continue;
+			}
+			List<ProductRequest.VehicleRow> rows = new ArrayList<>();
+			for (int j = 0; j < option.people().vehicles().size(); j++) {
+				ProductRequest.VehicleRow row = option.people().vehicles().get(j);
+				String at = "options[" + i + "].people.vehicles[" + j + "]";
+				if (!capacities.containsKey(row.vehicleClassId())) {
+					reasons.add(at + ".vehicleClassId: unknown vehicle class");
+					continue;
+				}
+				Integer capacity = capacities.get(row.vehicleClassId());
+				if (capacity == null) {
+					reasons.add(at + ".vehicleClassId: give this vehicle class a capacity first");
+					continue;
+				}
+				rows.add(new ProductRequest.VehicleRow(row.vehicleClassId(), capacity, row.price()));
+			}
+			ProductRequest.OptionPeople people = new ProductRequest.OptionPeople("byVehicle", List.of(), rows);
+			options.add(option.withPeople(people, ProductRules.vehiclePrices(people)));
+		}
+		if (!reasons.isEmpty()) {
+			throw ProductRules.invalid(reasons);
+		}
+		return product.withOptions(options);
 	}
 
 	/**
@@ -500,8 +562,33 @@ public class ProductService {
 			.map((f) -> new ProductRequest.Faq(f.question(), f.answer()))
 			.toList();
 		String slug = this.jdbc.queryForObject("SELECT slug FROM products WHERE id = ?", String.class, id);
-		return new Stored(stored.id(), stored.product().withFaqs(faqs).withSlug(slug), stored.createdAt(),
-				stored.updatedAt(), stored.updatedBy());
+		return new Stored(stored.id(), liveVehicles(stored.product().withFaqs(faqs).withSlug(slug)),
+				stored.createdAt(), stored.updatedAt(), stored.updatedBy());
+	}
+
+	/**
+	 * byVehicle rows read with maxPeople = the CURRENT class capacity (owner, 2026-12-14): a capacity
+	 * changed later is followed by every option (null = the class has no capacity: no booking fits).
+	 */
+	private ProductRequest liveVehicles(ProductRequest product) {
+		if (product.options() == null
+				|| product.options().stream().noneMatch((o) -> o.people() != null && "byVehicle".equals(o.people().mode()))) {
+			return product;
+		}
+		Map<UUID, Integer> capacities = new HashMap<>();
+		this.jdbc.query("SELECT id, capacity FROM vehicle_classes", (rs) -> {
+			capacities.put(rs.getObject("id", UUID.class), rs.getObject("capacity", Integer.class));
+		});
+		return product.withOptions(product.options().stream().map((option) -> {
+			if (option.people() == null || !"byVehicle".equals(option.people().mode())) {
+				return option;
+			}
+			List<ProductRequest.VehicleRow> rows = option.people().vehicles().stream()
+				.map((row) -> new ProductRequest.VehicleRow(row.vehicleClassId(), capacities.get(row.vehicleClassId()),
+						row.price()))
+				.toList();
+			return option.withPeople(new ProductRequest.OptionPeople("byVehicle", List.of(), rows), option.prices());
+		}).toList());
 	}
 
 	/**
@@ -614,7 +701,8 @@ public class ProductService {
 						.toList(),
 					PickupZones.of(option.pickup()), OptionDefaults.capacity(p, option), OptionDefaults.guide(option.guide()),
 					OptionDefaults.dropoff(option.dropoff()), option.privacy(), OptionDefaults.itinerary(option.itinerary()),
-					OptionDefaults.schedule(option), OptionDefaults.people(p, option)))
+					OptionDefaults.schedule(option), OptionDefaults.people(p, option),
+					OptionDefaults.perkIds(p, option)))
 			.toList();
 		List<ImageResponse> images = this.jdbc.query("""
 				SELECT id, content_type, size_bytes, position FROM product_images WHERE product_id = ?
@@ -630,7 +718,8 @@ public class ProductService {
 				p.payment(), p.extras(), p.active(), images, options.size(), priceFrom(p), CURRENCY, requests,
 				requests == 0, stored.createdAt(), stored.updatedAt(), stored.updatedBy(), faqRows(stored.id()),
 				p.slug(), this.labels.ofProduct(stored.id()),
-				(p.accessibility() != null) ? p.accessibility() : ProductRules.NO_ACCESSIBILITY, p.additionalInfo());
+				(p.accessibility() != null) ? p.accessibility() : ProductRules.NO_ACCESSIBILITY, p.additionalInfo(),
+				this.destinations.ofProduct(stored.id()));
 	}
 
 

@@ -49,8 +49,11 @@ public class CategoryService {
 
 	private final Clock clock;
 
+	private final BookingFormService forms;
+
 	public CategoryService(CategoryRepository categories, UserRepository users, ConfigUsage usage, AuditLog auditLog,
-			Clock clock) {
+			Clock clock, BookingFormService forms) {
+		this.forms = forms;
 		this.categories = categories;
 		this.users = users;
 		this.usage = usage;
@@ -84,7 +87,7 @@ public class CategoryService {
 		List<Category> siblings = tree.children(parentId);
 		requireFreeName(siblings, name, null);
 		int order = (body.displayOrder() != null) ? displayOrder(body.displayOrder()) : last(siblings);
-		Category category = new Category(parentId, name, description(body), order, bookingFormKey(body),
+		Category category = new Category(parentId, name, description(body), order, bookingFormKey(body, null),
 				(body.active() == null) || body.active(), actor(actorId), now());
 		this.categories.saveAndFlush(category);
 		this.auditLog.record(AuditAction.CATEGORY_CREATED, actorId, TARGET, category.getId(), null, category.values());
@@ -105,7 +108,8 @@ public class CategoryService {
 		Map<String, Object> before = category.values();
 		int order = (body.displayOrder() != null) ? displayOrder(body.displayOrder()) : category.getDisplayOrder();
 		boolean active = (body.active() != null) ? body.active() : category.isActive();
-		category.update(name, description(body), order, bookingFormKey(body), active, actor(actorId), now());
+		category.update(name, description(body), order, bookingFormKey(body, category.getBookingFormKey()), active,
+				actor(actorId), now());
 		this.categories.flush();
 		if (!before.equals(category.values())) {
 			this.auditLog.record(AuditAction.CATEGORY_UPDATED, actorId, TARGET, id, before, category.values());
@@ -235,7 +239,7 @@ public class CategoryService {
 
 	/** Every category, loaded once (the table is small). */
 	private Tree tree() {
-		return new Tree(this.categories.findAllOrdered());
+		return new Tree(this.categories.findAllOrdered(), this.forms.offKeys());
 	}
 
 	private static void requireFreeName(List<Category> siblings, String name, UUID self) {
@@ -263,8 +267,20 @@ public class CategoryService {
 		return ConfigRules.optional(body.description(), "description", DESCRIPTION_MAX);
 	}
 
-	private static String bookingFormKey(CategoryRequest body) {
-		return ConfigRules.optional(body.bookingFormKey(), "bookingFormKey", BOOKING_FORM_KEY_MAX);
+	/**
+	 * Empty, or the key of an existing booking form (batch 5). A key saved before the forms table
+	 * existed may be kept as it is.
+	 * @param current the category's key now (null for a new category)
+	 */
+	private String bookingFormKey(CategoryRequest body, String current) {
+		String key = ConfigRules.optional(body.bookingFormKey(), "bookingFormKey", BOOKING_FORM_KEY_MAX);
+		if (key != null && !key.equals(current)) {
+			List<String> keys = this.forms.keys();
+			if (!keys.contains(key)) {
+				throw ConfigRules.invalid("bookingFormKey: one of " + String.join(", ", keys));
+			}
+		}
+		return key;
 	}
 
 	private static int displayOrder(int value) {
@@ -292,7 +308,11 @@ public class CategoryService {
 
 		private final List<Category> topLevel = new ArrayList<>();
 
-		Tree(List<Category> ordered) {
+		/** The keys of the booking forms that are off: their categories are not visible. */
+		private final Set<String> offForms;
+
+		Tree(List<Category> ordered, Set<String> offForms) {
+			this.offForms = offForms;
 			for (Category category : ordered) {
 				this.byId.put(category.getId(), category);
 				if (category.getParentId() == null) {
@@ -321,12 +341,13 @@ public class CategoryService {
 			return (parentId == null) ? this.topLevel : this.children.getOrDefault(parentId, List.of());
 		}
 
-		/** Active, and every ancestor active too. */
+		/** Active, its booking form (if any) on, and the same for every ancestor. */
 		boolean visible(Category category) {
 			Category current = category;
 			Set<UUID> seen = new HashSet<>();
 			while (current != null && seen.add(current.getId())) {
-				if (!current.isActive()) {
+				if (!current.isActive()
+						|| (current.getBookingFormKey() != null && this.offForms.contains(current.getBookingFormKey()))) {
 					return false;
 				}
 				current = (current.getParentId() != null) ? this.byId.get(current.getParentId()) : null;

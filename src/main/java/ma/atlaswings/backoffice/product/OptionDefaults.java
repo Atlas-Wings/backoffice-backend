@@ -31,6 +31,25 @@ public final class OptionDefaults {
 				(option.startTimes() != null) ? option.startTimes() : java.util.List.of(), java.util.List.of(), null);
 	}
 
+	/** The perks this option offers (batch 6): its perkIds; null (stored before) = every product perk. */
+	public static java.util.List<java.util.UUID> perkIds(ProductRequest product, Option option) {
+		if (option != null && option.perkIds() != null) {
+			return option.perkIds();
+		}
+		return (product.extras() != null) ? product.extras().stream().map(ProductRequest.Extra::id).toList()
+				: java.util.List.of();
+	}
+
+	/** Open hours (batch 6): no start times, the customer comes any time in a window. */
+	public static boolean open(Option option) {
+		return option != null && option.schedule() != null && "open".equals(option.schedule().mode());
+	}
+
+	/** byVehicle (batch 6): a price per vehicle. */
+	public static boolean byVehicle(ProductRequest product, Option option) {
+		return option != null && "byVehicle".equals(people(product, option).mode());
+	}
+
 	/** The option runs on this day (its schedule's weekdays). */
 	public static boolean runsOn(Option option, java.time.LocalDate date) {
 		if (option == null || option.schedule() == null || option.schedule().weekdays() == null) {
@@ -71,7 +90,8 @@ public final class OptionDefaults {
 	public static <V> java.util.Map<String, V> travelersCompat(ProductRequest product, Option option,
 			java.util.Map<String, V> counts, java.util.function.Function<Integer, V> wrap) {
 		if (option == null || counts == null || counts.isEmpty() || counts.containsKey(ProductCatalog.TRAVELER)
-				|| !"travelers".equals(people(product, option).mode())) {
+				|| (!"travelers".equals(people(product, option).mode())
+						&& !"byVehicle".equals(people(product, option).mode()))) {
 			return counts;
 		}
 		int sum = 0;
@@ -86,8 +106,11 @@ public final class OptionDefaults {
 		return java.util.Map.of(ProductCatalog.TRAVELER, wrap.apply(sum));
 	}
 
-	/** The people codes a booking of this option counts: traveler, or its types. */
+	/** The people codes a booking of this option counts: traveler (also byVehicle), or its types. */
 	public static java.util.List<String> peopleCodes(ProductRequest product, Option option) {
+		if (byVehicle(product, option)) {
+			return java.util.List.of(ProductCatalog.TRAVELER);
+		}
 		return ProductRules.priceCodes(people(product, option));
 	}
 

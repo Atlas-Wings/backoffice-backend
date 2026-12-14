@@ -28,7 +28,8 @@ public record ProductResponse(UUID id, String name, UUID categoryId, List<Catego
 		List<Extra> extras, boolean active, List<ImageResponse> images, int optionCount, BigDecimal priceFrom,
 		String currency, long requestCount, boolean canDelete, Instant createdAt, Instant updatedAt,
 		UserResponse.Inviter updatedBy, List<FaqResponse> faqs, String slug, List<LabelService.LabelRef> labels,
-		ProductRequest.Accessibility accessibility, ProductRequest.AdditionalInfo additionalInfo) {
+		ProductRequest.Accessibility accessibility, ProductRequest.AdditionalInfo additionalInfo,
+		List<DestinationService.DestinationRef> destinations) {
 
 	/** One FAQ item, in order. */
 	public record FaqResponse(UUID id, String question, String answer) {
@@ -55,7 +56,7 @@ public record ProductResponse(UUID id, String name, UUID categoryId, List<Catego
 			List<String> startTimes, List<String> included, List<String> notIncluded, List<PriceResponse> prices,
 			ProductRequest.OptionPickup pickup, Capacity capacity, ProductRequest.OptionGuide guide,
 			ProductRequest.OptionDropoff dropoff, String privacy, ProductRequest.OptionItinerary itinerary,
-			ProductRequest.OptionSchedule schedule, ProductRequest.OptionPeople people) {
+			ProductRequest.OptionSchedule schedule, ProductRequest.OptionPeople people, List<UUID> perkIds) {
 	}
 
 	/** @param discountPercent null, or round((1 - price / oldPrice) x 100) */

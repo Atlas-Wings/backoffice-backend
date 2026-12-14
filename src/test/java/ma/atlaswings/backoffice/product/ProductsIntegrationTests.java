@@ -105,20 +105,27 @@ class ProductsIntegrationTests extends IntegrationTestBase {
 		assertThat(names(list)).containsExactly("Comfort", "Luxury");
 
 		JsonNode van = created(client.post("/api/config/vehicle-classes",
-				"{\"name\":\" Van \",\"description\":\"Up to 16 people\"}"));
+				"{\"name\":\" Van \",\"description\":\"Up to 16 people\",\"capacity\":16}"));
 		assertThat(van.get("name").asString()).isEqualTo("Van");
+		assertThat(van.get("capacity").asInt()).isEqualTo(16);
 		assertThat(van.get("displayOrder").asInt()).isEqualTo(3);
 		assertThat(van.get("active").asBoolean()).isTrue();
 		assertThat(van.get("updatedBy").get("id").asString()).isEqualTo(owner.getId().toString());
 		String vanId = van.get("id").asString();
 
-		assertError(client.post("/api/config/vehicle-classes", "{\"name\":\"comfort\"}"), 409,
+		assertError(client.post("/api/config/vehicle-classes", "{\"name\":\"comfort\",\"capacity\":4}"), 409,
 				"vehicle_class_name_taken");
 		assertError(client.post("/api/config/vehicle-classes", "{\"name\":\"V\"}"), 400, "validation_error");
 		assertError(client.put("/api/config/vehicle-classes/" + vanId, "{\"name\":\"Luxury\"}"), 409,
 				"vehicle_class_name_taken");
-		assertThat(ok(client.put("/api/config/vehicle-classes/" + vanId, "{\"name\":\"Minivan\"}")).get("description")
-			.isNull()).isTrue();
+		JsonNode minivan = ok(client.put("/api/config/vehicle-classes/" + vanId, "{\"name\":\"Minivan\"}"));
+		assertThat(minivan.get("description").isNull()).isTrue();
+		// Capacity (batch 6): required on create; left out on edit = unchanged.
+		assertThat(minivan.get("capacity").asInt()).isEqualTo(16);
+		assertThat(client.post("/api/config/vehicle-classes", "{\"name\":\"Bus\"}").body())
+			.contains("capacity: 1 to 60");
+		assertThat(client.put("/api/config/vehicle-classes/" + vanId, "{\"name\":\"Minivan\",\"capacity\":61}")
+			.body()).contains("capacity: 1 to 60");
 		assertThat(names(ok(client.put("/api/config/vehicle-classes/order",
 				"{\"ids\":[\"" + vanId + "\",\"" + this.comfort + "\",\"" + this.luxury + "\"]}"))))
 			.containsExactly("Minivan", "Comfort", "Luxury");

@@ -46,6 +46,17 @@ public final class BookingPricing {
 	}
 
 	/**
+	 * byVehicle (batch 6): one line, the vehicle price at the day price, counted once (not per person).
+	 * code "traveler", label "Travelers (Van)", count = the people.
+	 */
+	static List<PeopleLine> vehicle(ma.atlaswings.backoffice.product.ProductRequest.VehicleRow row, String name,
+			int people, UnaryOperator<BigDecimal> dayPrice) {
+		BigDecimal base = ((row.price() != null) ? row.price() : BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP);
+		BigDecimal unit = dayPrice.apply(base).setScale(2, RoundingMode.HALF_UP);
+		return List.of(new PeopleLine(ProductCatalog.TRAVELER, "Travelers (" + name + ")", people, base, unit, unit));
+	}
+
+	/**
 	 * The chosen extras. Per group: price × quantity (a guide is always per group); per person:
 	 * price × people; a meal per person: the price of each type × its people.
 	 */

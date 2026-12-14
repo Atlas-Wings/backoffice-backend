@@ -75,7 +75,7 @@ class PermissionsIntegrationTests extends IntegrationTestBase {
 			keys.add(matcher.group(1));
 		}
 		assertThat(keys).containsExactlyElementsOf(PermissionCatalog.MANAGER_DEFAULTS);
-		assertThat(PermissionCatalog.KEYS).hasSize(47).doesNotHaveDuplicates();
+		assertThat(PermissionCatalog.KEYS).hasSize(51).doesNotHaveDuplicates();
 		assertThat(PermissionCatalog.MANAGER_DEFAULTS).hasSize(16);
 	}
 
@@ -85,7 +85,7 @@ class PermissionsIntegrationTests extends IntegrationTestBase {
 		User manager = user("manager@example.com", Role.MANAGER);
 		Client owner = loggedIn("owner@example.com");
 		JsonNode catalogue = ok(owner.get("/api/permissions/catalogue"));
-		assertThat(catalogue.get("total").asInt()).isEqualTo(47);
+		assertThat(catalogue.get("total").asInt()).isEqualTo(51);
 		List<String> groups = new ArrayList<>();
 		catalogue.get("groups").forEach((g) -> groups.add(g.get("label").asString()));
 		assertThat(groups).containsExactly("Overview", "Workspace", "Products", "Management", "Configuration");
@@ -165,7 +165,7 @@ class PermissionsIntegrationTests extends IntegrationTestBase {
 				"/api/config/form-settings")) {
 			assertThat(owner.get(path).statusCode()).as(path).isEqualTo(200);
 		}
-		assertThat(ok(owner.get("/api/auth/me")).get("permissions")).hasSize(47);
+		assertThat(ok(owner.get("/api/auth/me")).get("permissions")).hasSize(51);
 	}
 
 	@Test

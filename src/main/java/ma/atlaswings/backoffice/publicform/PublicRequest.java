@@ -23,7 +23,17 @@ import java.util.Map;
 public record PublicRequest(String productRef, String productName, String brandId, Map<String, Object> channel,
 		String optionId, String date, String time, Map<String, Object> tickets, List<Extra> extras,
 		String pickupAddress, String fullName, Phone phone, String email, Messaging messaging, String language,
-		Map<String, Object> browser, String website, String startedAt, Pickup pickup, Boolean guide) {
+		Map<String, Object> browser, String website, String startedAt, Pickup pickup, Boolean guide,
+		String vehicleClassId) {
+
+	/** Without a vehicle (options not priced by vehicle). */
+	public PublicRequest(String productRef, String productName, String brandId, Map<String, Object> channel,
+			String optionId, String date, String time, Map<String, Object> tickets, List<Extra> extras,
+			String pickupAddress, String fullName, Phone phone, String email, Messaging messaging, String language,
+			Map<String, Object> browser, String website, String startedAt, Pickup pickup, Boolean guide) {
+		this(productRef, productName, brandId, channel, optionId, date, time, tickets, extras, pickupAddress, fullName,
+				phone, email, messaging, language, browser, website, startedAt, pickup, guide, null);
+	}
 
 	/**
 	 * The pickup point.

@@ -98,6 +98,12 @@ final class ProductRules {
 
 	static final int WINDOWS_MAX = 6;
 
+	/** byVehicle rows per option (batch 6). */
+	static final int VEHICLE_ROWS_MAX = 10;
+
+	/** A vehicle class capacity, and a row's maxPeople (batch 6). */
+	public static final int VEHICLE_CAPACITY_MAX = 60;
+
 	static final List<Integer> EVERY_MINUTES = List.of(15, 30, 45, 60);
 
 	static final int TIMES_PER_DAY_MAX = 96;
@@ -213,6 +219,7 @@ final class ProductRules {
 				: options.stream().map(Option::capacity).filter(java.util.Objects::nonNull).findFirst().orElse(null);
 		Payment payment = payment(body.payment(), reasons);
 		List<Extra> extras = extras(body.extras(), enabled, reasons);
+		options = optionPerks(options, extras);
 		List<ProductRequest.Faq> faqs = faqs(body.faqs(), reasons);
 		String slug = slug(body.slug(), reasons);
 		// Left out: null here (the service keeps it on edit, or sets "not answered" on create).
@@ -225,7 +232,7 @@ final class ProductRules {
 		return new ProductRequest(name, body.categoryId(), overview, description, highlights, included,
 				notIncluded, needToKnow, trustSignals, peopleTypes, options, cancellation, pickup, capacity, payment,
 				extras, (body.active() != null) ? body.active() : active, faqs, slug, null, accessibility,
-				additionalInfo);
+				additionalInfo, null);
 	}
 
 	/** Cleaned and checked (format, reserved); null or empty = null (made or kept by the service). */
@@ -444,14 +451,44 @@ final class ProductRules {
 					duration(option.durationMinutes(), at + ".durationMinutes", reasons), startTimes(schedule),
 					items(option.included(), at + ".included", LIST_MAX, reasons),
 					items(option.notIncluded(), at + ".notIncluded", LIST_MAX, reasons),
-					prices(option.prices(), at + ".prices", priceCodes(people), reasons), pickup,
+					"byVehicle".equals(people.mode()) ? vehiclePrices(people)
+							: prices(option.prices(), at + ".prices", priceCodes(people), reasons), pickup,
 					optionCapacity(option.capacity(), productCapacity, at + ".capacity", reasons),
 					guide(option.guide(), at + ".guide", reasons),
 					dropoff(option.dropoff(), pickup, at + ".dropoff", reasons),
 					privacy(option.privacy(), at + ".privacy", reasons),
-					itinerary(option.itinerary(), at + ".itinerary", reasons), schedule, people));
+					itinerary(option.itinerary(), at + ".itinerary", reasons), schedule, people, option.perkIds()));
 		}
 		return clean;
+	}
+
+	/**
+	 * The perks of each option (batch 6): ids of the product's perks, in the product's order. Left out =
+	 * every perk (options saved before batch 6, old clients); ids that are not a perk of the product are
+	 * dropped (a perk removed from the product leaves every option).
+	 */
+	static List<Option> optionPerks(List<Option> options, List<Extra> extras) {
+		List<UUID> all = extras.stream().map(Extra::id).toList();
+		return options.stream().map((option) -> {
+			if (option.perkIds() == null) {
+				return option.withPerkIds(all);
+			}
+			Set<UUID> given = new HashSet<>(option.perkIds());
+			return option.withPerkIds(all.stream().filter(given::contains).toList());
+		}).toList();
+	}
+
+	/** byVehicle (batch 6): the prices are the rows, peopleType = the vehicle class id, cheapest first. */
+	static List<OptionPrice> vehiclePrices(ProductRequest.OptionPeople people) {
+		List<OptionPrice> prices = new ArrayList<>();
+		for (ProductRequest.VehicleRow row : (people.vehicles() != null) ? people.vehicles()
+				: List.<ProductRequest.VehicleRow>of()) {
+			if (row.vehicleClassId() != null && row.price() != null) {
+				prices.add(new OptionPrice(row.vehicleClassId().toString(), row.price(), null));
+			}
+		}
+		prices.sort(Comparator.comparing(OptionPrice::price));
+		return prices;
 	}
 
 	// ---------------------------------------------------------------- schedule (V41)
@@ -487,8 +524,9 @@ final class ProductRules {
 			return new ProductRequest.OptionSchedule(days, "fixed", startTimes(value.times(), path + ".times", reasons),
 					List.of(), null);
 		}
-		if (!"repeating".equals(value.mode())) {
-			reasons.add(path + ".mode: fixed or repeating");
+		boolean open = "open".equals(value.mode());
+		if (!"repeating".equals(value.mode()) && !open) {
+			reasons.add(path + ".mode: fixed, repeating or open");
 			return new ProductRequest.OptionSchedule(days, "fixed", List.of(), List.of(), null);
 		}
 		List<ProductRequest.TimeWindow> windows = new ArrayList<>();
@@ -519,6 +557,10 @@ final class ProductRules {
 				}
 			}
 		}
+		if (open) {
+			// Open hours (batch 6): the windows only, no start times.
+			return new ProductRequest.OptionSchedule(days, "open", List.of(), windows, null);
+		}
 		Integer every = value.everyMinutes();
 		if (every == null || !EVERY_MINUTES.contains(every)) {
 			reasons.add(path + ".everyMinutes: 15, 30, 45 or 60");
@@ -532,9 +574,12 @@ final class ProductRules {
 		return clean;
 	}
 
-	/** The start times a schedule makes: fixed = its times; repeating = from, from + every, ... up to to. */
+	/**
+	 * The start times a schedule makes: fixed = its times; repeating = from, from + every, ... up to to;
+	 * open = none (the customer comes any time in a window).
+	 */
 	static List<String> generated(ProductRequest.OptionSchedule schedule) {
-		if (schedule == null) {
+		if (schedule == null || "open".equals(schedule.mode())) {
 			return List.of();
 		}
 		if (!"repeating".equals(schedule.mode())) {
@@ -585,8 +630,11 @@ final class ProductRules {
 		if ("travelers".equals(value.mode())) {
 			return new ProductRequest.OptionPeople("travelers", List.of());
 		}
+		if ("byVehicle".equals(value.mode())) {
+			return byVehicle(value.vehicles(), path, reasons);
+		}
 		if (!"byType".equals(value.mode())) {
-			reasons.add(path + ".mode: travelers or byType");
+			reasons.add(path + ".mode: travelers, byType or byVehicle");
 			return new ProductRequest.OptionPeople("travelers", List.of());
 		}
 		List<ProductRequest.OptionPeopleType> types = new ArrayList<>();
@@ -629,8 +677,40 @@ final class ProductRules {
 		return new ProductRequest.OptionPeople("byType", types);
 	}
 
-	/** The price codes an option needs: traveler, or one per type. */
+	/**
+	 * byVehicle rows (batch 6): 1 to 10, one per vehicle class, a price. maxPeople is not the option's
+	 * (owner, 2026-12-14): it is always the class capacity, filled by ProductService (a sent value is ignored).
+	 */
+	static ProductRequest.OptionPeople byVehicle(List<ProductRequest.VehicleRow> values, String path,
+			List<String> reasons) {
+		List<ProductRequest.VehicleRow> rows = new ArrayList<>();
+		if (values == null || values.isEmpty() || values.size() > VEHICLE_ROWS_MAX) {
+			reasons.add(path + ".vehicles: 1 to " + VEHICLE_ROWS_MAX + " vehicles");
+			return new ProductRequest.OptionPeople("byVehicle", List.of(), rows);
+		}
+		Set<UUID> seen = new HashSet<>();
+		for (int i = 0; i < values.size(); i++) {
+			ProductRequest.VehicleRow row = values.get(i);
+			String at = path + ".vehicles[" + i + "]";
+			if (row == null || row.vehicleClassId() == null) {
+				reasons.add(at + ".vehicleClassId: required");
+				continue;
+			}
+			if (!seen.add(row.vehicleClassId())) {
+				reasons.add(at + ".vehicleClassId: already in the list");
+				continue;
+			}
+			BigDecimal price = money(row.price(), at + ".price", reasons);
+			rows.add(new ProductRequest.VehicleRow(row.vehicleClassId(), null, price));
+		}
+		return new ProductRequest.OptionPeople("byVehicle", List.of(), rows);
+	}
+
+	/** The price codes an option needs: traveler, or one per type (byVehicle: none, its rows are the prices). */
 	static List<String> priceCodes(ProductRequest.OptionPeople people) {
+		if ("byVehicle".equals(people.mode())) {
+			return List.of();
+		}
 		return "travelers".equals(people.mode()) ? List.of(ProductCatalog.TRAVELER)
 				: people.types().stream().map(ProductRequest.OptionPeopleType::code).toList();
 	}

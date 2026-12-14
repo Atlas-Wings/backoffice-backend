@@ -41,14 +41,19 @@ import tools.jackson.databind.json.JsonMapper;
  * {@code accent} does not have to be in it). Later in v4: templates violet-bloom, sunset-horizon,
  * nature, mocha-mousse and solar-dusk removed (saved ones load as atlas). Later in v4:
  * {@code subMenuOpenOnHover} (sub-menus open on hover, default off), optional like {@code menuOpenOnHover}.
+ * Later in v4 (batch 5): {@code navCountModules}, the sidebar count switch per module
+ * ({@link #NAV_COUNT_MODULES} to true/false, a missing module = true; unknown ids refused; optional on PUT:
+ * missing keeps the saved map). Always returned with every known module.
  */
 public record AppearancePreferences(int version, String theme, String template, String accent, String shape,
 		String sidebar, String font, String textSize, String iconSet, String iconStyle, String density,
 		boolean reduceMotion, boolean activeMarker, boolean menuOpenOnHover, boolean stickyHeaders,
-		boolean showTooltips, boolean showNavCounts, boolean subMenuOpenOnHover, List<String> customAccents) {
+		boolean showTooltips, boolean showNavCounts, boolean subMenuOpenOnHover, Map<String, Boolean> navCountModules,
+		List<String> customAccents) {
 
 	public AppearancePreferences {
 		customAccents = (customAccents != null) ? List.copyOf(customAccents) : List.of();
+		navCountModules = navCounts(navCountModules);
 	}
 
 	public static final int CURRENT_VERSION = 4;
@@ -80,6 +85,11 @@ public record AppearancePreferences(int version, String theme, String template, 
 	static final String CUSTOM_ACCENTS = "customAccents";
 
 	static final int MAX_CUSTOM_ACCENTS = 8;
+
+	/** The sidebar entries that can show a count (batch 5), in sidebar order. Add new ones here. */
+	public static final List<String> NAV_COUNT_MODULES = List.of("bookings", "action-log");
+
+	static final String NAV_COUNT_MODULES_KEY = "navCountModules";
 
 	private static final Pattern HEX = Pattern.compile("^#?([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$");
 
@@ -128,6 +138,7 @@ public record AppearancePreferences(int version, String theme, String template, 
 		Map<String, String> values = new LinkedHashMap<>();
 		Map<String, Boolean> flags = new LinkedHashMap<>();
 		List<String> custom = new ArrayList<>();
+		Map<String, Boolean> navCounts = new LinkedHashMap<>();
 		try {
 			JsonNode stored = (json != null) ? JSON.readTree(json) : null;
 			if (stored != null && stored.isObject()) {
@@ -154,6 +165,16 @@ public record AppearancePreferences(int version, String theme, String template, 
 						flags.put(key, value.booleanValue());
 					}
 				}
+				// Old rows have none: every module on. Unknown ids and non-booleans are skipped.
+				JsonNode counts = stored.get(NAV_COUNT_MODULES_KEY);
+				if (counts != null && counts.isObject()) {
+					for (String module : NAV_COUNT_MODULES) {
+						JsonNode value = counts.get(module);
+						if (value != null && value.isBoolean()) {
+							navCounts.put(module, value.booleanValue());
+						}
+					}
+				}
 				// Old rows have none: []. Bad items are skipped, repeats removed, at most 8 kept.
 				JsonNode list = stored.get(CUSTOM_ACCENTS);
 				if (list != null && list.isArray()) {
@@ -170,8 +191,9 @@ public record AppearancePreferences(int version, String theme, String template, 
 		catch (JacksonException ex) {
 			// Bad JSON in the column: use the defaults.
 			custom.clear();
+			navCounts.clear();
 		}
-		return fromValues(values, flags, custom);
+		return fromValues(values, flags, custom).withNavCountModules(navCounts);
 	}
 
 	/**
@@ -187,7 +209,7 @@ public record AppearancePreferences(int version, String theme, String template, 
 		List<String> reasons = new ArrayList<>();
 		for (String key : body.propertyNames()) {
 			if (!CHOICES.containsKey(key) && !SWITCHES.containsKey(key) && !VERSION.equals(key)
-					&& !CUSTOM_ACCENTS.equals(key)) {
+					&& !CUSTOM_ACCENTS.equals(key) && !NAV_COUNT_MODULES_KEY.equals(key)) {
 				reasons.add(key + ": unknown setting");
 			}
 		}
@@ -233,10 +255,59 @@ public record AppearancePreferences(int version, String theme, String template, 
 			}
 		}
 		List<String> custom = customAccents(body.get(CUSTOM_ACCENTS), current, reasons);
+		Map<String, Boolean> navCounts = navCountModules(body.get(NAV_COUNT_MODULES_KEY), current, reasons);
 		if (!reasons.isEmpty()) {
 			throw invalid(reasons);
 		}
-		return fromValues(values, flags, custom);
+		return fromValues(values, flags, custom).withNavCountModules(navCounts);
+	}
+
+	/**
+	 * The count switches of a PUT: missing = the saved map; else an object of known module ids to
+	 * true/false (a module left out = true).
+	 */
+	private static Map<String, Boolean> navCountModules(JsonNode map, AppearancePreferences current,
+			List<String> reasons) {
+		if (map == null) {
+			return current.navCountModules();
+		}
+		if (!map.isObject()) {
+			reasons.add(NAV_COUNT_MODULES_KEY + ": must be an object like {\"bookings\": true}");
+			return Map.of();
+		}
+		Map<String, Boolean> given = new LinkedHashMap<>();
+		for (String key : map.propertyNames()) {
+			JsonNode value = map.get(key);
+			if (!NAV_COUNT_MODULES.contains(key)) {
+				reasons.add(NAV_COUNT_MODULES_KEY + "." + key + ": unknown module (one of "
+						+ String.join(", ", NAV_COUNT_MODULES) + ")");
+			}
+			else if (!value.isBoolean()) {
+				reasons.add(NAV_COUNT_MODULES_KEY + "." + key + ": must be true or false");
+			}
+			else {
+				given.put(key, value.booleanValue());
+			}
+		}
+		return given;
+	}
+
+	/** Every known module, in order: the given value, else true. */
+	private static Map<String, Boolean> navCounts(Map<String, Boolean> given) {
+		Map<String, Boolean> all = new LinkedHashMap<>();
+		for (String module : NAV_COUNT_MODULES) {
+			Boolean value = (given != null) ? given.get(module) : null;
+			all.put(module, (value != null) ? value : true);
+		}
+		return Collections.unmodifiableMap(all);
+	}
+
+	/** The same settings with these count switches. */
+	AppearancePreferences withNavCountModules(Map<String, Boolean> value) {
+		return new AppearancePreferences(this.version, this.theme, this.template, this.accent, this.shape,
+				this.sidebar, this.font, this.textSize, this.iconSet, this.iconStyle, this.density, this.reduceMotion,
+				this.activeMarker, this.menuOpenOnHover, this.stickyHeaders, this.showTooltips, this.showNavCounts,
+				this.subMenuOpenOnHover, value, this.customAccents);
 	}
 
 	/**
@@ -304,7 +375,7 @@ public record AppearancePreferences(int version, String theme, String template, 
 				value(values, "textSize"), value(values, "iconSet"), value(values, "iconStyle"),
 				value(values, "density"), flag(flags, "reduceMotion"), flag(flags, "activeMarker"),
 				flag(flags, "menuOpenOnHover"), flag(flags, "stickyHeaders"), flag(flags, "showTooltips"),
-				flag(flags, "showNavCounts"), flag(flags, "subMenuOpenOnHover"), customAccents);
+				flag(flags, "showNavCounts"), flag(flags, "subMenuOpenOnHover"), null, customAccents);
 	}
 
 	private static String value(Map<String, String> values, String key) {

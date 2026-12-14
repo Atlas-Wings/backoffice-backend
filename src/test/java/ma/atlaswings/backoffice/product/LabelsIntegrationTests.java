@@ -151,6 +151,24 @@ class LabelsIntegrationTests extends IntegrationTestBase {
 	}
 
 	@Test
+	void aLabelCanHaveACustomHexColour() throws Exception {
+		user("owner@example.com", Role.OWNER);
+		Client owner = loggedIn("owner@example.com");
+		JsonNode custom = created(owner.post("/api/labels", "{\"name\":\"Eco\",\"colour\":\" #B4461F \"}"));
+		assertThat(custom.get("colour").asString()).isEqualTo("#b4461f");
+		String id = custom.get("id").asString();
+		assertThat(ok(owner.patch("/api/labels/" + id, "{\"colour\":\"0a7\"}")).get("colour").asString())
+			.isEqualTo("#00aa77");
+		assertThat(ok(owner.patch("/api/labels/" + id, "{\"colour\":\"pink\"}")).get("colour").asString())
+			.isEqualTo("pink");
+		for (String bad : new String[] { "#12345", "#gggggg", "rgb(1,2,3)", "" }) {
+			HttpResponse<String> response = owner.patch("/api/labels/" + id, "{\"colour\":\"" + bad + "\"}");
+			assertError(response, 400, "invalid_label");
+			assertThat(response.body()).contains("or a hex colour like #b4461f");
+		}
+	}
+
+	@Test
 	void managersNeedTheLabelKeysButProductViewersCanRead() throws Exception {
 		user("owner@example.com", Role.OWNER);
 		User manager = user("manager@example.com", Role.MANAGER);

@@ -71,6 +71,8 @@ public enum AuditAction {
 	CHANNEL_ACTIVATED(AuditCategory.CONFIG),
 	CHANNEL_DEACTIVATED(AuditCategory.CONFIG),
 	FORM_SETTINGS_CHANGED(AuditCategory.CONFIG),
+	/** A booking form type edited (target BOOKING_FORM, id = its key; batch 5). */
+	BOOKING_FORM_UPDATED(AuditCategory.CONFIG),
 	// Legal pages (target LEGAL_PAGE): title, slug, brand, active; contentChanged on edits.
 	LEGAL_PAGE_CREATED(AuditCategory.CONFIG),
 	LEGAL_PAGE_UPDATED(AuditCategory.CONFIG),
@@ -110,6 +112,14 @@ public enum AuditAction {
 	LABEL_ACTIVATED(AuditCategory.PRODUCTS),
 	LABEL_DEACTIVATED(AuditCategory.PRODUCTS),
 	LABEL_DELETED(AuditCategory.PRODUCTS),
+	/** A product's destinations changed: new = {added: [names], removed: [names]}. */
+	PRODUCT_DESTINATIONS_CHANGED(AuditCategory.PRODUCTS),
+	// Destinations (target DESTINATION, batch 5).
+	DESTINATION_CREATED(AuditCategory.PRODUCTS),
+	DESTINATION_UPDATED(AuditCategory.PRODUCTS),
+	DESTINATION_ACTIVATED(AuditCategory.PRODUCTS),
+	DESTINATION_DEACTIVATED(AuditCategory.PRODUCTS),
+	DESTINATION_DELETED(AuditCategory.PRODUCTS),
 	PRODUCT_IMAGE_ADDED(AuditCategory.PRODUCTS),
 	PRODUCT_IMAGE_REMOVED(AuditCategory.PRODUCTS),
 	PRODUCT_IMAGES_REORDERED(AuditCategory.PRODUCTS),

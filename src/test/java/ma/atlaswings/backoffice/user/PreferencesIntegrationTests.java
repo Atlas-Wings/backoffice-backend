@@ -14,13 +14,15 @@ class PreferencesIntegrationTests extends IntegrationTestBase {
 			{"version":4,"theme":"system","template":"atlas","accent":"auto","shape":"rounded","sidebar":"inset",\
 			"font":"geist","textSize":"md","iconSet":"iconsax","iconStyle":"bulk","density":"comfortable",\
 			"reduceMotion":false,"activeMarker":false,"menuOpenOnHover":false,"stickyHeaders":true,"showTooltips":true,\
-			"showNavCounts":true,"subMenuOpenOnHover":false,"customAccents":[]}""";
+			"showNavCounts":true,"subMenuOpenOnHover":false,\
+			"navCountModules":{"bookings":true,"action-log":true},"customAccents":[]}""";
 
 	private static final String CUSTOM = """
 			{"version":4,"theme":"dark","template":"ocean-breeze","accent":"#b4461f","shape":"pill","sidebar":"lined",\
 			"font":"dm-sans","textSize":"lg","iconSet":"iconsax","iconStyle":"bulk","density":"compact",\
 			"reduceMotion":true,"activeMarker":true,"menuOpenOnHover":true,"stickyHeaders":false,"showTooltips":false,\
-			"showNavCounts":false,"subMenuOpenOnHover":true,"customAccents":["#b4461f"]}""";
+			"showNavCounts":false,"subMenuOpenOnHover":true,\
+			"navCountModules":{"bookings":false,"action-log":true},"customAccents":["#b4461f"]}""";
 
 	@Test
 	void newUserGetsTheDefaults() throws Exception {
@@ -157,7 +159,8 @@ class PreferencesIntegrationTests extends IntegrationTestBase {
 				{"version":4,"theme":"dark","template":"atlas","accent":"auto","shape":"soft","sidebar":"floating",\
 				"font":"geist","textSize":"lg","iconSet":"iconsax","iconStyle":"bulk","density":"compact",\
 				"reduceMotion":true,"activeMarker":false,"menuOpenOnHover":false,"stickyHeaders":true,\
-				"showTooltips":true,"showNavCounts":true,"subMenuOpenOnHover":false,"customAccents":[]}""");
+				"showTooltips":true,"showNavCounts":true,"subMenuOpenOnHover":false,\
+				"navCountModules":{"bookings":true,"action-log":true},"customAccents":[]}""");
 	}
 
 	@Test
@@ -201,7 +204,9 @@ class PreferencesIntegrationTests extends IntegrationTestBase {
 
 		assertThat(saved.statusCode()).isEqualTo(200);
 		assertThat(saved.body()).endsWith("\"menuOpenOnHover\":false,\"stickyHeaders\":true,\"showTooltips\":true,"
-				+ "\"showNavCounts\":false,\"subMenuOpenOnHover\":true,\"customAccents\":[\"#b4461f\"]}");
+				+ "\"showNavCounts\":false,\"subMenuOpenOnHover\":true,"
+				+ "\"navCountModules\":{\"bookings\":false,\"action-log\":true},"
+				+ "\"customAccents\":[\"#b4461f\"]}");
 	}
 
 	@Test
@@ -403,6 +408,40 @@ class PreferencesIntegrationTests extends IntegrationTestBase {
 		assertBadRequest(client, CUSTOM.replace("\"subMenuOpenOnHover\":true", "\"subMenuOpenOnHover\":1"),
 				"subMenuOpenOnHover: must be true or false");
 	}
+
+	@Test
+	void navCountModulesAreOnByDefaultAndOptionalOnSave() throws Exception {
+		User owner = user("owner@example.com", Role.OWNER);
+		// Saved before the map existed: every module on.
+		this.jdbc.update("UPDATE users SET preferences = ?::jsonb WHERE id = ?",
+				CUSTOM.replace(NAV_OFF, ""), owner.getId());
+		Client client = loggedIn("owner@example.com");
+		assertThat(client.get("/api/me/preferences").body()).contains(NAV_ALL);
+
+		// Saved, then a save that leaves it out keeps it.
+		assertThat(client.put("/api/me/preferences", CUSTOM).body()).contains(NAV_OFF);
+		HttpResponse<String> saved = client.put("/api/me/preferences",
+				CUSTOM.replace("\"theme\":\"dark\"", "\"theme\":\"light\"").replace(NAV_OFF, ""));
+		assertThat(saved.statusCode()).isEqualTo(200);
+		assertThat(saved.body()).contains("\"theme\":\"light\"").contains(NAV_OFF);
+		assertThat(client.get("/api/auth/me").body()).contains(NAV_OFF);
+
+		// A module left out of the map = on.
+		assertThat(client.put("/api/me/preferences",
+				CUSTOM.replace(NAV_OFF, "\"navCountModules\":{\"action-log\":false},")).body())
+			.contains("\"navCountModules\":{\"bookings\":true,\"action-log\":false}");
+
+		assertBadRequest(client, CUSTOM.replace(NAV_OFF, "\"navCountModules\":{\"fleet\":true},"),
+				"navCountModules.fleet: unknown module (one of bookings, action-log)");
+		assertBadRequest(client, CUSTOM.replace(NAV_OFF, "\"navCountModules\":{\"bookings\":\"no\"},"),
+				"navCountModules.bookings: must be true or false");
+		assertBadRequest(client, CUSTOM.replace(NAV_OFF, "\"navCountModules\":true,"),
+				"navCountModules: must be an object");
+	}
+
+	private static final String NAV_ALL = "\"navCountModules\":{\"bookings\":true,\"action-log\":true},";
+
+	private static final String NAV_OFF = "\"navCountModules\":{\"bookings\":false,\"action-log\":true},";
 
 	private void assertBadRequest(Client client, String body, String reason) throws Exception {
 		HttpResponse<String> response = client.put("/api/me/preferences", body);

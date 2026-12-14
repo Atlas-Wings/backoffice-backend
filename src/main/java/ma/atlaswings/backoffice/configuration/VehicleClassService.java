@@ -33,8 +33,11 @@ public class VehicleClassService {
 
 	static final int DESCRIPTION_MAX = 200;
 
+	/** Max passengers of a class (batch 6); a by-vehicle row's maxPeople is at most it. */
+	static final int CAPACITY_MAX = 60;
+
 	private static final String SELECT = """
-			SELECT v.id, v.name, v.description, v.display_order, v.active, v.created_at, v.updated_at,
+			SELECT v.id, v.name, v.description, v.display_order, v.active, v.capacity, v.created_at, v.updated_at,
 			       u.id AS by_id, u.display_name AS by_name
 			FROM vehicle_classes v LEFT JOIN users u ON u.id = v.updated_by""";
 
@@ -97,7 +100,7 @@ public class VehicleClassService {
 			.images(classes.stream().map(VehicleClassResponse::id).toList());
 		return classes.stream()
 			.map((c) -> new VehicleClassResponse(c.id(), c.name(), c.description(), c.displayOrder(), c.active(),
-					c.createdAt(), c.updatedAt(), c.updatedBy(), found.getOrDefault(c.id(), List.of())))
+					c.capacity(), c.createdAt(), c.updatedAt(), c.updatedBy(), found.getOrDefault(c.id(), List.of())))
 			.toList();
 	}
 
@@ -110,6 +113,7 @@ public class VehicleClassService {
 	public VehicleClassResponse create(UUID actorId, VehicleClassRequest body) {
 		String name = name(body);
 		String description = description(body);
+		Integer capacity = capacity(body, true);
 		requireFreeName(name, null);
 		UUID id = UUID.randomUUID();
 		Integer last = this.jdbc.queryForObject("SELECT coalesce(max(display_order), 0) FROM vehicle_classes",
@@ -117,16 +121,16 @@ public class VehicleClassService {
 		boolean active = (body.active() == null) || body.active();
 		Instant now = this.clock.instant();
 		this.jdbc.update("""
-				INSERT INTO vehicle_classes (id, name, description, display_order, active, created_at, updated_at,
-				                             updated_by)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?)""", id, name, description, last + 1, active, Timestamp.from(now),
-				Timestamp.from(now), actorId);
+				INSERT INTO vehicle_classes (id, name, description, display_order, active, capacity, created_at,
+				                             updated_at, updated_by)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""", id, name, description, last + 1, active, capacity,
+				Timestamp.from(now), Timestamp.from(now), actorId);
 		VehicleClassResponse created = get(id);
 		this.auditLog.record(AuditAction.VEHICLE_CLASS_CREATED, actorId, TARGET, id, null, values(created));
 		return created;
 	}
 
-	/** Name and description; active left out = unchanged. @throws ApiException 404, 400, 409 */
+	/** Name and description; active and capacity left out = unchanged. @throws ApiException 404, 400, 409 */
 	@Transactional
 	public VehicleClassResponse update(UUID actorId, UUID id, VehicleClassRequest body) {
 		VehicleClassResponse before = get(id);
@@ -134,12 +138,16 @@ public class VehicleClassService {
 		String description = description(body);
 		requireFreeName(name, id);
 		boolean active = (body.active() != null) ? body.active() : before.active();
+		Integer given = capacity(body, false);
+		Integer capacity = (given != null) ? given : before.capacity();
 		VehicleClassResponse probe = new VehicleClassResponse(id, name, description, before.displayOrder(), active,
-				null, null, null, List.of());
+				capacity, null, null, null, List.of());
 		if (!values(before).equals(values(probe))) {
 			this.jdbc.update("""
-					UPDATE vehicle_classes SET name = ?, description = ?, active = ?, updated_at = ?, updated_by = ?
-					WHERE id = ?""", name, description, active, Timestamp.from(this.clock.instant()), actorId, id);
+					UPDATE vehicle_classes SET name = ?, description = ?, active = ?, capacity = ?, updated_at = ?,
+					       updated_by = ?
+					WHERE id = ?""", name, description, active, capacity, Timestamp.from(this.clock.instant()), actorId,
+					id);
 			this.auditLog.record(AuditAction.VEHICLE_CLASS_UPDATED, actorId, TARGET, id, values(before),
 					values(probe));
 		}
@@ -192,6 +200,18 @@ public class VehicleClassService {
 				ConfigRules.NAME_MAX);
 	}
 
+	/** Max passengers, 1 to 60 (batch 6): required on create; on edit left out = unchanged. */
+	private static Integer capacity(VehicleClassRequest body, boolean required) {
+		Integer value = body.capacity();
+		if (value == null && !required) {
+			return null;
+		}
+		if (value == null || value < 1 || value > CAPACITY_MAX) {
+			throw ConfigRules.invalid("capacity: 1 to " + CAPACITY_MAX);
+		}
+		return value;
+	}
+
 	private static String description(VehicleClassRequest body) {
 		return ConfigRules.optional(body.description(), "description", DESCRIPTION_MAX);
 	}
@@ -201,6 +221,7 @@ public class VehicleClassService {
 		values.put("name", item.name());
 		values.put("description", item.description());
 		values.put("active", item.active());
+		values.put("capacity", item.capacity());
 		return values;
 	}
 
@@ -208,7 +229,7 @@ public class VehicleClassService {
 		UUID byId = rs.getObject("by_id", UUID.class);
 		return new VehicleClassResponse(rs.getObject("id", UUID.class), rs.getString("name"),
 				rs.getString("description"), rs.getInt("display_order"), rs.getBoolean("active"),
-				rs.getTimestamp("created_at").toInstant(),
+				rs.getObject("capacity", Integer.class), rs.getTimestamp("created_at").toInstant(),
 				rs.getTimestamp("updated_at").toInstant(),
 				(byId != null) ? new UserResponse.Inviter(byId, rs.getString("by_name")) : null, List.of());
 	}
@@ -217,13 +238,22 @@ public class VehicleClassService {
 	 * @param name 2 to 60 characters, unique (case does not matter)
 	 * @param description the short line, optional, 200 characters at most
 	 * @param active left out: true (create) or unchanged (edit)
+	 * @param capacity max passengers 1..60 (batch 6): required on create; left out on edit = unchanged
 	 */
-	public record VehicleClassRequest(String name, String description, Boolean active) {
+	public record VehicleClassRequest(String name, String description, Boolean active, Integer capacity) {
+
+		public VehicleClassRequest(String name, String description, Boolean active) {
+			this(name, description, active, null);
+		}
+
 	}
 
-	/** @param images cover first (design/vehicle-class-images) */
+	/**
+	 * @param capacity max passengers; null for classes made before batch 6 (fill it before a by-vehicle option)
+	 * @param images cover first (design/vehicle-class-images)
+	 */
 	public record VehicleClassResponse(UUID id, String name, String description, int displayOrder, boolean active,
-			Instant createdAt, Instant updatedAt, UserResponse.Inviter updatedBy,
+			Integer capacity, Instant createdAt, Instant updatedAt, UserResponse.Inviter updatedBy,
 			List<VehicleClassImageService.ImageResponse> images) {
 	}
 

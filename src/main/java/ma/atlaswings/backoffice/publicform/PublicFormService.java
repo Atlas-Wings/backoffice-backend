@@ -119,7 +119,8 @@ public class PublicFormService {
 		FormSettings settings = this.formSettings.current();
 		return new Form(brand.view(), new PublicFormResponse.Settings(settings.dates(), settings.tickets(),
 				settings.contact(), settings.help(), FormSettingsService.MESSAGING_APPS),
-				view(found, settings.tickets().infantsCountTowardMax(), imageUrl(found.id(), brand)));
+				view(found, settings.tickets().infantsCountTowardMax(), imageUrl(found.id(), brand),
+						destinations(found.id()), vehicleNames()));
 	}
 
 	/**
@@ -222,9 +223,12 @@ public class PublicFormService {
 		return new Availability(found.id().toString(), ym.toString(), today, ProductService.CURRENCY, days);
 	}
 
-	/** At least one start time of the option on that day is after the minimum notice. */
+	/** At least one start time of the option on that day is after the minimum notice (open: a window end). */
 	private boolean hasTimeAfter(Option option, LocalDate date, Instant earliest) {
-		for (String time : option.startTimes()) {
+		List<String> times = OptionDefaults.open(option)
+				? option.schedule().windows().stream().map(ProductRequest.TimeWindow::to).toList()
+				: option.startTimes();
+		for (String time : times) {
 			if (!date.atTime(LocalTime.parse(time)).atZone(this.zone).toInstant().isBefore(earliest)) {
 				return true;
 			}
@@ -281,7 +285,20 @@ public class PublicFormService {
 			}
 		}
 		String time = blank(in.time()) ? null : in.time().strip();
-		if (time == null) {
+		boolean open = OptionDefaults.open(option);
+		if (open) {
+			// Open hours (batch 6): no start time; the notice counts to the end of the last window.
+			time = null;
+			if (date != null && !reasons.containsKey("date")) {
+				List<ProductRequest.TimeWindow> windows = option.schedule().windows();
+				String last = windows.get(windows.size() - 1).to();
+				if (date.atTime(LocalTime.parse(last)).atZone(this.zone)
+					.isBefore(now.plusHours(settings.dates().minNoticeHours()))) {
+					reasons.put("date", "too_soon");
+				}
+			}
+		}
+		else if (time == null) {
 			reasons.put("time", "required");
 		}
 		else if (!TIME.matcher(time).matches()) {
@@ -290,7 +307,7 @@ public class PublicFormService {
 		else if (option != null && !option.startTimes().contains(time)) {
 			reasons.put("time", "not_offered");
 		}
-		if (date != null && !reasons.containsKey("date") && !reasons.containsKey("time")
+		if (!open && date != null && !reasons.containsKey("date") && !reasons.containsKey("time")
 				&& date.atTime(LocalTime.parse(time)).atZone(this.zone)
 					.isBefore(now.plusHours(settings.dates().minNoticeHours()))) {
 			reasons.put("date", "too_soon");
@@ -299,6 +316,7 @@ public class PublicFormService {
 		// Tickets.
 		Map<String, Integer> people = new LinkedHashMap<>();
 		int counted = tickets(product, option, in.tickets(), settings, people, reasons);
+		UUID vehicleClassId = vehicle(product, option, in.vehicleClassId(), people, reasons);
 
 		// Contact.
 		String fullName = blank(in.fullName()) ? null : in.fullName().strip().replaceAll("\\s+", " ");
@@ -403,7 +421,7 @@ public class PublicFormService {
 		}
 		BookingInput booking = new BookingInput(found.id(), option.id(), date.toString(), time, people, extras, pickup,
 				null, new BookingInput.Customer(fullName, phone, email), brand.id(), channel(tracking), "NEW", null,
-				pickupPoint, Boolean.TRUE.equals(in.guide()));
+				pickupPoint, Boolean.TRUE.equals(in.guide()), vehicleClassId);
 		FormOutcome outcome = this.bookings.createFromForm(booking, details);
 		if (outcome.reference() != null) {
 			return new PublicFormResponse.Created(outcome.reference());
@@ -427,6 +445,14 @@ public class PublicFormService {
 			}
 			else if (reason.startsWith("startTime")) {
 				reasons.putIfAbsent("time", "not_offered");
+			}
+			else if (reason.startsWith("vehicleClassId")) {
+				if (reason.contains("no vehicle fits")) {
+					reasons.putIfAbsent("tickets", "no_vehicle_fits");
+				}
+				else {
+					reasons.putIfAbsent("vehicle", "not_offered");
+				}
 			}
 			else if (reason.startsWith("people")) {
 				reasons.putIfAbsent("tickets", "invalid");
@@ -565,6 +591,48 @@ public class PublicFormService {
 			reasons.putIfAbsent("tickets", "under_min");
 		}
 		return counted;
+	}
+
+	/**
+	 * byVehicle (batch 6): the vehicle for these people. Every row too small: tickets "no_vehicle_fits"
+	 * (the form offers WhatsApp). Given: one of the option's rows that fits ("not_offered" / "too_small"),
+	 * left out: the cheapest that fits. Other options: null.
+	 */
+	private static UUID vehicle(ProductRequest product, Option option, String given, Map<String, Integer> people,
+			Map<String, String> reasons) {
+		if (option == null || !OptionDefaults.byVehicle(product, option) || reasons.containsKey("tickets")) {
+			return null;
+		}
+		int total = people.values().stream().mapToInt(Integer::intValue).sum();
+		List<ProductRequest.VehicleRow> rows = OptionDefaults.people(product, option).vehicles();
+		List<ProductRequest.VehicleRow> fits = rows.stream()
+			.filter((row) -> row.maxPeople() != null && row.maxPeople() >= total)
+			.sorted(java.util.Comparator.comparing(ProductRequest.VehicleRow::price))
+			.toList();
+		if (fits.isEmpty()) {
+			reasons.put("tickets", "no_vehicle_fits");
+			return null;
+		}
+		if (blank(given)) {
+			return fits.get(0).vehicleClassId();
+		}
+		UUID id;
+		try {
+			id = UUID.fromString(given.strip());
+		}
+		catch (IllegalArgumentException ex) {
+			reasons.put("vehicle", "not_offered");
+			return null;
+		}
+		if (rows.stream().noneMatch((row) -> id.equals(row.vehicleClassId()))) {
+			reasons.put("vehicle", "not_offered");
+			return null;
+		}
+		if (fits.stream().noneMatch((row) -> id.equals(row.vehicleClassId()))) {
+			reasons.put("vehicle", "too_small");
+			return null;
+		}
+		return id;
 	}
 
 	private static List<BookingInput.ExtraChoice> extras(List<PublicRequest.Extra> given, Map<String, String> reasons) {
@@ -708,19 +776,31 @@ public class PublicFormService {
 		}
 		List<Ref> path = new ArrayList<>();
 		boolean visible = Boolean.TRUE.equals(product.active());
+		PublicFormResponse.BookingForm form = null;
+		// A category whose booking form is off is hidden like a turned-off one (batch 5); the form shown is
+		// the one of the deepest category that has a form.
 		for (Map<String, Object> row : this.jdbc.queryForList("""
-				WITH RECURSIVE path AS (SELECT id, parent_id, name, active, 0 AS depth FROM categories WHERE id = ?
-				  UNION ALL SELECT c.id, c.parent_id, c.name, c.active, path.depth + 1 FROM categories c
-				  JOIN path ON c.id = path.parent_id WHERE path.depth < 20)
-				SELECT id, name, active FROM path ORDER BY depth DESC""", product.categoryId())) {
+				WITH RECURSIVE path AS (SELECT id, parent_id, name, active, booking_form_key, 0 AS depth
+				                        FROM categories WHERE id = ?
+				  UNION ALL SELECT c.id, c.parent_id, c.name, c.active, c.booking_form_key, path.depth + 1
+				  FROM categories c JOIN path ON c.id = path.parent_id WHERE path.depth < 20)
+				SELECT path.id, path.name, path.active, path.booking_form_key, f.name AS form_name,
+				       f.description AS form_description, f.active AS form_active
+				FROM path LEFT JOIN booking_forms f ON f.key = path.booking_form_key
+				ORDER BY path.depth DESC""", product.categoryId())) {
 			path.add(new Ref((UUID) row.get("id"), (String) row.get("name")));
 			visible &= Boolean.TRUE.equals(row.get("active"));
+			visible &= !Boolean.FALSE.equals(row.get("form_active"));
+			if (row.get("form_name") != null) {
+				form = new PublicFormResponse.BookingForm((String) row.get("booking_form_key"),
+						(String) row.get("form_name"), (String) row.get("form_description"));
+			}
 		}
 		if (!visible) {
 			throw productError(HttpStatus.GONE, "product_inactive", "This product is not available", brand);
 		}
 		return new Found(id, product, path.isEmpty() ? null : path.get(0),
-				(path.size() > 1) ? path.get(path.size() - 1) : null);
+				(path.size() > 1) ? path.get(path.size() - 1) : null, form);
 	}
 
 	/** Product errors carry the brand, so the form can still show it. */
@@ -729,7 +809,26 @@ public class PublicFormService {
 		return (brand != null) ? error.with("brand", brand.view()) : error;
 	}
 
-	private static PublicFormResponse.Product view(Found found, boolean infantsCount, String imageUrl) {
+	/** Vehicle class names by id (byVehicle options, batch 6). */
+	private Map<UUID, String> vehicleNames() {
+		Map<UUID, String> names = new java.util.HashMap<>();
+		this.jdbc.query("SELECT id, name FROM vehicle_classes", (rs) -> {
+			names.put(rs.getObject("id", UUID.class), rs.getString("name"));
+		});
+		return names;
+	}
+
+	/** The product's destinations that are on (batch 5), A to Z: {name, colour}. */
+	private List<PublicFormResponse.Destination> destinations(UUID productId) {
+		return this.jdbc.query("""
+				SELECT d.name, d.colour FROM product_destinations pd JOIN destinations d ON d.id = pd.destination_id
+				WHERE pd.product_id = ? AND d.active ORDER BY lower(d.name), d.id""",
+				(rs, n) -> new PublicFormResponse.Destination(rs.getString("name"), rs.getString("colour")),
+				productId);
+	}
+
+	private static PublicFormResponse.Product view(Found found, boolean infantsCount, String imageUrl,
+			List<PublicFormResponse.Destination> destinations, Map<UUID, String> vehicleNames) {
 		ProductRequest p = found.product();
 		List<PublicFormResponse.Option> options = p.options()
 			.stream()
@@ -737,7 +836,9 @@ public class PublicFormService {
 					o.startTimes(), o.included(), o.notIncluded(), o.prices(), PickupZones.of(o.pickup()),
 					capacityOf(p, o), OptionDefaults.guide(o.guide()), OptionDefaults.dropoff(o.dropoff()), o.privacy(),
 					OptionDefaults.itinerary(o.itinerary()), OptionDefaults.schedule(o).weekdays(),
-					peopleOf(p, o, infantsCount)))
+					peopleOf(p, o, infantsCount, vehicleNames), OptionDefaults.schedule(o).mode(),
+					OptionDefaults.open(o) ? OptionDefaults.schedule(o).windows() : List.of(),
+					OptionDefaults.perkIds(p, o)))
 			.toList();
 		List<PublicFormResponse.PeopleType> types = p.peopleTypes()
 			.stream()
@@ -759,12 +860,12 @@ public class PublicFormService {
 				ProductCatalog.trustSignals(p.trustSignals()),
 				OptionDefaults.accessibility(p.accessibility()),
 				(p.additionalInfo() != null) ? new PublicFormResponse.AdditionalInfo(p.additionalInfo().html()) : null,
-				ProductCatalog.PERK_TYPES);
+				ProductCatalog.PERK_TYPES, destinations, found.bookingForm());
 	}
 
 	/** The option's people (V42): travelers or its types with label, ages and whether they count in seats. */
 	private static PublicFormResponse.OptionPeople peopleOf(ProductRequest product, Option option,
-			boolean infantsCount) {
+			boolean infantsCount, Map<UUID, String> vehicleNames) {
 		ProductRequest.OptionPeople people = OptionDefaults.people(product, option);
 		List<PublicFormResponse.OptionPeopleType> types = people.types()
 			.stream()
@@ -775,7 +876,15 @@ public class PublicFormService {
 						t.minAge(), t.maxAge(), !infant || infantsCount);
 			})
 			.toList();
-		return new PublicFormResponse.OptionPeople(people.mode(), types);
+		List<PublicFormResponse.Vehicle> vehicles = new ArrayList<>();
+		if ("byVehicle".equals(people.mode()) && people.vehicles() != null) {
+			people.vehicles()
+				.stream()
+				.sorted(java.util.Comparator.comparing(ProductRequest.VehicleRow::price))
+				.forEach((row) -> vehicles.add(new PublicFormResponse.Vehicle(row.vehicleClassId(),
+						vehicleNames.get(row.vehicleClassId()), row.maxPeople(), row.price())));
+		}
+		return new PublicFormResponse.OptionPeople(people.mode(), types, vehicles);
 	}
 
 	/** The option's people per booking (the form's people pickers use it). */
@@ -801,7 +910,8 @@ public class PublicFormService {
 
 	}
 
-	private record Found(UUID id, ProductRequest product, Ref category, Ref subCategory) {
+	private record Found(UUID id, ProductRequest product, Ref category, Ref subCategory,
+			PublicFormResponse.BookingForm bookingForm) {
 	}
 
 }

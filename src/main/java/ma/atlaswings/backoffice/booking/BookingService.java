@@ -367,13 +367,14 @@ public class BookingService {
 				       payment_status, people, people_count, seats, extras, payment_rule, total, deposit_due, amount_paid,
 				       pickup_address, flight, customer_name, customer_phone, customer_email, source, brand_id,
 				       channel_id, internal_note, seen_at, created_at, created_by, updated_at, updated_by, pickup_zone,
-				       guide, dropoff, option_privacy)
+				       guide, dropoff, option_privacy, vehicle_class_id)
 				VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'UNPAID', ?::jsonb, ?, ?, ?::jsonb, ?::jsonb, ?, ?, 0, ?, ?, ?, ?, ?,
-				        'MANUAL', ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?::jsonb, ?)""", id, newReference(), d.productId, d.option.id(),
+				        'MANUAL', ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?::jsonb, ?, ?)""", id, newReference(), d.productId, d.option.id(),
 				d.option.name(), Date.valueOf(d.tripDate), d.startTime, d.status, write(d.people), d.peopleCount,
 				d.seats, write(d.extras), write(d.paymentRule), d.total, d.depositDue, d.pickupAddress, d.flight,
 				d.customerName, d.customerPhone, d.customerEmail, d.brandId, d.channelId, d.internalNote, now, now,
-				actorId, now, actorId, zoneJson(d.pickupZone), json(d.guide), json(d.dropoff), d.optionPrivacy);
+				actorId, now, actorId, zoneJson(d.pickupZone), json(d.guide), json(d.dropoff), d.optionPrivacy,
+				vehicleId(d));
 		Stored created = load(id);
 		this.auditLog.record(AuditAction.BOOKING_CREATED, actorId, TARGET, id, null, view(created));
 		return details(created);
@@ -392,7 +393,7 @@ public class BookingService {
 	public FormOutcome createFromForm(BookingInput in, Map<String, Object> formDetails) {
 		BookingInput request = new BookingInput(in.productId(), in.optionId(), in.tripDate(), in.startTime(),
 				in.people(), in.extras(), in.pickupAddress(), in.flight(), in.customer(), in.brandId(), in.channelId(),
-				"NEW", null, in.pickup(), in.guide());
+				"NEW", null, in.pickup(), in.guide(), in.vehicleClassId());
 		Draft d = build(request, null, false);
 		if (d.day != null && d.day.brandStopped()) {
 			d.reasons.add("tripDate: this day is stopped");
@@ -412,13 +413,14 @@ public class BookingService {
 				INSERT INTO bookings (id, reference, product_id, option_id, option_name, trip_date, start_time, status,
 				       payment_status, people, people_count, seats, extras, payment_rule, total, deposit_due, amount_paid,
 				       pickup_address, flight, customer_name, customer_phone, customer_email, source, brand_id,
-				       channel_id, form_details, created_at, updated_at, pickup_zone, guide, dropoff, option_privacy)
+				       channel_id, form_details, created_at, updated_at, pickup_zone, guide, dropoff, option_privacy,
+				       vehicle_class_id)
 				VALUES (?, ?, ?, ?, ?, ?, ?, 'NEW', 'UNPAID', ?::jsonb, ?, ?, ?::jsonb, ?::jsonb, ?, ?, 0, ?, ?, ?, ?, ?,
-				        'FORM', ?, ?, ?::jsonb, ?, ?, ?::jsonb, ?::jsonb, ?::jsonb, ?)""", id, reference, d.productId, d.option.id(), d.option.name(),
+				        'FORM', ?, ?, ?::jsonb, ?, ?, ?::jsonb, ?::jsonb, ?::jsonb, ?, ?)""", id, reference, d.productId, d.option.id(), d.option.name(),
 				Date.valueOf(d.tripDate), d.startTime, write(d.people), d.peopleCount, d.seats, write(d.extras),
 				write(d.paymentRule), d.total, d.depositDue, d.pickupAddress, d.flight, d.customerName, d.customerPhone,
 				d.customerEmail, d.brandId, d.channelId, write(formDetails), now, now, zoneJson(d.pickupZone),
-				json(d.guide), json(d.dropoff), d.optionPrivacy);
+				json(d.guide), json(d.dropoff), d.optionPrivacy, vehicleId(d));
 		this.auditLog.record(AuditAction.BOOKING_CREATED, null, TARGET, id, null, view(load(id)));
 		return new FormOutcome(reference, List.of(), false, 0);
 	}
@@ -455,11 +457,13 @@ public class BookingService {
 				       people = ?::jsonb, people_count = ?, seats = ?, extras = ?::jsonb, payment_rule = ?::jsonb,
 				       total = ?, deposit_due = ?, amount_paid = least(amount_paid, ?), pickup_address = ?, flight = ?,
 				       customer_name = ?, customer_phone = ?, customer_email = ?, brand_id = ?, channel_id = ?,
-				       internal_note = ?, pickup_zone = ?::jsonb, guide = ?::jsonb, dropoff = ?::jsonb, option_privacy = ?
+				       internal_note = ?, pickup_zone = ?::jsonb, guide = ?::jsonb, dropoff = ?::jsonb, option_privacy = ?,
+				       vehicle_class_id = coalesce(?, vehicle_class_id)
 				WHERE id = ?""", d.productId, d.option.id(), d.option.name(), Date.valueOf(d.tripDate), d.startTime,
 				write(d.people), d.peopleCount, d.seats, write(d.extras), write(d.paymentRule), d.total, d.depositDue,
 				d.total, d.pickupAddress, d.flight, d.customerName, d.customerPhone, d.customerEmail, d.brandId,
-				d.channelId, d.internalNote, zoneJson(d.pickupZone), json(d.guide), json(d.dropoff), d.optionPrivacy, id);
+				d.channelId, d.internalNote, zoneJson(d.pickupZone), json(d.guide), json(d.dropoff), d.optionPrivacy,
+				vehicleId(d), id);
 		return logChange(actorId, AuditAction.BOOKING_UPDATED, before);
 	}
 
@@ -617,7 +621,7 @@ public class BookingService {
 		Previous previous = null;
 		if (reassign) {
 			String text = "Hello " + before.assignedName() + ", the trip " + before.reference() + " on "
-					+ CARD_DATE.format(before.tripDate()) + " at " + before.startTime()
+					+ CARD_DATE.format(before.tripDate()) + ((before.startTime() != null) ? " at " + before.startTime() : "")
 					+ " is no longer yours. Thank you.";
 			previous = new Previous(before.assignedTo(), before.assignedName(), before.assignedPhone(),
 					whatsappUrl(before.assignedPhone(), text));
@@ -731,11 +735,13 @@ public class BookingService {
 			date = date(in.tripDate(), "tripDate", d.reasons);
 		}
 		String startTime = blankToNull(in.startTime());
-		if (startTime == null || !TIME.matcher(startTime.strip()).matches()) {
+		// Open hours (batch 6): no start time; required otherwise (checked once the option is known).
+		boolean timeMissing = startTime == null;
+		if (!timeMissing && !TIME.matcher(startTime.strip()).matches()) {
 			d.reasons.add("startTime: HH:mm");
 			startTime = null;
 		}
-		else {
+		else if (!timeMissing) {
 			startTime = startTime.strip();
 		}
 		if (!quote) {
@@ -761,6 +767,9 @@ public class BookingService {
 			d.status = (status != null) ? status : "CONFIRMED";
 		}
 		if (in.productId() == null || date == null) {
+			if (timeMissing) {
+				d.reasons.add("startTime: HH:mm");
+			}
 			return d;
 		}
 
@@ -799,10 +808,20 @@ public class BookingService {
 			.orElse(null);
 		if (option == null) {
 			d.reasons.add("optionId: not an option of this product");
+			if (timeMissing) {
+				d.reasons.add("startTime: HH:mm");
+			}
+		}
+		else if (OptionDefaults.open(option)) {
+			startTime = null;
+		}
+		else if (timeMissing) {
+			d.reasons.add("startTime: HH:mm");
 		}
 		else if (startTime != null && !option.startTimes().contains(startTime)) {
 			d.reasons.add("startTime: not a start time of this option");
 		}
+		d.startTime = startTime;
 		d.option = option;
 
 		// People (V42): the option's codes: "traveler", or its types. Min/max people = the option's capacity.
@@ -825,6 +844,7 @@ public class BookingService {
 		if (peopleCount < 1) {
 			d.reasons.add("people: at least 1 person");
 		}
+		vehicle(in, existing, product, option, peopleCount, d);
 
 		// Extras (PRD-28..31).
 		List<BookingInput.ExtraChoice> chosen = (in.extras() != null) ? in.extras() : List.of();
@@ -838,6 +858,10 @@ public class BookingService {
 				.orElse(null) : null;
 			if (extra == null) {
 				d.reasons.add("extras[" + i + "].id: not an extra of this product");
+				continue;
+			}
+			if (option != null && !OptionDefaults.perkIds(product, option).contains(extra.id())) {
+				d.reasons.add("extras[" + i + "].id: not a perk of this option");
 				continue;
 			}
 			if (!seen.add(extra.id())) {
@@ -870,9 +894,12 @@ public class BookingService {
 
 		// The price: a snapshot, calculated again only when the trip changes (owner rule).
 		boolean tripChanged = existing == null || dateChanged || !existing.optionId().equals(option.id())
-				|| !counts.equals(existing.counts());
+				|| !counts.equals(existing.counts())
+				|| (d.vehicle != null && !d.vehicle.vehicleClassId().equals(existing.vehicleClassId()));
 		boolean extrasChanged = existing == null || !sameExtras(existing.extras(), chosen);
-		d.people = tripChanged ? BookingPricing.people(option, counts, day::price) : existing.people();
+		d.people = !tripChanged ? existing.people()
+				: (d.vehicle != null) ? BookingPricing.vehicle(d.vehicle, d.vehicleName, peopleCount, day::price)
+						: BookingPricing.people(option, counts, day::price);
 		d.extras = (tripChanged || extrasChanged) ? BookingPricing.extras(productExtras, chosen, d.people)
 				: existing.extras();
 		d.paymentRule = (existing == null || tripChanged || extrasChanged) ? product.payment()
@@ -1009,6 +1036,58 @@ public class BookingService {
 
 	private String json(Object value) {
 		return (value != null) ? write(value) : null;
+	}
+
+	/**
+	 * byVehicle (batch 6): the vehicle. Given (or the booking's vehicle when the option stays the same):
+	 * one of the option's rows; too small = warning vehicle_too_small (staff may override). Left out: the
+	 * cheapest that fits; none fits = "vehicleClassId: no vehicle fits N people".
+	 */
+	private void vehicle(BookingInput in, Stored existing, ProductRequest product, Option option, int peopleCount,
+			Draft d) {
+		if (option == null || !OptionDefaults.byVehicle(product, option) || peopleCount < 1) {
+			return;
+		}
+		List<ProductRequest.VehicleRow> rows = OptionDefaults.people(product, option).vehicles();
+		UUID wanted = in.vehicleClassId();
+		if (wanted == null && existing != null && existing.optionId().equals(option.id())
+				&& existing.vehicleClassId() != null
+				&& rows.stream().anyMatch((row) -> existing.vehicleClassId().equals(row.vehicleClassId()))) {
+			wanted = existing.vehicleClassId();
+		}
+		ProductRequest.VehicleRow chosen;
+		if (wanted != null) {
+			UUID id = wanted;
+			chosen = rows.stream().filter((row) -> id.equals(row.vehicleClassId())).findFirst().orElse(null);
+			if (chosen == null) {
+				d.reasons.add("vehicleClassId: not a vehicle of this option");
+				return;
+			}
+			if (chosen.maxPeople() != null && chosen.maxPeople() < peopleCount) {
+				d.warnings.add("vehicle_too_small");
+			}
+		}
+		else {
+			chosen = rows.stream()
+				.filter((row) -> row.maxPeople() != null && row.maxPeople() >= peopleCount)
+				.min(java.util.Comparator.comparing(ProductRequest.VehicleRow::price))
+				.orElse(null);
+			if (chosen == null) {
+				d.reasons.add("vehicleClassId: no vehicle fits " + peopleCount + " people");
+				return;
+			}
+		}
+		d.vehicle = chosen;
+		d.vehicleName = this.jdbc.queryForList("SELECT name FROM vehicle_classes WHERE id = ?", String.class,
+				chosen.vehicleClassId())
+			.stream()
+			.findFirst()
+			.orElse("Vehicle");
+	}
+
+	/** The vehicle class to store: the byVehicle choice, else null (kept on edit; set by an assignment). */
+	private static UUID vehicleId(Draft d) {
+		return (d.vehicle != null) ? d.vehicle.vehicleClassId() : null;
 	}
 
 	private String zoneJson(PickupZones.Zone zone) {
@@ -1250,8 +1329,12 @@ public class BookingService {
 	/** "Copy the booking details" and the WhatsApp card. */
 	static String cardText(Stored s) {
 		StringBuilder card = new StringBuilder();
-		card.append(s.reference()).append(" · ").append(CARD_DATE.format(s.tripDate())).append(" · ")
-			.append(s.startTime()).append('\n');
+		card.append(s.reference()).append(" · ").append(CARD_DATE.format(s.tripDate()));
+		// Open hours (batch 6): no start time.
+		if (s.startTime() != null) {
+			card.append(" · ").append(s.startTime());
+		}
+		card.append('\n');
 		card.append(s.productName()).append(" – ").append(s.optionName()).append('\n');
 		card.append("People: ")
 			.append(String.join(", ", s.people().stream().map((p) -> p.count() + " " + p.label()).toList()))
@@ -1489,6 +1572,11 @@ public class BookingService {
 
 		/** The option's privacy when booked (private, shared, both; null = not set). */
 		String optionPrivacy;
+
+		/** byVehicle (batch 6): the chosen row and its class name. */
+		ProductRequest.VehicleRow vehicle;
+
+		String vehicleName;
 
 		String flight;
 

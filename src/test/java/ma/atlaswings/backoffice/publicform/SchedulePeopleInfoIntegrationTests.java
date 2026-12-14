@@ -147,7 +147,7 @@ class SchedulePeopleInfoIntegrationTests extends IntegrationTestBase {
 		assertThat(bad.body()).contains("options[0].schedule.weekdays: each one of mon, tue, wed, thu, fri, sat, sun",
 				"options[0].schedule.windows[2].to: after from", "options[0].schedule.windows: they overlap",
 				"options[0].schedule.everyMinutes: 15, 30, 45 or 60", "options[1].schedule.weekdays: 1 to 7 days",
-				"options[1].schedule.times: 1 to 48 times", "options[2].schedule.mode: fixed or repeating");
+				"options[1].schedule.times: 1 to 48 times", "options[2].schedule.mode: fixed, repeating or open");
 	}
 
 	@Test
@@ -177,7 +177,7 @@ class SchedulePeopleInfoIntegrationTests extends IntegrationTestBase {
 		// Public form: people per option, tickets per code.
 		JsonNode options = ok(client().get("/api/public/form?brand=" + BRAND + "&product=" + id)).get("product")
 			.get("options");
-		assertThat(options.get(0).get("people").toString()).isEqualTo("{\"mode\":\"travelers\",\"types\":[]}");
+		assertThat(options.get(0).get("people").toString()).isEqualTo("{\"mode\":\"travelers\",\"types\":[],\"vehicles\":[]}");
 		assertThat(options.get(1).get("people").get("types").get(1).get("label").asString()).isEqualTo("Senior");
 		assertThat(client().post("/api/public/requests", request(id, travelers, "08:00", "{\"traveler\":2}"))
 			.statusCode()).isEqualTo(201);
@@ -197,7 +197,7 @@ class SchedulePeopleInfoIntegrationTests extends IntegrationTestBase {
 				"options[0].people.types[3].code: already in the list", "options[0].people.types: Adult is required",
 				"options[0].people.types: the ages of Youth and Senior overlap",
 				"options[0].prices: a price for Senior is required", "options[1].prices[0].peopleType: not an enabled people type",
-				"options[1].prices: a price for Traveler is required", "options[2].people.mode: travelers or byType");
+				"options[1].prices: a price for Traveler is required", "options[2].people.mode: travelers, byType or byVehicle");
 	}
 
 	@Test
@@ -306,7 +306,7 @@ class SchedulePeopleInfoIntegrationTests extends IntegrationTestBase {
 		JsonNode first = migrated.get("options").get(0);
 		assertThat(first.get("schedule").toString()).isEqualTo("{\"weekdays\":[\"mon\",\"tue\",\"wed\",\"thu\",\"fri\","
 				+ "\"sat\",\"sun\"],\"mode\":\"fixed\",\"times\":[\"08:00\",\"14:00\"],\"windows\":[],\"everyMinutes\":null}");
-		assertThat(first.get("people").toString()).isEqualTo("{\"mode\":\"travelers\",\"types\":[]}");
+		assertThat(first.get("people").toString()).isEqualTo("{\"mode\":\"travelers\",\"types\":[],\"vehicles\":[]}");
 		assertThat(first.get("prices")).hasSize(1);
 		assertThat(first.get("prices").get(0).get("peopleType").asString()).isEqualTo("traveler");
 		assertThat(first.get("prices").get(0).get("price").decimalValue()).isEqualByComparingTo("25");
