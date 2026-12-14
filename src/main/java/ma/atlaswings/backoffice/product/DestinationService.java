@@ -92,26 +92,22 @@ public class DestinationService {
 		return created;
 	}
 
-	/** Name and/or colour; only what is sent changes. @throws ApiException 400, 404, 409 */
+	/**
+	 * Batch 10: a destination's name and colour are fixed after it is created. The same values are accepted
+	 * (nothing changes); a different name or colour is refused. Turning it on/off and deleting it stay.
+	 * @throws ApiException 400 invalid_destination, 404, 409 destination_locked
+	 */
 	@Transactional
 	public Destination update(UUID actorId, UUID id, JsonNode body) {
 		Destination before = lock(id);
 		Map<String, Object> values = check(body, false);
 		String name = (String) values.getOrDefault("name", before.name());
 		String colour = (String) values.getOrDefault("colour", before.colour());
-		if (name.equals(before.name()) && colour.equals(before.colour())) {
-			return before;
+		if (!name.equals(before.name()) || !colour.equals(before.colour())) {
+			throw new ApiException(HttpStatus.CONFLICT, "destination_locked",
+					"A destination's name and colour can't change after it is created.");
 		}
-		try {
-			this.jdbc.update("UPDATE destinations SET name = ?, colour = ?, updated_at = ?, updated_by = ? WHERE id = ?",
-					name, colour, Timestamp.from(this.clock.instant()), actorId, id);
-		}
-		catch (DuplicateKeyException ex) {
-			throw nameTaken();
-		}
-		this.auditLog.record(AuditAction.DESTINATION_UPDATED, actorId, TARGET, id,
-				Map.of("name", before.name(), "colour", before.colour()), Map.of("name", name, "colour", colour));
-		return get(id);
+		return before;
 	}
 
 	/** @throws ApiException 400 invalid_destination, 404 destination_not_found */

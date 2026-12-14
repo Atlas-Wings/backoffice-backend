@@ -100,8 +100,12 @@ public final class PublicFormResponse {
 	 * byType: a count per type (tickets {"adult": 2, ...}); byVehicle (batch 6): "Travelers: N"
 	 * (tickets {"traveler": N}) then one vehicle whose maxPeople fits (request vehicleClassId).
 	 * @param vehicles byVehicle: cheapest first; else empty
+	 * @param vehicleCharge byVehicle only (batch 10): VEHICLE (price = the whole vehicle) or SEAT (price per seat,
+	 * x the people); null otherwise
 	 */
-	public record OptionPeople(String mode, List<OptionPeopleType> types, List<Vehicle> vehicles) {
+	public record OptionPeople(String mode, List<OptionPeopleType> types, List<Vehicle> vehicles,
+			@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+			String vehicleCharge) {
 	}
 
 	/** @param price per vehicle (the product price; the day price is in availability, keyed by vehicleClassId) */

@@ -239,15 +239,38 @@ public record ProductRequest(String name, UUID categoryId, String overview, Stri
 	 * @param mode travelers (one price, peopleType "traveler"), byType, or byVehicle (batch 6: a price per vehicle)
 	 * @param types byType: 1 to 5 of adult, senior, youth, child, infant (adult required), ages 0..99, no overlap
 	 * @param vehicles byVehicle: 1 to 10 rows, one per vehicle class, cheapest first
+	 * @param vehicleCharge byVehicle only (batch 10): VEHICLE (default: the price is the whole vehicle) or SEAT (the
+	 * price is one seat: x people); null (left out of the JSON) for the other modes
 	 */
-	public record OptionPeople(String mode, List<OptionPeopleType> types, List<VehicleRow> vehicles) {
+	public record OptionPeople(String mode, List<OptionPeopleType> types, List<VehicleRow> vehicles,
+			@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+			String vehicleCharge) {
+
+		public static final String VEHICLE = "VEHICLE";
+
+		public static final String SEAT = "SEAT";
 
 		public OptionPeople {
 			vehicles = (vehicles != null) ? vehicles : List.of();
+			if ("byVehicle".equals(mode)) {
+				vehicleCharge = (vehicleCharge != null) ? vehicleCharge : VEHICLE;
+			}
+			else {
+				vehicleCharge = null;
+			}
+		}
+
+		public OptionPeople(String mode, List<OptionPeopleType> types, List<VehicleRow> vehicles) {
+			this(mode, types, vehicles, null);
 		}
 
 		public OptionPeople(String mode, List<OptionPeopleType> types) {
-			this(mode, types, null);
+			this(mode, types, null, null);
+		}
+
+		/** The price of a row is per seat (x people), not for the whole vehicle. */
+		public boolean perSeat() {
+			return SEAT.equals(this.vehicleCharge);
 		}
 
 	}

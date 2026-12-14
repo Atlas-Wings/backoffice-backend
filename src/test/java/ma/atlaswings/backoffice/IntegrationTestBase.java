@@ -75,8 +75,52 @@ public abstract class IntegrationTestBase {
 	@Autowired
 	private AuthService authService;
 
+	/**
+	 * Batch 10: a product save needs at least one label and one destination. Tests that don't care about them
+	 * leave them out; {@link Client#post} and {@link Client#put} then add these defaults to a product save.
+	 */
+	public static final String DEFAULT_LABEL_ID = "6c000000-0000-4000-8000-0000000000aa";
+
+	public static final String DEFAULT_DESTINATION_ID = "6d000000-0000-4000-8000-0000000000aa";
+
+	private static final java.util.regex.Pattern PRODUCT_SAVE = java.util.regex.Pattern
+		.compile("^/api/products(/[0-9a-fA-F-]{36})?$");
+
+	private static volatile JdbcTemplate tagsJdbc;
+
+	/** The body with the default label and destination added when it has none (product saves only). */
+	static String withDefaultTags(String path, String json) {
+		JdbcTemplate jdbc = tagsJdbc;
+		if (json == null || jdbc == null || !PRODUCT_SAVE.matcher(path).matches()) {
+			return json;
+		}
+		String body = json.strip();
+		boolean labels = body.contains("\"labelIds\"");
+		boolean destinations = body.contains("\"destinationIds\"");
+		if (!body.startsWith("{") || !body.endsWith("}") || (labels && destinations)) {
+			return json;
+		}
+		jdbc.update("""
+				INSERT INTO labels (id, name, colour, active, created_at, updated_at)
+				VALUES (?::uuid, 'Test default label', 'gray', true, now(), now()) ON CONFLICT (id) DO NOTHING""",
+				DEFAULT_LABEL_ID);
+		jdbc.update("""
+				INSERT INTO destinations (id, name, colour, active, created_at, updated_at)
+				VALUES (?::uuid, 'Test default destination', 'gray', true, now(), now()) ON CONFLICT (id) DO NOTHING""",
+				DEFAULT_DESTINATION_ID);
+		StringBuilder extra = new StringBuilder();
+		if (!labels) {
+			extra.append(",\"labelIds\":[\"").append(DEFAULT_LABEL_ID).append("\"]");
+		}
+		if (!destinations) {
+			extra.append(",\"destinationIds\":[\"").append(DEFAULT_DESTINATION_ID).append("\"]");
+		}
+		return body.substring(0, body.length() - 1) + extra + "}";
+	}
+
 	@BeforeEach
 	void cleanState() throws IOException {
+		tagsJdbc = this.jdbc;
 		this.jdbc.update("DELETE FROM bookings");
 		this.jdbc.update("DELETE FROM calendar_rules");
 		this.jdbc.update("DELETE FROM spring_session");
@@ -193,11 +237,11 @@ public abstract class IntegrationTestBase {
 			if (cookie("XSRF-TOKEN") == null) {
 				get("/api/auth/csrf");
 			}
-			return postWithoutCsrf(path, json, cookie("XSRF-TOKEN"));
+			return postWithoutCsrf(path, withDefaultTags(path, json), cookie("XSRF-TOKEN"));
 		}
 
 		public HttpResponse<String> put(String path, String json) throws Exception {
-			return withCsrf(path, json, "PUT");
+			return withCsrf(path, withDefaultTags(path, json), "PUT");
 		}
 
 		/** PUT multipart/form-data with one file part named "file". */

@@ -46,13 +46,18 @@ public final class BookingPricing {
 	}
 
 	/**
-	 * byVehicle (batch 6): one line, the vehicle price at the day price, counted once (not per person).
-	 * code "traveler", label "Travelers (Van)", count = the people.
+	 * byVehicle (batch 6): one line at the day price. code "traveler", count = the people. Whole vehicle (VEHICLE,
+	 * batch 10 default): "Travelers (Van)", the price counted once. Per seat (SEAT): "Travelers (Van, per seat)",
+	 * the price x the people.
 	 */
 	static List<PeopleLine> vehicle(ma.atlaswings.backoffice.product.ProductRequest.VehicleRow row, String name,
-			int people, UnaryOperator<BigDecimal> dayPrice) {
+			int people, UnaryOperator<BigDecimal> dayPrice, boolean perSeat) {
 		BigDecimal base = ((row.price() != null) ? row.price() : BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP);
 		BigDecimal unit = dayPrice.apply(base).setScale(2, RoundingMode.HALF_UP);
+		if (perSeat) {
+			return List.of(new PeopleLine(ProductCatalog.TRAVELER, "Travelers (" + name + ", per seat)", people, base,
+					unit, unit.multiply(BigDecimal.valueOf(people)).setScale(2, RoundingMode.HALF_UP)));
+		}
 		return List.of(new PeopleLine(ProductCatalog.TRAVELER, "Travelers (" + name + ")", people, base, unit, unit));
 	}
 

@@ -957,7 +957,8 @@ public class BookingService {
 				|| (d.vehicle != null && !d.vehicle.vehicleClassId().equals(existing.vehicleClassId()));
 		boolean extrasChanged = existing == null || !sameExtras(existing.extras(), chosen);
 		d.people = !tripChanged ? existing.people()
-				: (d.vehicle != null) ? BookingPricing.vehicle(d.vehicle, d.vehicleName, peopleCount, day::price)
+				: (d.vehicle != null) ? BookingPricing.vehicle(d.vehicle, d.vehicleName, peopleCount, day::price,
+						OptionDefaults.people(product, option).perSeat())
 						: BookingPricing.people(option, counts, day::price);
 		d.extras = (tripChanged || extrasChanged) ? BookingPricing.extras(productExtras, chosen, d.people)
 				: existing.extras();

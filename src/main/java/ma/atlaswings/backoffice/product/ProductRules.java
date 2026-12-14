@@ -631,7 +631,13 @@ final class ProductRules {
 			return new ProductRequest.OptionPeople("travelers", List.of());
 		}
 		if ("byVehicle".equals(value.mode())) {
-			return byVehicle(value.vehicles(), path, reasons);
+			ProductRequest.OptionPeople rows = byVehicle(value.vehicles(), path, reasons);
+			String charge = value.vehicleCharge();
+			if (!ProductRequest.OptionPeople.VEHICLE.equals(charge) && !ProductRequest.OptionPeople.SEAT.equals(charge)) {
+				reasons.add(path + ".vehicleCharge: VEHICLE or SEAT");
+				charge = ProductRequest.OptionPeople.VEHICLE;
+			}
+			return new ProductRequest.OptionPeople("byVehicle", List.of(), rows.vehicles(), charge);
 		}
 		if (!"byType".equals(value.mode())) {
 			reasons.add(path + ".mode: travelers, byType or byVehicle");

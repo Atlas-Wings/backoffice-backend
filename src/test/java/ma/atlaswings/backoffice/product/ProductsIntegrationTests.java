@@ -240,7 +240,7 @@ class ProductsIntegrationTests extends IntegrationTestBase {
 		assertThat(this.jdbc.queryForList("""
 				SELECT action || ' ' || category FROM audit_log WHERE target_type = 'PRODUCT' AND target_id = ?
 				ORDER BY id""", String.class, id)).containsExactly("PRODUCT_CREATED PRODUCTS",
-						"PRODUCT_UPDATED PRODUCTS");
+						"PRODUCT_LABELS_CHANGED PRODUCTS", "PRODUCT_DESTINATIONS_CHANGED PRODUCTS", "PRODUCT_UPDATED PRODUCTS");
 		assertThat(this.jdbc.queryForObject("""
 				SELECT jsonb_array_length(old_value->'options') FROM audit_log WHERE action = 'PRODUCT_UPDATED'
 				AND target_id = ?""", Integer.class, id)).isEqualTo(2);
@@ -410,7 +410,8 @@ class ProductsIntegrationTests extends IntegrationTestBase {
 		assertThat(UPLOADS.resolve("products/" + id)).isEmptyDirectory();
 		assertThat(this.jdbc.queryForList("""
 				SELECT action FROM audit_log WHERE target_type = 'PRODUCT' AND target_id = ? ORDER BY id""",
-				String.class, id)).containsExactly("PRODUCT_CREATED", "PRODUCT_IMAGE_ADDED", "PRODUCT_IMAGE_ADDED",
+				String.class, id)).containsExactly("PRODUCT_CREATED", "PRODUCT_LABELS_CHANGED",
+						"PRODUCT_DESTINATIONS_CHANGED", "PRODUCT_IMAGE_ADDED", "PRODUCT_IMAGE_ADDED",
 						"PRODUCT_IMAGE_ADDED", "PRODUCT_IMAGES_REORDERED", "PRODUCT_IMAGE_REMOVED", "PRODUCT_DELETED");
 	}
 
@@ -443,8 +444,8 @@ class ProductsIntegrationTests extends IntegrationTestBase {
 		assertError(client.delete("/api/products/" + id), 404, "product_not_found");
 		assertThat(this.jdbc.queryForList("""
 				SELECT action FROM audit_log WHERE target_type = 'PRODUCT' AND target_id = ? ORDER BY id""",
-				String.class, id)).containsExactly("PRODUCT_CREATED", "PRODUCT_DEACTIVATED", "PRODUCT_ACTIVATED",
-						"PRODUCT_DELETED");
+				String.class, id)).containsExactly("PRODUCT_CREATED", "PRODUCT_LABELS_CHANGED",
+						"PRODUCT_DESTINATIONS_CHANGED", "PRODUCT_DEACTIVATED", "PRODUCT_ACTIVATED", "PRODUCT_DELETED");
 		assertThat(this.jdbc.queryForObject(
 				"SELECT old_value->>'name' FROM audit_log WHERE action = 'PRODUCT_DELETED' AND target_id = ?",
 				String.class, id)).isEqualTo("Ourika");

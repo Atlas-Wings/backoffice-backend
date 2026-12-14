@@ -254,6 +254,7 @@ public class ProductService {
 		List<String> labelProblems = new ArrayList<>(
 				this.labels.problems((body != null) ? body.labelIds() : null, Set.of()));
 		labelProblems.addAll(this.destinations.problems((body != null) ? body.destinationIds() : null, Set.of()));
+		labelProblems.addAll(tagsRequired(body));
 		ProductRequest checked = vehicleRows(ProductRules.check(body, tree::problem, true, labelProblems));
 		if (checked.slug() != null && slugTaken(checked.slug(), null)) {
 			throw ProductRules.invalid(List.of("slug: already taken"));
@@ -312,6 +313,7 @@ public class ProductService {
 				this.destinations.ofProduct(id).stream().map(DestinationService.DestinationRef::id).toList());
 		labelProblems.addAll(this.destinations.problems((body != null) ? body.destinationIds() : null,
 				currentDestinations));
+		labelProblems.addAll(tagsRequired(body));
 		// The product-level capacity is passed through: left out = unchanged.
 		ProductRequest given = (body != null && body.capacity() == null) ? body.withCapacity(before.capacity()) : body;
 		ProductRequest checked = vehicleRows(ProductRules.check(given,
@@ -396,7 +398,8 @@ public class ProductService {
 				}
 				rows.add(new ProductRequest.VehicleRow(row.vehicleClassId(), capacity, row.price()));
 			}
-			ProductRequest.OptionPeople people = new ProductRequest.OptionPeople("byVehicle", List.of(), rows);
+			ProductRequest.OptionPeople people = new ProductRequest.OptionPeople("byVehicle", List.of(), rows,
+					option.people().vehicleCharge());
 			options.add(option.withPeople(people, ProductRules.vehiclePrices(people)));
 		}
 		if (!reasons.isEmpty()) {
@@ -570,6 +573,24 @@ public class ProductService {
 	}
 
 	/**
+	 * Batch 10: every save (create and edit) needs at least one label and one destination; an old product without
+	 * them gets them on its next save. Left out or empty = "labelIds: required" / "destinationIds: required".
+	 */
+	private static List<String> tagsRequired(ProductRequest body) {
+		List<String> reasons = new ArrayList<>();
+		if (body == null) {
+			return reasons;
+		}
+		if (body.labelIds() == null || body.labelIds().stream().noneMatch(java.util.Objects::nonNull)) {
+			reasons.add("labelIds: required");
+		}
+		if (body.destinationIds() == null || body.destinationIds().stream().noneMatch(java.util.Objects::nonNull)) {
+			reasons.add("destinationIds: required");
+		}
+		return reasons;
+	}
+
+	/**
 	 * A system product (V51: the transfer form's "Transfer") can't be edited, turned off or deleted.
 	 * @throws ApiException 409 system_product
 	 */
@@ -619,7 +640,8 @@ public class ProductService {
 				.map((row) -> new ProductRequest.VehicleRow(row.vehicleClassId(), capacities.get(row.vehicleClassId()),
 						row.price()))
 				.toList();
-			return option.withPeople(new ProductRequest.OptionPeople("byVehicle", List.of(), rows), option.prices());
+			return option.withPeople(new ProductRequest.OptionPeople("byVehicle", List.of(), rows,
+					option.people().vehicleCharge()), option.prices());
 		}).toList());
 	}
 

@@ -90,7 +90,8 @@ class LabelsIntegrationTests extends IntegrationTestBase {
 		String ourikaId = ourika.get("id").asString();
 		assertThat(names(ourika.get("labels"))).containsExactly("Best seller", "New");
 		String desert = created(owner.post("/api/products", product("Desert"))).get("id").asString();
-		assertThat(ok(owner.get("/api/products/" + desert)).get("labels")).isEmpty();
+		// Batch 10: a product always has a label (the tests' default one when none is given).
+		assertThat(names(ok(owner.get("/api/products/" + desert)).get("labels"))).containsExactly("Test default label");
 
 		// The list: labels on every row, and the filter (any of).
 		JsonNode rows = ok(owner.get("/api/products")).get("items");
@@ -101,11 +102,11 @@ class LabelsIntegrationTests extends IntegrationTestBase {
 		assertThat(ok(owner.get("/api/products?labelIds=" + old)).get("items")).isEmpty();
 		assertThat(ok(owner.get("/api/labels/" + best)).get("productCount").asLong()).isEqualTo(1);
 
-		// An update without labelIds keeps them; [] removes them.
+		// Batch 10: every save sends at least one label ([] is refused).
 		JsonNode full = ok(owner.get("/api/products/" + ourikaId));
 		String body = product("Ourika 2");
-		assertThat(names(ok(owner.put("/api/products/" + ourikaId, body)).get("labels"))).containsExactly("Best seller",
-				"New");
+		assertThat(names(ok(owner.put("/api/products/" + ourikaId, withLabels(body, best, fresh))).get("labels")))
+			.containsExactly("Best seller", "New");
 
 		// A turned-off label can stay but can't be added.
 		ok(owner.patch("/api/labels/" + best + "/active", "{\"active\":false}"));
@@ -117,14 +118,14 @@ class LabelsIntegrationTests extends IntegrationTestBase {
 		assertThat(refused.body()).contains("labelIds[0]: this label is turned off");
 		assertThat(owner.put("/api/products/" + desert, withLabels(product("Desert"), UUID.randomUUID().toString()))
 			.body()).contains("labelIds[0]: unknown label");
-		assertThat(ok(owner.put("/api/products/" + ourikaId, withLabels(body))).get("labels")).isEmpty();
+		assertThat(owner.put("/api/products/" + ourikaId, withLabels(body)).body()).contains("labelIds: required");
 		assertThat(full.get("labels")).hasSize(2);
 
 		// Action log: the product's label changes.
 		List<String> changes = this.jdbc.queryForList("""
 				SELECT new_value::text FROM audit_log WHERE action = 'PRODUCT_LABELS_CHANGED' AND target_id = ?
 				ORDER BY id""", String.class, ourikaId);
-		assertThat(changes).hasSize(3);
+		assertThat(changes).hasSize(2);
 		assertThat(changes.get(1)).contains("\"removed\": [\"New\"]");
 	}
 

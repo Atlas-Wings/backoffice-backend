@@ -889,7 +889,7 @@ public class PublicFormService {
 				.forEach((row) -> vehicles.add(new PublicFormResponse.Vehicle(row.vehicleClassId(),
 						vehicleNames.get(row.vehicleClassId()), row.maxPeople(), row.price())));
 		}
-		return new PublicFormResponse.OptionPeople(people.mode(), types, vehicles);
+		return new PublicFormResponse.OptionPeople(people.mode(), types, vehicles, people.vehicleCharge());
 	}
 
 	/** The option's people per booking (the form's people pickers use it). */

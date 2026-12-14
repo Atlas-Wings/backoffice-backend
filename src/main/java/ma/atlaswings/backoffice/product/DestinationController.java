@@ -61,7 +61,7 @@ public class DestinationController {
 		return this.destinations.create(actor.id(), body);
 	}
 
-	@Operation(summary = "Rename or recolour", description = "{name?, colour?}. 400, 404, 409 destination_name_taken.")
+	@Operation(summary = "Name and colour are fixed (batch 10)", description = "The same {name?, colour?} = no change; a different one = 409 destination_locked.")
 	@RequiresPermission("destinations.edit")
 	@PatchMapping("/{id}")
 	public DestinationService.Destination patch(@AuthenticationPrincipal AuthUser actor, @PathVariable UUID id,
@@ -69,7 +69,7 @@ public class DestinationController {
 		return this.destinations.update(actor.id(), id, body);
 	}
 
-	@Operation(summary = "Rename or recolour (same as PATCH)", description = "{name?, colour?}. 400, 404, 409.")
+	@Operation(summary = "Same as PATCH", description = "Name and colour are fixed: 409 destination_locked when they differ.")
 	@RequiresPermission("destinations.edit")
 	@PutMapping("/{id}")
 	public DestinationService.Destination update(@AuthenticationPrincipal AuthUser actor, @PathVariable UUID id,

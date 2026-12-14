@@ -75,24 +75,21 @@ class DestinationsIntegrationTests extends IntegrationTestBase {
 			.isEqualTo(201);
 
 		String id = marrakech.get("id").asString();
-		// PUT and PATCH both rename / recolour.
-		JsonNode recoloured = ok(owner.put("/api/destinations/" + id, "{\"colour\":\"teal\"}"));
-		assertThat(recoloured.get("name").asString()).isEqualTo("Marrakech Medina");
-		assertThat(recoloured.get("colour").asString()).isEqualTo("teal");
-		assertThat(ok(owner.patch("/api/destinations/" + id, "{\"name\":\"Marrakech\"}")).get("name").asString())
-			.isEqualTo("Marrakech");
-		assertError(owner.put("/api/destinations/" + id, "{\"name\":\"AGAFAY\"}"), 409, "destination_name_taken");
+		// Batch 10: the name and colour are fixed after create (the same values are fine); on/off stays.
+		assertError(owner.put("/api/destinations/" + id, "{\"colour\":\"teal\"}"), 409, "destination_locked");
+		assertError(owner.patch("/api/destinations/" + id, "{\"name\":\"Marrakech\"}"), 409, "destination_locked");
+		assertThat(ok(owner.put("/api/destinations/" + id, "{\"name\":\"Marrakech Medina\",\"colour\":\"#b4461f\"}"))
+			.get("name").asString()).isEqualTo("Marrakech Medina");
 		assertThat(ok(owner.patch("/api/destinations/" + id + "/active", "{\"active\":false}")).get("active")
 			.asBoolean()).isFalse();
 		assertError(owner.get("/api/destinations/" + UUID.randomUUID()), 404, "destination_not_found");
 
 		assertThat(names(ok(owner.get("/api/destinations?active=true")))).containsExactly("Agafay", "y".repeat(60));
-		assertThat(names(ok(owner.get("/api/destinations?active=false")))).containsExactly("Marrakech");
+		assertThat(names(ok(owner.get("/api/destinations?active=false")))).containsExactly("Marrakech Medina");
 		assertThat(this.jdbc.queryForList(
 				"SELECT action FROM audit_log WHERE target_type = 'DESTINATION' AND target_id = ? ORDER BY id",
 				String.class, id))
-			.containsExactly("DESTINATION_CREATED", "DESTINATION_UPDATED", "DESTINATION_UPDATED",
-					"DESTINATION_DEACTIVATED");
+			.containsExactly("DESTINATION_CREATED", "DESTINATION_DEACTIVATED");
 	}
 
 	@Test
@@ -115,12 +112,17 @@ class DestinationsIntegrationTests extends IntegrationTestBase {
 				ORDER BY id DESC LIMIT 1""", String.class, productId))
 			.contains("Agafay", "Medina");
 
-		// Unknown ids are refused; left out = unchanged.
+		// Unknown ids are refused; every save needs at least one (batch 10).
 		HttpResponse<String> unknown = owner.post("/api/products",
 				withDestinations(product("Other"), UUID.randomUUID().toString()));
 		assertError(unknown, 400, "invalid_product");
 		assertThat(unknown.body()).contains("destinationIds[0]: unknown destination");
-		JsonNode same = ok(owner.put("/api/products/" + productId, product("Desert dinner")));
+		HttpResponse<String> none = owner.put("/api/products/" + productId,
+				withDestinations(product("Desert dinner")).replace("\"destinationIds\":[]", "\"destinationIds\":[]"));
+		assertError(none, 400, "invalid_product");
+		assertThat(none.body()).contains("destinationIds: required");
+		JsonNode same = ok(owner.put("/api/products/" + productId, withDestinations(product("Desert dinner"), agafay,
+				medina)));
 		assertThat(names(same.get("destinations"))).containsExactly("Agafay", "Medina");
 
 		// Public form: the active ones, {name, colour}.
@@ -177,7 +179,7 @@ class DestinationsIntegrationTests extends IntegrationTestBase {
 		ok(owner.put("/api/users/" + manager.getId() + "/permissions",
 				"{\"permissions\":[\"destinations.create\",\"destinations.edit\",\"destinations.delete\"]}"));
 		assertThat(client.post("/api/destinations", "{\"name\":\"Fes\"}").statusCode()).isEqualTo(201);
-		assertThat(client.put("/api/destinations/" + id, "{\"colour\":\"red\"}").statusCode()).isEqualTo(200);
+		assertThat(client.put("/api/destinations/" + id, "{\"colour\":\"red\"}").statusCode()).isEqualTo(409);
 		assertThat(client.delete("/api/destinations/" + id).statusCode()).isEqualTo(200);
 		ok(owner.put("/api/users/" + manager.getId() + "/permissions", "{\"permissions\":[\"bookings.view\"]}"));
 		assertError(client.get("/api/destinations"), 403, "missing_permission");

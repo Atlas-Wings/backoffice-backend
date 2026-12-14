@@ -172,6 +172,24 @@ class PerksVehiclesOpenHoursIntegrationTests extends IntegrationTestBase {
 		assertThat(tenNow.get("price").get("total").decimalValue()).isEqualByComparingTo("100");
 		ok(owner.put("/api/config/vehicle-classes/" + this.van, "{\"name\":\"Test B6 van\",\"capacity\":8}"));
 
+		// Batch 10: per seat = the price x the people; a wrong value is refused; the default is VEHICLE.
+		assertThat(option.get("people").get("vehicleCharge").asString()).isEqualTo("VEHICLE");
+		assertThat(owner.post("/api/products", product(vehicleOption("""
+				[{"vehicleClassId":"%s","price":100}]""".formatted(this.van)).replace("\"mode\":\"byVehicle\"",
+				"\"mode\":\"byVehicle\",\"vehicleCharge\":\"seat\""), "[]").replace("Agafay", "Seat tour")).body())
+			.contains("options[0].people.vehicleCharge: VEHICLE or SEAT");
+		JsonNode seats = created(owner.post("/api/products", product(vehicleOption("""
+				[{"vehicleClassId":"%s","price":15}]""".formatted(this.van)).replace("\"mode\":\"byVehicle\"",
+				"\"mode\":\"byVehicle\",\"vehicleCharge\":\"SEAT\""), "[]").replace("Agafay", "Seat tour 2")));
+		JsonNode seatQuote = ok(owner.post("/api/bookings/quote", manual(seats.get("id").asString(),
+				seats.get("options").get(0).get("id").asString(), "09:00", 4, "")));
+		assertThat(seatQuote.get("price").get("total").decimalValue()).isEqualByComparingTo("60");
+		assertThat(seatQuote.get("price").get("people").get(0).get("label").asString())
+			.isEqualTo("Travelers (Test B6 van, per seat)");
+		JsonNode seatView = ok(client().get("/api/public/form?brand=" + BRAND + "&product=" + seats.get("id").asString()))
+			.get("product");
+		assertThat(seatView.get("options").get(0).get("people").get("vehicleCharge").asString()).isEqualTo("SEAT");
+
 		// The public form: the vehicles (cheapest first), WhatsApp when none fits, the customer's pick.
 		JsonNode view = ok(client().get("/api/public/form?brand=" + BRAND + "&product=" + id)).get("product");
 		JsonNode vehicles = view.get("options").get(0).get("people").get("vehicles");
