@@ -44,11 +44,14 @@ import tools.jackson.databind.json.JsonMapper;
  * Later in v4 (batch 5): {@code navCountModules}, the sidebar count switch per module
  * ({@link #NAV_COUNT_MODULES} to true/false, a missing module = true; unknown ids refused; optional on PUT:
  * missing keeps the saved map). Always returned with every known module.
+ * Later in v4 (batch 11): {@code productTabs} (the product editor shows one section at a time, default off),
+ * optional like {@code menuOpenOnHover}.
  */
 public record AppearancePreferences(int version, String theme, String template, String accent, String shape,
 		String sidebar, String font, String textSize, String iconSet, String iconStyle, String density,
 		boolean reduceMotion, boolean activeMarker, boolean menuOpenOnHover, boolean stickyHeaders,
-		boolean showTooltips, boolean showNavCounts, boolean subMenuOpenOnHover, Map<String, Boolean> navCountModules,
+		boolean showTooltips, boolean showNavCounts, boolean subMenuOpenOnHover, boolean productTabs,
+		Map<String, Boolean> navCountModules,
 		List<String> customAccents) {
 
 	public AppearancePreferences {
@@ -75,7 +78,7 @@ public record AppearancePreferences(int version, String theme, String template, 
 
 	/** On/off fields a PUT may leave out: the saved value (or the default) is kept. */
 	static final Set<String> OPTIONAL_SWITCHES = Set.of("menuOpenOnHover", "stickyHeaders", "showTooltips",
-			"showNavCounts", "subMenuOpenOnHover");
+			"showNavCounts", "subMenuOpenOnHover", "productTabs");
 
 	static final String VERSION = "version";
 
@@ -123,6 +126,7 @@ public record AppearancePreferences(int version, String theme, String template, 
 		switches.put("showTooltips", true);
 		switches.put("showNavCounts", true);
 		switches.put("subMenuOpenOnHover", false);
+		switches.put("productTabs", false);
 		return Collections.unmodifiableMap(switches);
 	}
 
@@ -307,7 +311,7 @@ public record AppearancePreferences(int version, String theme, String template, 
 		return new AppearancePreferences(this.version, this.theme, this.template, this.accent, this.shape,
 				this.sidebar, this.font, this.textSize, this.iconSet, this.iconStyle, this.density, this.reduceMotion,
 				this.activeMarker, this.menuOpenOnHover, this.stickyHeaders, this.showTooltips, this.showNavCounts,
-				this.subMenuOpenOnHover, value, this.customAccents);
+				this.subMenuOpenOnHover, this.productTabs, value, this.customAccents);
 	}
 
 	/**
@@ -375,7 +379,8 @@ public record AppearancePreferences(int version, String theme, String template, 
 				value(values, "textSize"), value(values, "iconSet"), value(values, "iconStyle"),
 				value(values, "density"), flag(flags, "reduceMotion"), flag(flags, "activeMarker"),
 				flag(flags, "menuOpenOnHover"), flag(flags, "stickyHeaders"), flag(flags, "showTooltips"),
-				flag(flags, "showNavCounts"), flag(flags, "subMenuOpenOnHover"), null, customAccents);
+				flag(flags, "showNavCounts"), flag(flags, "subMenuOpenOnHover"), flag(flags, "productTabs"), null,
+				customAccents);
 	}
 
 	private static String value(Map<String, String> values, String key) {
@@ -396,6 +401,7 @@ public record AppearancePreferences(int version, String theme, String template, 
 			case "showTooltips" -> this.showTooltips;
 			case "showNavCounts" -> this.showNavCounts;
 			case "subMenuOpenOnHover" -> this.subMenuOpenOnHover;
+			case "productTabs" -> this.productTabs;
 			default -> throw new IllegalArgumentException(key);
 		};
 	}

@@ -24,7 +24,7 @@ class WorkspaceAppearanceIntegrationTests extends IntegrationTestBase {
 			{"version":4,"theme":"dark","template":"sage-garden","accent":"#b4461f","shape":"pill","sidebar":"lined",\
 			"font":"dm-sans","textSize":"lg","iconSet":"iconsax","iconStyle":"bulk","density":"compact",\
 			"reduceMotion":true,"activeMarker":true,"menuOpenOnHover":true,"stickyHeaders":false,"showTooltips":false,\
-			"showNavCounts":false,"subMenuOpenOnHover":true,\
+			"showNavCounts":false,"subMenuOpenOnHover":true,"productTabs":false,\
 			"navCountModules":{"bookings":false,"action-log":true},"customAccents":["#b4461f","#123456"]}""";
 
 	@BeforeEach

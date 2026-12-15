@@ -3,6 +3,7 @@ package ma.atlaswings.backoffice.transfer;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.net.http.HttpResponse;
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
@@ -298,27 +299,68 @@ class TransferFormIntegrationTests extends IntegrationTestBase {
 				.isEqualTo("https://transfer.atlaswings.ma?paid=" + sent.get("reference").asString());
 			assertThat(this.jdbc.queryForObject("SELECT count(*) FROM bookings WHERE status = 'AWAITING_PAYMENT'",
 					Integer.class)).isEqualTo(2);
+			// Each leg keeps the resolved rule and its part of the deposit (27 of 54 = 13.50 each).
+			assertThat(this.jdbc.queryForList("SELECT payment_rule->>'depositType' || ' ' || total || ' ' || deposit_due "
+					+ "FROM bookings ORDER BY trip_date, start_time", String.class))
+				.containsExactly("percent 27.00 13.50", "percent 27.00 13.50");
 
 			// Stripe says paid: both legs confirmed and fully paid (27 each).
-			String payload = "{\"id\":\"evt_trf_1\",\"object\":\"event\",\"type\":\"checkout.session.completed\","
-					+ "\"data\":{\"object\":{\"id\":\"" + this.paymentGateway.created.get(0).sessionId()
-					+ "\",\"payment_status\":\"paid\",\"amount_total\":5400,\"payment_intent\":\"pi_trf_1\"}}}";
-			long t = Instant.now().getEpochSecond();
-			javax.crypto.Mac mac = javax.crypto.Mac.getInstance("HmacSHA256");
-			mac.init(new javax.crypto.spec.SecretKeySpec(
-					ma.atlaswings.backoffice.FakePaymentGateway.WEBHOOK_SECRET.getBytes(java.nio.charset.StandardCharsets.UTF_8),
-					"HmacSHA256"));
-			String signature = java.util.HexFormat.of()
-				.formatHex(mac.doFinal((t + "." + payload).getBytes(java.nio.charset.StandardCharsets.UTF_8)));
-			assertThat(client().header("Stripe-Signature", "t=" + t + ",v1=" + signature)
-				.post("/api/public/payments/stripe/webhook", payload).statusCode()).isEqualTo(200);
+			assertThat(paidWebhook("evt_trf_1", this.paymentGateway.created.get(0).sessionId(), 5400)).isEqualTo(200);
 			assertThat(this.jdbc.queryForList("SELECT status || ' ' || payment_status || ' ' || amount_paid FROM bookings "
 					+ "ORDER BY trip_date, start_time", String.class))
 				.containsExactly("CONFIRMED FULLY_PAID 27.00", "CONFIRMED FULLY_PAID 27.00");
+
+			// A deposit on a new round trip: each leg gets its own deposit (13.50), not 27 + 0.
+			JsonNode deposit = created(client().post(requests(), request(trip("roundTrip", 2, 2, "10:00", "18:00", ""),
+					this.sedan, "\"flight\":\"AT 805\",\"payment\":\"deposit\",")));
+			assertThat(deposit.get("payment").get("amount").decimalValue()).isEqualByComparingTo("27");
+			assertThat(paidWebhook("evt_trf_2", this.paymentGateway.created.get(1).sessionId(), 2700)).isEqualTo(200);
+			assertThat(this.jdbc.queryForList("SELECT status || ' ' || payment_status || ' ' || amount_paid FROM bookings "
+					+ "WHERE reference = ? OR transfer->>'linkedBookingId' = (SELECT id::text FROM bookings WHERE reference = ?)",
+					String.class, deposit.get("reference").asString(), deposit.get("reference").asString()))
+				.containsExactly("CONFIRMED DEPOSIT_PAID 13.50", "CONFIRMED DEPOSIT_PAID 13.50");
+
+			// The transfer's own rule wins over the default: fixed 5 EUR on a one-way trip.
+			ok(owner.put("/api/config/transfer-settings", settings(true, prices(), false, 10, extras())
+				.replace("\"rules\":{", "\"rules\":{\"payment\":{\"depositType\":\"fixed\",\"depositValue\":5},")));
+			String oneWay = created(client().post(requests(), request(trip("oneWay", 2, 2, "10:00", null, ""), this.sedan,
+					"\"flight\":\"AT 805\","))).get("reference").asString();
+			assertThat(this.jdbc.queryForObject("SELECT payment_rule->>'depositType' || ' ' || deposit_due FROM bookings "
+					+ "WHERE reference = ?", String.class, oneWay)).isEqualTo("fixed 5.00");
 		}
 		finally {
 			this.jdbc.update("UPDATE form_settings SET settings = ?::jsonb WHERE id = 1", formSettings);
 		}
+	}
+
+	@Test
+	void legDepositsAreSplitLikeTheTotals() {
+		var fixed = new ma.atlaswings.backoffice.product.ProductRequest.Payment("fixed", new BigDecimal("5.00"), true);
+		var none = ma.atlaswings.backoffice.product.PaymentRules.NONE;
+		assertThat(TransferService.legDeposits(fixed, new BigDecimal("25.00"), null)[0]).isEqualByComparingTo("5");
+		assertThat(TransferService.legDeposits(fixed, new BigDecimal("30.00"), new BigDecimal("20.00")))
+			.containsExactly(new BigDecimal("3.00"), new BigDecimal("2.00"));
+		assertThat(TransferService.legDeposits(fixed, new BigDecimal("10.00"), new BigDecimal("20.00")))
+			.containsExactly(new BigDecimal("1.67"), new BigDecimal("3.33"));
+		assertThat(TransferService.legDeposits(none, new BigDecimal("30.00"), new BigDecimal("20.00")))
+			.containsExactly(new BigDecimal("30.00"), new BigDecimal("20.00"));
+	}
+
+	/** A signed checkout.session.completed for the fake Stripe; returns the HTTP status. */
+	private int paidWebhook(String eventId, String sessionId, long cents) throws Exception {
+		String payload = "{\"id\":\"" + eventId + "\",\"object\":\"event\",\"type\":\"checkout.session.completed\","
+				+ "\"data\":{\"object\":{\"id\":\"" + sessionId + "\",\"payment_status\":\"paid\",\"amount_total\":"
+				+ cents + ",\"payment_intent\":\"pi_" + eventId + "\"}}}";
+		long t = Instant.now().getEpochSecond();
+		javax.crypto.Mac mac = javax.crypto.Mac.getInstance("HmacSHA256");
+		mac.init(new javax.crypto.spec.SecretKeySpec(
+				ma.atlaswings.backoffice.FakePaymentGateway.WEBHOOK_SECRET.getBytes(java.nio.charset.StandardCharsets.UTF_8),
+				"HmacSHA256"));
+		String signature = java.util.HexFormat.of()
+			.formatHex(mac.doFinal((t + "." + payload).getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+		return client().header("Stripe-Signature", "t=" + t + ",v1=" + signature)
+			.post("/api/public/payments/stripe/webhook", payload)
+			.statusCode();
 	}
 
 	// ---------------------------------------------------------------- helpers

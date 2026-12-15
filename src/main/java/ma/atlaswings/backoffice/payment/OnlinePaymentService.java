@@ -231,7 +231,10 @@ public class OnlinePaymentService {
 		};
 	}
 
-	/** Paid: the amount on the bookings (outbound first), CONFIRMED, the confirmation email. */
+	/**
+	 * Paid: the amount on the bookings (each leg's deposit first, then outbound first up to each total, the rest on
+	 * the last), CONFIRMED, the confirmation email.
+	 */
 	private String paid(JsonNode session) {
 		if (!"paid".equals(session.path("payment_status").asString(""))) {
 			return "not paid yet";
@@ -246,17 +249,22 @@ public class OnlinePaymentService {
 		this.jdbc.update("UPDATE payment_checkouts SET status = 'paid' WHERE id = ?", checkout.get("id"));
 		BigDecimal left = BigDecimal.valueOf(session.path("amount_total").asLong(0)).movePointLeft(2);
 		String intent = session.path("payment_intent").isString() ? session.path("payment_intent").asString() : null;
-		List<UUID> ids = ids(checkout.get("booking_ids"));
+		List<UUID> ids = new ArrayList<>();
+		List<Map<String, Object>> rows = new ArrayList<>();
+		for (UUID id : ids(checkout.get("booking_ids"))) {
+			Map<String, Object> b = booking(id);
+			if (b != null) {
+				ids.add(id);
+				rows.add(b);
+			}
+		}
+		BigDecimal[] shares = shares(rows, left);
 		for (int i = 0; i < ids.size(); i++) {
 			UUID id = ids.get(i);
-			Map<String, Object> b = booking(id);
-			if (b == null) {
-				continue;
-			}
+			Map<String, Object> b = rows.get(i);
 			BigDecimal total = (BigDecimal) b.get("total");
 			BigDecimal paid = (BigDecimal) b.get("amount_paid");
-			BigDecimal share = (i == ids.size() - 1) ? left : left.min(total.subtract(paid).max(BigDecimal.ZERO));
-			left = left.subtract(share);
+			BigDecimal share = shares[i];
 			BigDecimal nowPaid = paid;
 			if (share.signum() > 0) {
 				recordPayment(id, "payment", share, sessionId, intent, null);
@@ -349,6 +357,33 @@ public class OnlinePaymentService {
 			expired(session);
 			afterCommit(() -> this.gateway.expire(session));
 		}
+	}
+
+	/**
+	 * How a paid amount is split over the bookings: first what is left of each deposit, then what is left of each
+	 * total (in order), anything more on the last one.
+	 */
+	static BigDecimal[] shares(List<Map<String, Object>> bookings, BigDecimal amount) {
+		BigDecimal[] shares = new BigDecimal[bookings.size()];
+		java.util.Arrays.fill(shares, BigDecimal.ZERO);
+		BigDecimal left = amount;
+		for (String upTo : List.of("deposit_due", "total")) {
+			for (int i = 0; i < bookings.size() && left.signum() > 0; i++) {
+				Map<String, Object> b = bookings.get(i);
+				BigDecimal limit = (BigDecimal) b.get(upTo);
+				if (limit == null) {
+					continue;
+				}
+				BigDecimal open = limit.subtract((BigDecimal) b.get("amount_paid")).subtract(shares[i]).max(BigDecimal.ZERO);
+				BigDecimal take = left.min(open);
+				shares[i] = shares[i].add(take);
+				left = left.subtract(take);
+			}
+		}
+		if (left.signum() > 0 && shares.length > 0) {
+			shares[shares.length - 1] = shares[shares.length - 1].add(left);
+		}
+		return shares;
 	}
 
 	// ---------------------------------------------------------------- payment links (staff, existing bookings)

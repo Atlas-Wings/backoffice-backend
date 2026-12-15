@@ -297,14 +297,18 @@ public class TransferService {
 
 		UUID outboundId = UUID.randomUUID();
 		UUID returnId = trip.roundTrip() ? UUID.randomUUID() : null;
+		// The deposit rule (default resolved) and the deposit due per leg, split like the totals (batch 11).
+		ma.atlaswings.backoffice.product.ProductRequest.Payment rule = rule(s);
+		BigDecimal[] deposits = legDeposits(rule, legTotal(price.outbound(), price.extraLines()),
+				trip.roundTrip() ? legTotal(price.returnLeg(), List.of()) : null);
 		String outboundReference = insertLeg(outboundId, returnId, "outbound", trip, trip.outbound(), trip.from(),
 				trip.to(), trip.pickup(), flight, car, price.outbound(), price.extraLines(), productId, option, brand,
-				channelId, details, contact, note);
+				channelId, details, contact, note, rule, deposits[0]);
 		String returnReference = null;
 		if (trip.roundTrip()) {
 			returnReference = insertLeg(returnId, outboundId, "return", trip, trip.returnLeg(), trip.to(), trip.from(),
 					trip.returnPickup(), returnFlight, car, price.returnLeg(), List.of(), productId, option, brand,
-					channelId, details, contact, note);
+					channelId, details, contact, note, rule, deposits[1]);
 		}
 		if (choice == null) {
 			return new TransferResponse.Created(outboundReference, returnReference);
@@ -320,14 +324,39 @@ public class TransferService {
 		return new TransferResponse.Created(outboundReference, returnReference, start);
 	}
 
-	private String insertLeg(UUID id, UUID linkedId, String leg, Trip trip, TransferRouter.Route route, Point from,
-			Point to, LocalDateTime pickup, String flight, Car car, LegAmount amount, List<Map<String, Object>> extras,
-			UUID productId, TransferCatalog.Option option, Brand brand, UUID channelId, Map<String, Object> details,
-			Contact contact, String note) {
+	/** A leg's total: its price and its extras. */
+	private static BigDecimal legTotal(LegAmount amount, List<Map<String, Object>> extras) {
 		BigDecimal extrasTotal = extras.stream()
 			.map((e) -> (BigDecimal) e.get("amount"))
 			.reduce(BigDecimal.ZERO, BigDecimal::add);
-		BigDecimal total = amount.total().add(extrasTotal).setScale(2, RoundingMode.HALF_UP);
+		return amount.total().add(extrasTotal).setScale(2, RoundingMode.HALF_UP);
+	}
+
+	/**
+	 * The deposit due per leg: the rule's deposit on the whole price, split like the leg totals (the return leg
+	 * gets the rest, so the two add up); no deposit = the leg's total.
+	 * @param back the return leg's total, or null for a one-way trip
+	 */
+	static BigDecimal[] legDeposits(ma.atlaswings.backoffice.product.ProductRequest.Payment rule, BigDecimal out,
+			BigDecimal back) {
+		BigDecimal whole = (back != null) ? out.add(back) : out;
+		BigDecimal deposit = ma.atlaswings.backoffice.product.PaymentRules.deposit(rule, whole);
+		if (deposit == null) {
+			return new BigDecimal[] { out, back };
+		}
+		if (back == null || whole.signum() == 0) {
+			return new BigDecimal[] { deposit, (back != null) ? BigDecimal.ZERO.setScale(2) : null };
+		}
+		BigDecimal first = deposit.multiply(out).divide(whole, 2, RoundingMode.HALF_UP).min(out);
+		return new BigDecimal[] { first, deposit.subtract(first).min(back) };
+	}
+
+	private String insertLeg(UUID id, UUID linkedId, String leg, Trip trip, TransferRouter.Route route, Point from,
+			Point to, LocalDateTime pickup, String flight, Car car, LegAmount amount, List<Map<String, Object>> extras,
+			UUID productId, TransferCatalog.Option option, Brand brand, UUID channelId, Map<String, Object> details,
+			Contact contact, String note, ma.atlaswings.backoffice.product.ProductRequest.Payment rule,
+			BigDecimal depositDue) {
+		BigDecimal total = legTotal(amount, extras);
 		int people = trip.adults() + trip.children();
 		Map<String, Object> line = new LinkedHashMap<>();
 		line.put("code", "traveler");
@@ -368,7 +397,7 @@ public class TransferService {
 				        'FORM', ?, ?, ?::jsonb, ?, ?, ?::jsonb, ?::jsonb)""", id, reference, productId, option.id(),
 				option.name(), Date.valueOf(pickup.toLocalDate()), pickup.toLocalTime().toString(),
 				this.json.writeValueAsString(List.of(line)), people, people, this.json.writeValueAsString(extras),
-				"{\"depositType\":\"none\",\"depositValue\":null,\"allowFullPayment\":true}", total, total,
+				this.json.writeValueAsString(rule), total, depositDue,
 				cut(from.label(), 200), flight, car.id(), contact.name(), contact.phone(), contact.email(), brand.id(),
 				channelId, this.json.writeValueAsString(details), now, now,
 				this.json.writeValueAsString(Map.of("mode", "other", "address", cut(to.label(), 200))),

@@ -51,7 +51,7 @@ CREATE TABLE stripe_events (
 );
 
 -- 5. Settings: the form settings get the payment section (off, no default deposit, 30 minutes to pay); the
---    transfer settings follow the default rule.
+--    existing transfer settings keep no deposit (none); a later save without it = default.
 UPDATE form_settings
 SET settings = jsonb_set(settings || '{"version": 3}'::jsonb, '{payment}',
         '{"onlineEnabled": false, "defaultRule": {"depositType": "none", "depositValue": null, "allowFullPayment": true},
@@ -59,5 +59,5 @@ SET settings = jsonb_set(settings || '{"version": 3}'::jsonb, '{payment}',
 WHERE id = 1 AND NOT (settings ? 'payment');
 UPDATE transfer_settings
 SET settings = jsonb_set(settings, '{rules,payment}',
-        '{"depositType": "default", "depositValue": null, "allowFullPayment": true}'::jsonb)
+        '{"depositType": "none", "depositValue": null, "allowFullPayment": true}'::jsonb)
 WHERE id = 1 AND NOT (settings -> 'rules' ? 'payment');
