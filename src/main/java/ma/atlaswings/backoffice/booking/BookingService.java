@@ -87,7 +87,9 @@ public class BookingService {
 
 	static final String CURRENCY = "EUR";
 
-	static final List<String> STATUSES = List.of("NEW", "CONFIRMED", "ASSIGNED", "DONE", "CANCELLED");
+	/** AWAITING_PAYMENT (batch 11): a form booking waiting for its online payment (seats held). */
+	static final List<String> STATUSES = List.of("NEW", "AWAITING_PAYMENT", "CONFIRMED", "ASSIGNED", "DONE",
+			"CANCELLED");
 
 	/** Batch 8: derived from amountPaid ({@link #paymentStatus}); PARTIALLY_PAID = "Partly paid". */
 	static final List<String> PAYMENT_STATUSES = List.of("UNPAID", "DEPOSIT_PAID", "PARTIALLY_PAID", "FULLY_PAID");
@@ -157,9 +159,16 @@ public class BookingService {
 
 	private final SecureRandom random = new SecureRandom();
 
+	private final ma.atlaswings.backoffice.payment.PaymentGateway gateway;
+
+	private final ma.atlaswings.backoffice.payment.OnlinePaymentService onlinePayments;
+
 	public BookingService(JdbcTemplate jdbc, JsonMapper json, ProductCalendarService calendar,
 			FormSettingsService formSettings, AuditLog auditLog, Clock clock,
-			@Value("${app.time-zone}") String timeZone) {
+			@Value("${app.time-zone}") String timeZone, ma.atlaswings.backoffice.payment.PaymentGateway gateway,
+			ma.atlaswings.backoffice.payment.OnlinePaymentService onlinePayments) {
+		this.gateway = gateway;
+		this.onlinePayments = onlinePayments;
 		this.jdbc = jdbc;
 		this.json = json;
 		this.calendar = calendar;
@@ -514,8 +523,8 @@ public class BookingService {
 	public Booking cancel(UUID actorId, UUID id, BookingInput.Cancel body) {
 		Stored before = loadForUpdate(id);
 		writable(before);
-		if (!List.of("NEW", "CONFIRMED", "ASSIGNED").contains(before.status())) {
-			throw invalidStatus("Only a New, Confirmed or Assigned booking can be cancelled.");
+		if (!List.of("NEW", "AWAITING_PAYMENT", "CONFIRMED", "ASSIGNED").contains(before.status())) {
+			throw invalidStatus("Only a New, Awaiting payment, Confirmed or Assigned booking can be cancelled.");
 		}
 		List<String> reasons = new ArrayList<>();
 		String reason = (body != null) ? blankToNull(body.reason()) : null;
@@ -962,7 +971,10 @@ public class BookingService {
 						: BookingPricing.people(option, counts, day::price);
 		d.extras = (tripChanged || extrasChanged) ? BookingPricing.extras(productExtras, chosen, d.people)
 				: existing.extras();
-		d.paymentRule = (existing == null || tripChanged || extrasChanged) ? product.payment()
+		// Batch 11: a product set to "default" takes the form settings' rule (stored as the rule that applied).
+		d.paymentRule = (existing == null || tripChanged || extrasChanged)
+				? ma.atlaswings.backoffice.product.PaymentRules.effective(product.payment(),
+						this.formSettings.current().payment().defaultRule())
 				: existing.paymentRule();
 		d.total = BookingPricing.total(d.people, d.extras);
 		if (d.pickupZone != null) {
@@ -1341,6 +1353,7 @@ public class BookingService {
 				SELECT name FROM path ORDER BY depth DESC""", String.class, s.productCategoryId());
 		ProductRef ref = productRef(s);
 		tools.jackson.databind.node.ObjectNode transfer = transfer(s.id());
+		List<BookingResponse.PaymentRecord> payments = payments(s.id());
 		return new Booking(s.id(), s.reference(), s.createdAt(),
 				new ProductDetails(s.productId(), s.productName(), ref.mainImageUrl(), path, s.productPickup()),
 				s.optionId(), s.optionName(), s.tripDate(), s.startTime(), s.peopleCount(), peopleCounts(s),
@@ -1355,9 +1368,34 @@ public class BookingService {
 				(s.cancelReason() != null) ? new CancelInfo(s.cancelReason(), s.cancelNote(), s.cancelledAt(),
 						ref(s.cancelledBy(), s.cancelledByName())) : null,
 				s.seenAt() != null, locked(s, today), s.lockedAt(), toCheck(s, today), s.updatedAt(),
-				ref(s.updatedBy(), s.updatedByName()), cardText(s) + transferCard(transfer),
+				ref(s.updatedBy(), s.updatedByName()), cardText(s) + transferCard(transfer) + paidOnlineCard(payments),
 				(day.brandStopped() && !"CANCELLED".equals(s.status())) ? List.of("brand_stopped") : List.of(),
-				s.formDetails(), history(s.id()), s.pickupZone(), s.guide(), s.dropoff(), s.optionPrivacy(), transfer);
+				s.formDetails(), history(s.id()), s.pickupZone(), s.guide(), s.dropoff(), s.optionPrivacy(), transfer,
+				payments, this.onlinePayments.openLink(s.id()));
+	}
+
+	/** Batch 11: the online payments and refunds of a booking, newest first. */
+	private List<BookingResponse.PaymentRecord> payments(UUID id) {
+		return this.jdbc.query("""
+				SELECT id, provider, kind, amount, currency, stripe_payment_intent, created_at FROM booking_payments
+				WHERE booking_id = ? ORDER BY created_at DESC, id""",
+				(rs, n) -> new BookingResponse.PaymentRecord(rs.getObject("id", UUID.class), rs.getString("provider"),
+						rs.getString("kind"), rs.getBigDecimal("amount"), rs.getString("currency"),
+						rs.getTimestamp("created_at").toInstant(),
+						this.gateway.dashboardUrl(rs.getString("stripe_payment_intent"))),
+				id);
+	}
+
+	/** "Paid online: 45.00 EUR" (payments less refunds), when the booking was paid online. */
+	private static String paidOnlineCard(List<BookingResponse.PaymentRecord> payments) {
+		if (payments.isEmpty()) {
+			return "";
+		}
+		BigDecimal net = BigDecimal.ZERO;
+		for (BookingResponse.PaymentRecord p : payments) {
+			net = "refund".equals(p.kind()) ? net.subtract(p.amount()) : net.add(p.amount());
+		}
+		return "\nPaid online: " + net.setScale(2, RoundingMode.HALF_UP).toPlainString() + " " + CURRENCY;
 	}
 
 	/**

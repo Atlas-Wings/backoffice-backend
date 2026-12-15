@@ -38,7 +38,8 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class FormSettingsService {
 
-	public static final int CURRENT_VERSION = 2;
+	/** 3 = the online payment section (batch 11); a PUT with version 2 still works (payment kept). */
+	public static final int CURRENT_VERSION = 3;
 
 	static final String TARGET = "FORM_SETTINGS";
 
@@ -56,7 +57,8 @@ public class FormSettingsService {
 	/** The defaults (also for the parts a version 1 save does not have). */
 	public static final FormSettings DEFAULTS = new FormSettings(CURRENT_VERSION,
 			new FormSettings.Dates(24, 6, "08:00", "20:00", 15), new FormSettings.Tickets(15, true),
-			new FormSettings.Contact(List.of("en", "fr", "ar", "es"), true), new FormSettings.Help(null));
+			new FormSettings.Contact(List.of("en", "fr", "ar", "es"), true), new FormSettings.Help(null),
+			new FormSettings.PaymentSettings(false, ma.atlaswings.backoffice.product.PaymentRules.NONE, 30));
 
 	private final JdbcTemplate jdbc;
 
@@ -66,7 +68,11 @@ public class FormSettingsService {
 
 	private final Clock clock;
 
-	public FormSettingsService(JdbcTemplate jdbc, JsonMapper json, AuditLog auditLog, Clock clock) {
+	private final ma.atlaswings.backoffice.payment.PaymentGateway gateway;
+
+	public FormSettingsService(JdbcTemplate jdbc, JsonMapper json, AuditLog auditLog, Clock clock,
+			ma.atlaswings.backoffice.payment.PaymentGateway gateway) {
+		this.gateway = gateway;
 		this.jdbc = jdbc;
 		this.json = json;
 		this.auditLog = auditLog;
@@ -80,10 +86,15 @@ public class FormSettingsService {
 				FROM form_settings f LEFT JOIN users u ON u.id = f.updated_by WHERE f.id = 1""", (row, n) -> {
 			FormSettings s = read(row.getString("settings"));
 			UUID byId = row.getObject("by_id", UUID.class);
-			return new FormSettingsResponse(s.version(), s.dates(), s.tickets(), s.contact(), s.help(),
-					row.getTimestamp("updated_at").toInstant(),
+			return new FormSettingsResponse(s.version(), s.dates(), s.tickets(), s.contact(), s.help(), s.payment(),
+					onlinePaymentAvailable(s), row.getTimestamp("updated_at").toInstant(),
 					(byId != null) ? new UserResponse.Inviter(byId, row.getString("by_name")) : null);
 		});
+	}
+
+	/** Online payment can be offered: the owner's switch and the server's Stripe key (batch 11). */
+	public boolean onlinePaymentAvailable(FormSettings s) {
+		return s.payment().onlineEnabled() && this.gateway.available();
 	}
 
 	/** The current settings only (for the public booking form and the request checks). */
@@ -98,8 +109,8 @@ public class FormSettingsService {
 	 */
 	@Transactional
 	public FormSettingsResponse update(UUID actorId, JsonNode body) {
-		FormSettings next = parse(body);
 		FormSettings before = current();
+		FormSettings next = parse(body, before);
 		Instant now = this.clock.instant();
 		this.jdbc.update("UPDATE form_settings SET settings = ?::jsonb, updated_at = ?, updated_by = ? WHERE id = 1",
 				this.json.writeValueAsString(next), Timestamp.from(now), actorId);
@@ -109,15 +120,39 @@ public class FormSettingsService {
 		return get();
 	}
 
-	private FormSettings parse(JsonNode body) {
+	private FormSettings parse(JsonNode body, FormSettings before) {
 		if (body == null || !body.isObject()) {
 			throw invalid(List.of("body: must be a JSON object"));
 		}
 		List<String> reasons = new ArrayList<>();
-		keys(body, "", Set.of("version", "dates", "tickets", "contact", "help"), reasons);
+		keys(body, "", Set.of("version", "dates", "tickets", "contact", "help", "payment"), reasons);
 		JsonNode version = body.get("version");
-		if (version == null || !version.isIntegralNumber() || version.asInt() != CURRENT_VERSION) {
+		if (version == null || !version.isIntegralNumber() || (version.asInt() != CURRENT_VERSION && version.asInt() != 2)) {
 			reasons.add("version: must be " + CURRENT_VERSION);
+		}
+		// Online payment (batch 11): left out = kept.
+		FormSettings.PaymentSettings payment = before.payment();
+		JsonNode paymentNode = body.get("payment");
+		if (paymentNode != null && !paymentNode.isNull()) {
+			if (!paymentNode.isObject()) {
+				reasons.add("payment: required object");
+			}
+			else {
+				keys(paymentNode, "payment.", Set.of("onlineEnabled", "defaultRule", "timeToPayMinutes"), reasons);
+				boolean enabled = bool(paymentNode, "payment.onlineEnabled", reasons);
+				int minutes = integer(paymentNode, "payment.timeToPayMinutes", 30, 1440, reasons);
+				ma.atlaswings.backoffice.product.ProductRequest.Payment rule = null;
+				JsonNode ruleNode = paymentNode.get("defaultRule");
+				if (ruleNode == null || !ruleNode.isObject()) {
+					reasons.add("payment.defaultRule: required object");
+				}
+				else {
+					rule = ma.atlaswings.backoffice.product.PaymentRules.check(
+							this.json.treeToValue(ruleNode, ma.atlaswings.backoffice.product.ProductRequest.Payment.class),
+							"payment.defaultRule", false, reasons);
+				}
+				payment = new FormSettings.PaymentSettings(enabled, rule, minutes);
+			}
 		}
 
 		JsonNode dates = object(body, "dates", reasons);
@@ -167,7 +202,7 @@ public class FormSettingsService {
 		}
 		return new FormSettings(CURRENT_VERSION, new FormSettings.Dates(minNotice, maxMonths, first, last, step.asInt()),
 				new FormSettings.Tickets(max, infants), new FormSettings.Contact(languages, paste),
-				new FormSettings.Help(whatsapp));
+				new FormSettings.Help(whatsapp), payment);
 	}
 
 	/**
@@ -193,7 +228,23 @@ public class FormSettingsService {
 				new FormSettings.Contact(strings(contact.path("languages"), d.contact().languages()),
 						contact.path("allowPasteConfirmEmail").asBoolean(d.contact().allowPasteConfirmEmail())),
 				new FormSettings.Help(node.path("help").path("whatsappNumber").isString()
-						? node.path("help").path("whatsappNumber").stringValue() : null));
+						? node.path("help").path("whatsappNumber").stringValue() : null),
+				payment(node.path("payment"), d.payment()));
+	}
+
+	/** The stored payment section; missing (older saves) = off, no deposit, 30 minutes. */
+	private FormSettings.PaymentSettings payment(JsonNode node, FormSettings.PaymentSettings d) {
+		if (node == null || !node.isObject()) {
+			return d;
+		}
+		ma.atlaswings.backoffice.product.ProductRequest.Payment rule = d.defaultRule();
+		if (node.path("defaultRule").isObject()) {
+			rule = ma.atlaswings.backoffice.product.PaymentRules.check(
+					this.json.treeToValue(node.path("defaultRule"), ma.atlaswings.backoffice.product.ProductRequest.Payment.class),
+					"payment.defaultRule", false, new ArrayList<>());
+		}
+		return new FormSettings.PaymentSettings(node.path("onlineEnabled").asBoolean(false), rule,
+				node.path("timeToPayMinutes").asInt(d.timeToPayMinutes()));
 	}
 
 	// ---- parsing helpers ----
@@ -296,7 +347,18 @@ public class FormSettingsService {
 	}
 
 	/** The stored JSON (version 2). */
-	public record FormSettings(int version, Dates dates, Tickets tickets, Contact contact, Help help) {
+	public record FormSettings(int version, Dates dates, Tickets tickets, Contact contact, Help help,
+			PaymentSettings payment) {
+
+		/**
+		 * Online payment (batch 11).
+		 * @param onlineEnabled the owner's switch (Stripe must also be set on the server)
+		 * @param defaultRule the rule of products set to "default" (none, fixed or percent)
+		 * @param timeToPayMinutes 30..1440: an unpaid booking is cancelled after it
+		 */
+		public record PaymentSettings(boolean onlineEnabled, ma.atlaswings.backoffice.product.ProductRequest.Payment defaultRule,
+				int timeToPayMinutes) {
+		}
 
 		/**
 		 * @param minNoticeHours how soon a booking can start, 0 to 720 hours (Africa/Casablanca)

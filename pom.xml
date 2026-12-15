@@ -55,6 +55,12 @@
 			<artifactId>flyway-database-postgresql</artifactId>
 		</dependency>
 		<dependency>
+			<!-- Online payment (batch 11): Stripe Checkout and webhook signatures. Keys only from the env. -->
+			<groupId>com.stripe</groupId>
+			<artifactId>stripe-java</artifactId>
+			<version>34.2.0</version>
+		</dependency>
+		<dependency>
 			<!-- Argon2 password hashing (Spring Security uses Bouncy Castle for it) -->
 			<groupId>org.bouncycastle</groupId>
 			<artifactId>bcprov-jdk18on</artifactId>

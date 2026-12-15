@@ -73,6 +73,9 @@ public abstract class IntegrationTestBase {
 	protected CapturingMailSender mails;
 
 	@Autowired
+	protected FakePaymentGateway paymentGateway;
+
+	@Autowired
 	private AuthService authService;
 
 	/**
@@ -121,6 +124,7 @@ public abstract class IntegrationTestBase {
 	@BeforeEach
 	void cleanState() throws IOException {
 		tagsJdbc = this.jdbc;
+		this.paymentGateway.reset();
 		this.jdbc.update("DELETE FROM bookings");
 		this.jdbc.update("DELETE FROM calendar_rules");
 		this.jdbc.update("DELETE FROM spring_session");
@@ -420,6 +424,13 @@ public abstract class IntegrationTestBase {
 		@Primary
 		FakeTurnstile fakeTurnstile() {
 			return new FakeTurnstile();
+		}
+
+		/** No network: Stripe faked (see FakePaymentGateway); webhook signatures use the real Stripe code. */
+		@Bean
+		@Primary
+		FakePaymentGateway fakePaymentGateway() {
+			return new FakePaymentGateway();
 		}
 
 		/** No network: OSRM faked (see FakeRouteClient); tests never call the real router. */

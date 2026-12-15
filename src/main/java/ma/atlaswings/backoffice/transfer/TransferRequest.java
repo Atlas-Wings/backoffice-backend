@@ -11,12 +11,13 @@ import com.fasterxml.jackson.annotation.JsonProperty;
  * @param type airport, cityToCity, inCity or golf
  * @param tripType oneWay or roundTrip
  * @param returnTrip roundTrip only ("return" in JSON): the pickup at {@code to}, back to {@code from}
+ * @param payment batch 11: "deposit" | "full" = pay online now; null = "Send request"
  */
 public record TransferRequest(String type, String tripType, End from, End to, When pickup,
 		@JsonProperty("return") When returnTrip, Integer adults, Integer children, Integer bags, Integer golfBags,
 		List<ExtraChoice> extras, String vehicleClassId, String flight, String returnFlight, String fullName,
 		Phone phone, String email, Messaging messaging, String language, String note, String website, String startedAt,
-		Map<String, Object> channel, Map<String, Object> browser) {
+		Map<String, Object> channel, Map<String, Object> browser, String payment) {
 
 	/** @param kind airport (airportId), golf (golfCourseId) or address (label, lat, lng, placeId) */
 	public record End(String kind, String airportId, String golfCourseId, String label, Double lat, Double lng,

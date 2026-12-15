@@ -148,6 +148,10 @@ public enum AuditAction {
 	BOOKING_DONE(AuditCategory.OPERATIONS),
 	BOOKING_CANCELLED(AuditCategory.OPERATIONS),
 	BOOKING_PAYMENT_CHANGED(AuditCategory.OPERATIONS),
+	/** Batch 11: a payment link made, cancelled or emailed by staff (new = {amount, expiresAt} / {to}). */
+	BOOKING_PAYMENT_LINK_CREATED(AuditCategory.OPERATIONS),
+	BOOKING_PAYMENT_LINK_CANCELLED(AuditCategory.OPERATIONS),
+	BOOKING_PAYMENT_LINK_SENT(AuditCategory.OPERATIONS),
 	/** By the system on trip day + 1 (BKG-29..31): Done, and Fully paid if it was not. */
 	BOOKING_LOCKED(AuditCategory.OPERATIONS),
 

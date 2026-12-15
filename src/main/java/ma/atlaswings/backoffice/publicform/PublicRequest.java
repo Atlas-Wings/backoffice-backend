@@ -24,7 +24,17 @@ public record PublicRequest(String productRef, String productName, String brandI
 		String optionId, String date, String time, Map<String, Object> tickets, List<Extra> extras,
 		String pickupAddress, String fullName, Phone phone, String email, Messaging messaging, String language,
 		Map<String, Object> browser, String website, String startedAt, Pickup pickup, Boolean guide,
-		String vehicleClassId) {
+		String vehicleClassId, String payment) {
+
+	/** Without online payment (batch 11: payment = "deposit" | "full"; null = "Send request"). */
+	public PublicRequest(String productRef, String productName, String brandId, Map<String, Object> channel,
+			String optionId, String date, String time, Map<String, Object> tickets, List<Extra> extras,
+			String pickupAddress, String fullName, Phone phone, String email, Messaging messaging, String language,
+			Map<String, Object> browser, String website, String startedAt, Pickup pickup, Boolean guide,
+			String vehicleClassId) {
+		this(productRef, productName, brandId, channel, optionId, date, time, tickets, extras, pickupAddress, fullName,
+				phone, email, messaging, language, browser, website, startedAt, pickup, guide, vehicleClassId, null);
+	}
 
 	/** Without a vehicle (options not priced by vehicle). */
 	public PublicRequest(String productRef, String productName, String brandId, Map<String, Object> channel,

@@ -100,7 +100,18 @@ public final class BookingResponse {
 			tools.jackson.databind.JsonNode formDetails, List<HistoryEntry> history,
 			ma.atlaswings.backoffice.product.PickupZones.Zone pickupZone, GuideCopy guide,
 			ma.atlaswings.backoffice.product.ProductRequest.OptionDropoff dropoff, String optionPrivacy,
-			tools.jackson.databind.JsonNode transfer) {
+			tools.jackson.databind.JsonNode transfer, List<PaymentRecord> payments,
+			ma.atlaswings.backoffice.payment.OnlinePaymentService.Link paymentLink) {
+	}
+
+	/**
+	 * An online payment or refund (batch 11).
+	 * @param provider stripe
+	 * @param kind payment or refund
+	 * @param dashboardUrl the payment in the provider's dashboard, or null
+	 */
+	public record PaymentRecord(UUID id, String provider, String kind, BigDecimal amount, String currency,
+			Instant createdAt, String dashboardUrl) {
 	}
 
 	/**

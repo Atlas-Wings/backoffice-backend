@@ -236,7 +236,9 @@ class PublicFormIntegrationTests extends IntegrationTestBase {
 		assertThat(sent.statusCode()).as(sent.body()).isEqualTo(201);
 		String reference = JSON.readTree(sent.body()).get("reference").asString();
 		assertThat(reference).matches("AW-[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{5}");
-		assertThat(JSON.readTree(sent.body()).size()).isEqualTo(1);
+		// No online payment asked: {reference, payment: null} (batch 11).
+		assertThat(JSON.readTree(sent.body()).size()).isEqualTo(2);
+		assertThat(JSON.readTree(sent.body()).get("payment").isNull()).isTrue();
 
 		Client manager = loggedIn("manager@example.com");
 		JsonNode list = ok(manager.get("/api/bookings?search=" + reference));

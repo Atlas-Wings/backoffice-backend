@@ -232,7 +232,7 @@ class ProductsIntegrationTests extends IntegrationTestBase {
 		assertThat(edited.get("freeCancellationHours").isNull()).isTrue();
 		assertThat(edited.get("pickup").toString()).isEqualTo("{\"available\":false,\"note\":null}");
 		assertThat(edited.get("payment").toString())
-			.isEqualTo("{\"depositType\":\"none\",\"depositValue\":null,\"allowFullPayment\":true}");
+			.isEqualTo("{\"depositType\":\"default\",\"depositValue\":null,\"allowFullPayment\":null}");
 		assertThat(edited.get("active").asBoolean()).isTrue();
 		assertThat(this.jdbc.queryForObject("SELECT price_from FROM products WHERE id = ?::uuid", String.class, id))
 			.isEqualTo("18.50");

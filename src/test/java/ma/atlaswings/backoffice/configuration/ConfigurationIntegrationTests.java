@@ -423,9 +423,9 @@ class ConfigurationIntegrationTests extends IntegrationTestBase {
 		User owner = user("owner@example.com", Role.OWNER);
 		Client client = loggedIn("owner@example.com");
 
-		// A version 1 save (the old WhatsApp note) is read with the version 2 defaults.
+		// A version 1 save (the old WhatsApp note) is read with the defaults (version 3 since batch 11).
 		JsonNode settings = json(client.get("/api/config/form-settings"));
-		assertThat(settings.get("version").asInt()).isEqualTo(2);
+		assertThat(settings.get("version").asInt()).isEqualTo(3);
 		assertThat(settings.get("dates").toString()).isEqualTo("{\"minNoticeHours\":24,\"maxMonthsAhead\":6,"
 				+ "\"firstSlot\":\"08:00\",\"lastSlot\":\"20:00\",\"slotStepMinutes\":15}");
 		assertThat(settings.get("tickets").toString()).isEqualTo("{\"maxPerBooking\":15,\"infantsCountTowardMax\":true}");

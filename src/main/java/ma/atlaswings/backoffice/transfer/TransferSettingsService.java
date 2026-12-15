@@ -263,9 +263,14 @@ public class TransferSettingsService {
 		if (rules == null) {
 			reasons.add("rules: required");
 		}
-		else if (rules.freeCancellationHours() != null
-				&& (rules.freeCancellationHours() < 1 || rules.freeCancellationHours() > 168)) {
-			reasons.add("rules.freeCancellationHours: null or 1 to 168");
+		else {
+			if (rules.freeCancellationHours() != null
+					&& (rules.freeCancellationHours() < 1 || rules.freeCancellationHours() > 168)) {
+				reasons.add("rules.freeCancellationHours: null or 1 to 168");
+			}
+			// Batch 11: the deposit rule; left out = the form settings' rule ("default").
+			rules = new TransferSettings.Rules(rules.flightRequiredForAirportPickup(), rules.freeCancellationHours(),
+					ma.atlaswings.backoffice.product.PaymentRules.check(rules.payment(), "rules.payment", true, reasons));
 		}
 		TransferSettings.Texts texts = s.texts();
 		TransferSettings.Texts cleanTexts = null;

@@ -53,8 +53,17 @@ public record TransferSettings(int version, General general, Window window, Plac
 	public record Extra(UUID id, String name, BigDecimal price, int maxQuantity, boolean active) {
 	}
 
-	/** @param freeCancellationHours null = none */
-	public record Rules(boolean flightRequiredForAirportPickup, Integer freeCancellationHours) {
+	/**
+	 * @param freeCancellationHours null = none
+	 * @param payment the deposit rule (batch 11): default (the form settings' rule), none, fixed or percent
+	 */
+	public record Rules(boolean flightRequiredForAirportPickup, Integer freeCancellationHours,
+			ma.atlaswings.backoffice.product.ProductRequest.Payment payment) {
+
+		public Rules(boolean flightRequiredForAirportPickup, Integer freeCancellationHours) {
+			this(flightRequiredForAirportPickup, freeCancellationHours, null);
+		}
+
 	}
 
 	/** @param trustLine the step-1 line (SPEC section 6.2), e.g. "Fixed price · Free cancellation" */

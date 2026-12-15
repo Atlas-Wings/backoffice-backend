@@ -46,7 +46,8 @@ class ProductRulesTests {
 		assertThat(option.startTimes()).containsExactly("08:00", "14:00");
 		assertThat(option.prices()).extracting(OptionPrice::peopleType).containsExactly("adult", "child");
 		assertThat(option.prices().get(0).price()).isEqualTo(new BigDecimal("20.00"));
-		assertThat(clean.payment()).isEqualTo(ProductRules.NO_DEPOSIT);
+		// Batch 11: left out = "use the default" (the form settings' rule).
+		assertThat(clean.payment()).isEqualTo(PaymentRules.USE_DEFAULT);
 		assertThat(clean.pickup()).isEqualTo(ProductRules.NO_PICKUP);
 		assertThat(clean.needToKnow().whatToBring()).isEmpty();
 		assertThat(clean.active()).isTrue();
@@ -118,7 +119,7 @@ class ProductRulesTests {
 		assertReasons(withPayment(new Payment("fixed", BigDecimal.ZERO, true)), "payment.depositValue: more than 0");
 		assertReasons(withPayment(new Payment("percent", new BigDecimal("101"), true)),
 				"payment.depositValue: 1 to 100 (%)");
-		assertReasons(withPayment(new Payment("half", null, true)), "payment.depositType: one of none, fixed, percent");
+		assertReasons(withPayment(new Payment("half", null, true)), "payment.depositType: one of default, none, fixed, percent");
 	}
 
 	@Test

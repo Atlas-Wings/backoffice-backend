@@ -60,6 +60,10 @@ services:
       # while TURNSTILE_ENABLED is true (the default).
       TURNSTILE_ENABLED: ${TURNSTILE_ENABLED:-true}
       TURNSTILE_SECRET_KEY: ${TURNSTILE_SECRET_KEY:-}
+      # Optional. Transfer form road km (empty = straight-line estimate) and online payment (empty = off).
+      GOOGLE_MAPS_SERVER_KEY: ${GOOGLE_MAPS_SERVER_KEY:-}
+      STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
+      STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
     volumes:
       # First OWNER password, written once at the first start (file mode 600).
       # Host folder must belong to uid 10001 (the app user); the deploy job creates it.

@@ -59,9 +59,10 @@ public class CalendarService {
 
 	static final String TARGET = "CALENDAR_RULE";
 
-	static final List<String> STATUSES = List.of("NEW", "CONFIRMED", "ASSIGNED", "DONE", "CANCELLED");
+	static final List<String> STATUSES = List.of("NEW", "AWAITING_PAYMENT", "CONFIRMED", "ASSIGNED", "DONE",
+			"CANCELLED");
 
-	static final List<String> DEFAULT_STATUSES = List.of("NEW", "CONFIRMED", "ASSIGNED");
+	static final List<String> DEFAULT_STATUSES = List.of("NEW", "AWAITING_PAYMENT", "CONFIRMED", "ASSIGNED");
 
 	static final List<String> KINDS = List.of("STOP", "RAISE");
 

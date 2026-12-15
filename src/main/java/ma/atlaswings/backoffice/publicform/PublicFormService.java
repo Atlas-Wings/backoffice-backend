@@ -94,9 +94,12 @@ public class PublicFormService {
 
 	private final SecureRandom random = new SecureRandom();
 
+	private final ma.atlaswings.backoffice.payment.OnlinePaymentService payments;
+
 	public PublicFormService(JdbcTemplate jdbc, ProductCalendarService calendar, FormSettingsService formSettings,
 			BookingService bookings, ProductImageService images, Clock clock,
-			@Value("${app.time-zone}") String timeZone) {
+			@Value("${app.time-zone}") String timeZone, ma.atlaswings.backoffice.payment.OnlinePaymentService payments) {
+		this.payments = payments;
 		this.jdbc = jdbc;
 		this.images = images;
 		this.calendar = calendar;
@@ -118,9 +121,11 @@ public class PublicFormService {
 		Found found = product(productParam, brand);
 		FormSettings settings = this.formSettings.current();
 		return new Form(brand.view(), new PublicFormResponse.Settings(settings.dates(), settings.tickets(),
-				settings.contact(), settings.help(), FormSettingsService.MESSAGING_APPS),
+				settings.contact(), settings.help(), FormSettingsService.MESSAGING_APPS,
+				new PublicFormResponse.OnlinePayment(this.formSettings.onlinePaymentAvailable(settings),
+						settings.payment().timeToPayMinutes())),
 				view(found, settings.tickets().infantsCountTowardMax(), imageUrl(found.id(), brand),
-						destinations(found.id()), vehicleNames()));
+						destinations(found.id()), vehicleNames(), settings.payment().defaultRule()));
 	}
 
 	/**
@@ -383,6 +388,16 @@ public class PublicFormService {
 			reasons.put("pickup", "out_of_zone");
 		}
 
+		// Online payment (batch 11): "deposit" or "full" when the rule and the server allow it.
+		ma.atlaswings.backoffice.product.ProductRequest.Payment rule = ma.atlaswings.backoffice.product.PaymentRules
+			.effective(product.payment(), settings.payment().defaultRule());
+		String choice = blank(in.payment()) ? null : in.payment().strip();
+		String paymentProblem = ma.atlaswings.backoffice.payment.OnlinePaymentService.check(choice,
+				this.formSettings.onlinePaymentAvailable(settings), rule);
+		if (paymentProblem != null) {
+			reasons.put("payment", paymentProblem);
+		}
+
 		// The day: open, seats left (a quick check; the booking checks again with the product locked).
 		if (date != null && option != null && !reasons.containsKey("date") && !reasons.containsKey("tickets")) {
 			FormDay day = this.calendar.formDays(found.id(), product, option, brand.id(), date, date).get(0);
@@ -424,7 +439,17 @@ public class PublicFormService {
 				pickupPoint, Boolean.TRUE.equals(in.guide()), vehicleClassId);
 		FormOutcome outcome = this.bookings.createFromForm(booking, details);
 		if (outcome.reference() != null) {
-			return new PublicFormResponse.Created(outcome.reference());
+			if (choice == null) {
+				return new PublicFormResponse.Created(outcome.reference());
+			}
+			Map<String, Object> saved = this.jdbc.queryForMap("SELECT id, total FROM bookings WHERE reference = ?",
+					outcome.reference());
+			ma.atlaswings.backoffice.payment.OnlinePaymentService.Start start = this.payments.start(
+					List.of((UUID) saved.get("id")), outcome.reference(), choice, rule, (java.math.BigDecimal) saved.get("total"),
+					email, product.name() + " - " + option.name() + " (" + outcome.reference() + ")",
+					(found.bookingForm() != null) ? found.bookingForm().url() : null,
+					settings.payment().timeToPayMinutes());
+			return new PublicFormResponse.Created(outcome.reference(), start);
 		}
 		throw rejected(outcome);
 	}
@@ -833,7 +858,8 @@ public class PublicFormService {
 	}
 
 	private static PublicFormResponse.Product view(Found found, boolean infantsCount, String imageUrl,
-			List<PublicFormResponse.Destination> destinations, Map<UUID, String> vehicleNames) {
+			List<PublicFormResponse.Destination> destinations, Map<UUID, String> vehicleNames,
+			ma.atlaswings.backoffice.product.ProductRequest.Payment defaultRule) {
 		ProductRequest p = found.product();
 		List<PublicFormResponse.Option> options = p.options()
 			.stream()
@@ -859,7 +885,8 @@ public class PublicFormService {
 		return new PublicFormResponse.Product(found.id().toString(), p.name(), true, found.category(),
 				found.subCategory(), p.overview(), ProductService.CURRENCY, ProductService.priceFrom(p), options, types,
 				new PublicFormResponse.Capacity(p.capacity().minPeople(), p.capacity().maxPeople()),
-				(p.extras() != null) ? p.extras() : List.of(), p.payment(),
+				(p.extras() != null) ? p.extras() : List.of(),
+				ma.atlaswings.backoffice.product.PaymentRules.effective(p.payment(), defaultRule),
 				new PublicFormResponse.Pickup(pickup, pickup ? p.pickup().note() : null), p.freeCancellationHours(),
 				imageUrl, (p.faqs() != null) ? p.faqs() : List.of(), p.slug(),
 				ProductCatalog.trustSignals(p.trustSignals()),

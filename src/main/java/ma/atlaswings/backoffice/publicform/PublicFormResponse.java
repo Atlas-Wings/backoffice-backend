@@ -30,8 +30,12 @@ public final class PublicFormResponse {
 	}
 
 	/** The form settings, plus the fixed list of messaging apps. */
+	/** @param payment online payment (batch 11): available (the owner's switch + Stripe set) and the time to pay */
 	public record Settings(FormSettings.Dates dates, FormSettings.Tickets tickets, FormSettings.Contact contact,
-			FormSettings.Help help, List<String> messagingApps) {
+			FormSettings.Help help, List<String> messagingApps, OnlinePayment payment) {
+	}
+
+	public record OnlinePayment(boolean available, int timeToPayMinutes) {
 	}
 
 	/**
@@ -151,7 +155,14 @@ public final class PublicFormResponse {
 	}
 
 	/** POST /api/public/requests → 201 */
-	public record Created(String reference) {
+	/** @param payment null = "Send request"; else the Stripe page to open (batch 11) */
+	public record Created(String reference,
+			ma.atlaswings.backoffice.payment.OnlinePaymentService.Start payment) {
+
+		public Created(String reference) {
+			this(reference, null);
+		}
+
 	}
 
 }

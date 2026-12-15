@@ -85,9 +85,16 @@ public class TransferService {
 
 	private final SecureRandom random = new SecureRandom();
 
+	private final FormSettingsService formSettings;
+
+	private final ma.atlaswings.backoffice.payment.OnlinePaymentService payments;
+
 	public TransferService(JdbcTemplate jdbc, TransferSettingsService settings, TransferRouter router,
 			TransferCatalog catalog, AuditLog auditLog, JsonMapper json, Clock clock,
-			@Value("${app.time-zone}") String timeZone) {
+			@Value("${app.time-zone}") String timeZone, FormSettingsService formSettings,
+			ma.atlaswings.backoffice.payment.OnlinePaymentService payments) {
+		this.formSettings = formSettings;
+		this.payments = payments;
 		this.jdbc = jdbc;
 		this.settings = settings;
 		this.router = router;
@@ -139,7 +146,25 @@ public class TransferService {
 				airports, golf, area, offered(s).stream().map(Car::view).toList(), extras,
 				new TransferResponse.Rules(s.rules().flightRequiredForAirportPickup(), s.rules().freeCancellationHours()),
 				new TransferResponse.Texts(s.texts().trustLine(), s.texts().intro(), s.texts().infoBox(),
-						s.texts().thankYou(), termsUrl));
+						s.texts().thankYou(), termsUrl),
+				paymentView(s));
+	}
+
+	/** The transfer form's deposit rule ("default" = the form settings' rule; batch 11). */
+	private ma.atlaswings.backoffice.product.ProductRequest.Payment rule(TransferSettings s) {
+		return ma.atlaswings.backoffice.product.PaymentRules.effective(s.rules().payment(),
+				this.formSettings.current().payment().defaultRule());
+	}
+
+	private boolean onlineAvailable() {
+		return this.formSettings.onlinePaymentAvailable(this.formSettings.current());
+	}
+
+	private TransferResponse.Payment paymentView(TransferSettings s) {
+		ma.atlaswings.backoffice.product.ProductRequest.Payment rule = rule(s);
+		return new TransferResponse.Payment(onlineAvailable() && !"none".equals(rule.depositType()),
+				this.formSettings.current().payment().timeToPayMinutes(), rule.depositType(), rule.depositValue(),
+				ma.atlaswings.backoffice.product.PaymentRules.fullAllowed(rule));
 	}
 
 	// ---------------------------------------------------------------- (c) the quote
@@ -155,7 +180,7 @@ public class TransferService {
 		}
 		List<TransferResponse.VehicleQuote> vehicles = new ArrayList<>();
 		for (Car car : offered(s)) {
-			vehicles.add(car.quote(trip, price(s, trip, car)));
+			vehicles.add(car.quote(trip, price(s, trip, car), rule(s)));
 		}
 		vehicles.sort(Comparator.comparing((TransferResponse.VehicleQuote v) -> v.price().total())
 			.thenComparing(TransferResponse.VehicleQuote::capacity));
@@ -241,6 +266,13 @@ public class TransferService {
 		if (note != null && note.length() > 500) {
 			reasons.put("note", "too_long");
 		}
+		// Online payment (batch 11).
+		String choice = blank(in.payment()) ? null : in.payment().strip();
+		String paymentProblem = ma.atlaswings.backoffice.payment.OnlinePaymentService.check(choice, onlineAvailable(),
+				rule(s));
+		if (paymentProblem != null) {
+			reasons.put("payment", paymentProblem);
+		}
 		if (!reasons.isEmpty()) {
 			throw invalid(reasons);
 		}
@@ -274,7 +306,18 @@ public class TransferService {
 					trip.returnPickup(), returnFlight, car, price.returnLeg(), List.of(), productId, option, brand,
 					channelId, details, contact, note);
 		}
-		return new TransferResponse.Created(outboundReference, returnReference);
+		if (choice == null) {
+			return new TransferResponse.Created(outboundReference, returnReference);
+		}
+		List<UUID> ids = (returnId != null) ? List.of(outboundId, returnId) : List.of(outboundId);
+		String formUrl = this.jdbc.queryForList("SELECT url FROM booking_forms WHERE key = 'transfer'", String.class)
+			.stream()
+			.findFirst()
+			.orElse("https://transfer.atlaswings.ma");
+		ma.atlaswings.backoffice.payment.OnlinePaymentService.Start start = this.payments.start(ids, outboundReference,
+				choice, rule(s), price.total(), email, "Transfer " + option.name() + " (" + outboundReference + ")",
+				formUrl, this.formSettings.current().payment().timeToPayMinutes());
+		return new TransferResponse.Created(outboundReference, returnReference, start);
 	}
 
 	private String insertLeg(UUID id, UUID linkedId, String leg, Trip trip, TransferRouter.Route route, Point from,
@@ -868,10 +911,11 @@ public class TransferService {
 					this.imageUrl);
 		}
 
-		TransferResponse.VehicleQuote quote(Trip trip, Price price) {
+		TransferResponse.VehicleQuote quote(Trip trip, Price price,
+				ma.atlaswings.backoffice.product.ProductRequest.Payment rule) {
 			String small = tooSmall(trip);
 			return new TransferResponse.VehicleQuote(this.id, this.name, this.capacity, this.maxBags, this.imageUrl,
-					small == null, small, price.view());
+					small == null, small, price.view(rule));
 		}
 
 	}
@@ -887,9 +931,11 @@ public class TransferService {
 	record Price(LegAmount outbound, LegAmount returnLeg, BigDecimal discount, BigDecimal extras, BigDecimal total,
 			List<Map<String, Object>> extraLines) {
 
-		TransferResponse.Price view() {
+		TransferResponse.Price view(ma.atlaswings.backoffice.product.ProductRequest.Payment rule) {
 			return new TransferResponse.Price(this.outbound.view(),
-					(this.returnLeg != null) ? this.returnLeg.view() : null, this.discount, this.extras, this.total);
+					(this.returnLeg != null) ? this.returnLeg.view() : null, this.discount, this.extras, this.total,
+					new TransferResponse.PayNow(ma.atlaswings.backoffice.product.PaymentRules.deposit(rule, this.total),
+							this.total));
 		}
 
 	}

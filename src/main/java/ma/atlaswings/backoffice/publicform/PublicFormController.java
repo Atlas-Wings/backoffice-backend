@@ -113,7 +113,7 @@ public class PublicFormController {
 	}
 
 	/** Forgets the counts (tests). */
-	void clearLimits() {
+	public void clearLimits() {
 		this.reads.clear();
 		this.sends.clear();
 	}

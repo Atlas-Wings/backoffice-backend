@@ -1149,35 +1149,9 @@ final class ProductRules {
 		return value;
 	}
 
+	/** Batch 11: the product's rule, or "default" (the form settings' rule; also when left out). */
 	private static Payment payment(Payment value, List<String> reasons) {
-		if (value == null) {
-			return NO_DEPOSIT;
-		}
-		String type = value.depositType();
-		if (type == null || !DEPOSIT_TYPES.contains(type)) {
-			reasons.add("payment.depositType: one of none, fixed, percent");
-			return NO_DEPOSIT;
-		}
-		boolean full = !Boolean.FALSE.equals(value.allowFullPayment());
-		return switch (type) {
-			case "fixed" -> {
-				BigDecimal amount = money(value.depositValue(), "payment.depositValue", reasons);
-				if (amount != null && amount.signum() == 0) {
-					reasons.add("payment.depositValue: more than 0");
-				}
-				yield new Payment(type, amount, full);
-			}
-			case "percent" -> {
-				BigDecimal percent = value.depositValue();
-				if (percent == null || percent.compareTo(BigDecimal.ONE) < 0 || percent.compareTo(HUNDRED) > 0
-						|| percent.stripTrailingZeros().scale() > 2) {
-					reasons.add("payment.depositValue: 1 to 100 (%)");
-					yield new Payment(type, null, full);
-				}
-				yield new Payment(type, percent.setScale(2, RoundingMode.UNNECESSARY), full);
-			}
-			default -> NO_DEPOSIT;
-		};
+		return PaymentRules.check(value, "payment", true, reasons);
 	}
 
 	private static List<Extra> extras(List<Extra> values, List<String> enabled, List<String> reasons) {

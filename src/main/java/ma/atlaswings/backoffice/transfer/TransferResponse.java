@@ -14,7 +14,20 @@ public final class TransferResponse {
 
 	public record Settings(Brand brand, String currency, List<String> types, boolean roundTrip,
 			int roundTripDiscountPercent, Window window, List<Place> airports, List<Place> golfCourses,
-			List<Area> serviceArea, List<VehicleClass> vehicleClasses, List<Extra> extras, Rules rules, Texts texts) {
+			List<Area> serviceArea, List<VehicleClass> vehicleClasses, List<Extra> extras, Rules rules, Texts texts,
+			Payment payment) {
+	}
+
+	/**
+	 * Online payment (batch 11): the effective rule ("default" resolved).
+	 * @param available the owner's switch + Stripe on the server, and the rule is not none
+	 */
+	public record Payment(boolean available, int timeToPayMinutes, String depositType, BigDecimal depositValue,
+			boolean allowFullPayment) {
+	}
+
+	/** @param deposit null when the rule has no deposit; @param full the total */
+	public record PayNow(BigDecimal deposit, BigDecimal full) {
 	}
 
 	public record Brand(String name, String websiteUrl) {
@@ -61,14 +74,20 @@ public final class TransferResponse {
 	}
 
 	public record Price(LegPrice outbound, @com.fasterxml.jackson.annotation.JsonProperty("return") LegPrice returnLeg,
-			BigDecimal discount, BigDecimal extras, BigDecimal total) {
+			BigDecimal discount, BigDecimal extras, BigDecimal total, PayNow payNow) {
 	}
 
 	public record LegPrice(BigDecimal base, BigDecimal night, BigDecimal airportFee, BigDecimal total) {
 	}
 
-	/** @param returnReference roundTrip only */
-	public record Created(String reference, String returnReference) {
+	/** @param returnReference roundTrip only; @param payment null = "Send request" (batch 11) */
+	public record Created(String reference, String returnReference,
+			ma.atlaswings.backoffice.payment.OnlinePaymentService.Start payment) {
+
+		public Created(String reference, String returnReference) {
+			this(reference, returnReference, null);
+		}
+
 	}
 
 }

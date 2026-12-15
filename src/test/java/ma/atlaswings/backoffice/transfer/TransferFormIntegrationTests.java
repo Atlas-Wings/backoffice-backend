@@ -270,6 +270,57 @@ class TransferFormIntegrationTests extends IntegrationTestBase {
 		assertThat(this.jdbc.queryForObject("SELECT count(*) FROM bookings", Integer.class)).isEqualTo(before);
 	}
 
+	@Test
+	void aRoundTripPaidOnlineConfirmsBothLegs() throws Exception {
+		user("owner@example.com", Role.OWNER);
+		Client owner = loggedIn("owner@example.com");
+		ok(owner.put("/api/config/transfer-settings", settings(true, prices(), false, 10, extras())));
+		String formSettings = this.jdbc.queryForObject("SELECT settings::text FROM form_settings WHERE id = 1",
+				String.class);
+		try {
+			// Online payment on, the default rule = 50 %; the transfer form follows it ("default").
+			this.jdbc.update("""
+					UPDATE form_settings SET settings = jsonb_set(settings || '{"version": 3}', '{payment}', '{"onlineEnabled": true,
+					  "defaultRule": {"depositType": "percent", "depositValue": 50, "allowFullPayment": true},
+					  "timeToPayMinutes": 30}') WHERE id = 1""");
+			JsonNode publicSettings = ok(client().get("/api/public/transfer/settings?brand=" + BRAND));
+			assertThat(publicSettings.get("payment").get("available").asBoolean()).isTrue();
+			assertThat(publicSettings.get("payment").get("depositType").asString()).isEqualTo("percent");
+			JsonNode quote = ok(client().post(quote(), trip("roundTrip", 2, 2, "10:00", "18:00", "")));
+			assertThat(sedanOf(quote).get("price").get("payNow").get("deposit").decimalValue()).isEqualByComparingTo("27");
+			assertThat(sedanOf(quote).get("price").get("payNow").get("full").decimalValue()).isEqualByComparingTo("54");
+
+			JsonNode sent = created(client().post(requests(), request(trip("roundTrip", 2, 2, "10:00", "18:00", ""),
+					this.sedan, "\"flight\":\"AT 805\",\"payment\":\"full\",")));
+			assertThat(sent.get("payment").get("amount").decimalValue()).isEqualByComparingTo("54");
+			assertThat(this.paymentGateway.created).hasSize(1);
+			assertThat(this.paymentGateway.created.get(0).successUrl())
+				.isEqualTo("https://transfer.atlaswings.ma?paid=" + sent.get("reference").asString());
+			assertThat(this.jdbc.queryForObject("SELECT count(*) FROM bookings WHERE status = 'AWAITING_PAYMENT'",
+					Integer.class)).isEqualTo(2);
+
+			// Stripe says paid: both legs confirmed and fully paid (27 each).
+			String payload = "{\"id\":\"evt_trf_1\",\"object\":\"event\",\"type\":\"checkout.session.completed\","
+					+ "\"data\":{\"object\":{\"id\":\"" + this.paymentGateway.created.get(0).sessionId()
+					+ "\",\"payment_status\":\"paid\",\"amount_total\":5400,\"payment_intent\":\"pi_trf_1\"}}}";
+			long t = Instant.now().getEpochSecond();
+			javax.crypto.Mac mac = javax.crypto.Mac.getInstance("HmacSHA256");
+			mac.init(new javax.crypto.spec.SecretKeySpec(
+					ma.atlaswings.backoffice.FakePaymentGateway.WEBHOOK_SECRET.getBytes(java.nio.charset.StandardCharsets.UTF_8),
+					"HmacSHA256"));
+			String signature = java.util.HexFormat.of()
+				.formatHex(mac.doFinal((t + "." + payload).getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+			assertThat(client().header("Stripe-Signature", "t=" + t + ",v1=" + signature)
+				.post("/api/public/payments/stripe/webhook", payload).statusCode()).isEqualTo(200);
+			assertThat(this.jdbc.queryForList("SELECT status || ' ' || payment_status || ' ' || amount_paid FROM bookings "
+					+ "ORDER BY trip_date, start_time", String.class))
+				.containsExactly("CONFIRMED FULLY_PAID 27.00", "CONFIRMED FULLY_PAID 27.00");
+		}
+		finally {
+			this.jdbc.update("UPDATE form_settings SET settings = ?::jsonb WHERE id = 1", formSettings);
+		}
+	}
+
 	// ---------------------------------------------------------------- helpers
 
 	private String prices() {
