@@ -195,8 +195,13 @@ class TransferFormIntegrationTests extends IntegrationTestBase {
 				 "pickup":{"date":"%s","time":"10:00"},"adults":2}""".formatted(this.day);
 		assertThat(visitor.post(quote(), inCity).body()).contains("\"to\":\"too_far_for_in_city\"");
 		// Too soon, outside the hours, the return before the arrival.
-		assertThat(visitor.post(quote(), trip("oneWay", 2, 2, "10:00", null, "").replace(this.day.toString(),
-				LocalDate.now(ZoneId.of("Africa/Casablanca")).toString())).body()).contains("\"pickup\":\"too_soon\"");
+		// One hour from now (business time zone), under the 6 hours' notice whatever the time of day.
+		java.time.LocalDateTime soon = java.time.LocalDateTime.now(ZoneId.of("Africa/Casablanca"))
+			.plusHours(1)
+			.truncatedTo(java.time.temporal.ChronoUnit.MINUTES);
+		soon = soon.withMinute(soon.getMinute() - soon.getMinute() % 5);
+		assertThat(visitor.post(quote(), trip("oneWay", 2, 2, soon.toLocalTime().toString(), null, "")
+			.replace(this.day.toString(), soon.toLocalDate().toString())).body()).contains("\"pickup\":\"too_soon\"");
 		assertThat(visitor.post(quote(), trip("roundTrip", 2, 2, "10:00", "10:05", "")).body())
 			.contains("\"return\":\"before_arrival\"");
 		assertThat(visitor.post(quote(), trip("oneWay", 0, 0, "10:00", null, "")).body())
