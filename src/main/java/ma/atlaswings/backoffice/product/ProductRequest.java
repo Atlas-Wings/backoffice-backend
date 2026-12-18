@@ -304,7 +304,7 @@ public record ProductRequest(String name, UUID categoryId, String overview, Stri
 	/**
 	 * @param id kept for an existing stop; a new one may send none
 	 * @param name 1 to 80 characters
-	 * @param activity what you'll do, 0 to 300 characters
+	 * @param activity what you'll do, 0 to 1000 characters (300 before batch 12)
 	 * @param durationMinutes time there, 0 to 1440, optional
 	 * @param admission included, free, notIncluded or null
 	 */
@@ -386,15 +386,29 @@ public record ProductRequest(String name, UUID categoryId, String overview, Stri
 	 * @param pricing "included" (free, never adds), "perPerson" (price x people) or "perGroup" (counted once)
 	 * @param price null when included
 	 * @param peopleTypePrices no longer used (old meals only)
+	 * @param required always added to a public booking (batch 12); perPerson / perGroup only, false for included;
+	 * left out = false
 	 */
 	public record Extra(UUID id, String name, String type, String item, String pricing, BigDecimal price,
-			List<PeopleTypePrice> peopleTypePrices) {
+			List<PeopleTypePrice> peopleTypePrices, Boolean required) {
+
+		/** Left out or null = false, so it is always true or false in the answers. */
+		public Extra {
+			required = Boolean.TRUE.equals(required);
+		}
+
+		/** Before batch 12 (not required). */
+		public Extra(UUID id, String name, String type, String item, String pricing, BigDecimal price,
+				List<PeopleTypePrice> peopleTypePrices) {
+			this(id, name, type, item, pricing, price, peopleTypePrices, false);
+		}
 
 		/** Without an item (old shape). */
 		public Extra(UUID id, String name, String type, String pricing, BigDecimal price,
 				List<PeopleTypePrice> peopleTypePrices) {
-			this(id, name, type, null, pricing, price, peopleTypePrices);
+			this(id, name, type, null, pricing, price, peopleTypePrices, false);
 		}
+
 
 	}
 

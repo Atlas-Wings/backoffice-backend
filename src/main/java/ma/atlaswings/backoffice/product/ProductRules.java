@@ -117,7 +117,7 @@ final class ProductRules {
 
 	static final int STOPS_MAX = 25;
 
-	static final int STOP_ACTIVITY_MAX = 300;
+	static final int STOP_ACTIVITY_MAX = 1000;
 
 	static final int STOP_MINUTES_MAX = 1440;
 
@@ -1214,7 +1214,10 @@ final class ProductRules {
 			}
 			// Included: free, no price.
 			BigDecimal price = "included".equals(pricing) ? null : money(extra.price(), at + ".price", reasons);
-			clean.add(new Extra(id, name, (type != null) ? type.code() : extra.type(), item, pricing, price, null));
+			// Required (batch 12): only a paid add-on; an included one is part of the trip already, so false.
+			boolean required = Boolean.TRUE.equals(extra.required()) && !"included".equals(pricing);
+			clean.add(new Extra(id, name, (type != null) ? type.code() : extra.type(), item, pricing, price, null,
+					required));
 		}
 		return clean;
 	}

@@ -215,11 +215,11 @@ class PrivacyAccessibilityItineraryIntegrationTests extends IntegrationTestBase 
 		Client owner = loggedIn("owner@example.com");
 		HttpResponse<String> bad = owner.post("/api/products", product(option("\"shared\"", """
 				[{"name":"","lat":91,"lng":-7.9,"activity":"%s","durationMinutes":1441,"admission":"maybe"}]"""
-			.formatted("a".repeat(301))), null));
+			.formatted("a".repeat(1001))), null));
 		assertError(bad, 400, "invalid_product");
 		assertThat(bad.body()).contains("options[0].itinerary.stops[0].name: 1 to 80 characters",
 				"options[0].itinerary.stops[0].lat: -90 to 90",
-				"options[0].itinerary.stops[0].activity: 300 characters at most",
+				"options[0].itinerary.stops[0].activity: 1000 characters at most",
 				"options[0].itinerary.stops[0].durationMinutes: 0 to 1440",
 				"options[0].itinerary.stops[0].admission: included, free, notIncluded or null");
 		StringBuilder many = new StringBuilder("[");

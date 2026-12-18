@@ -124,6 +124,40 @@ class PerksIntegrationTests extends IntegrationTestBase {
 	}
 
 	@Test
+	void aRequiredAddOnIsAlwaysAddedToAPublicBooking() throws Exception {
+		Client owner = loggedIn("owner@example.com");
+		// Required: per person / per group only; an included one is saved as not required.
+		JsonNode product = created(owner.post("/api/products", product("""
+				[{"type":"food_drinks","item":"lunch","pricing":"included","required":true},
+				 {"type":"transport","item":"ac_vehicle","pricing":"perPerson","price":3,"required":true},
+				 {"type":"other","name":"Henna tattoo","pricing":"perGroup","price":20}]""")));
+		JsonNode extras = product.get("extras");
+		assertThat(extras.get(0).get("required").asBoolean()).isFalse();
+		assertThat(extras.get(1).get("required").asBoolean()).isTrue();
+		assertThat(extras.get(2).get("required").asBoolean()).isFalse();
+		String productId = product.get("id").asString();
+		String optionId = product.get("options").get(0).get("id").asString();
+		assertThat(ok(owner.get("/api/products/" + productId)).get("extras").get(1).get("required").asBoolean())
+			.isTrue();
+		JsonNode form = ok(client().get("/api/public/form?brand=" + BRAND + "&product=" + productId)).get("product");
+		assertThat(form.get("extras").get(1).get("required").asBoolean()).isTrue();
+		assertThat(form.get("extras").get(2).get("required").asBoolean()).isFalse();
+
+		// The client sends no add-on: the required one is added and priced (2 x 20 + 3 x 2 = 46).
+		HttpResponse<String> sent = client().post("/api/public/requests", """
+				{"productRef":"%s","brandId":"%s","optionId":"%s","date":"%s","time":"09:00","tickets":{"adult":2},
+				 "fullName":"Emma Laurent","phone":{"country":"FR","e164":"+33612345678"},"email":"emma@example.com",
+				 "language":"en","website":"","startedAt":"%s"}""".formatted(productId, BRAND, optionId, this.day,
+				java.time.Instant.now().minusSeconds(60)));
+		assertThat(sent.statusCode()).as(sent.body()).isEqualTo(201);
+		assertThat(this.jdbc.queryForObject("SELECT total FROM bookings WHERE source = 'FORM'", java.math.BigDecimal.class))
+			.isEqualByComparingTo("46");
+		assertThat(this.jdbc.queryForObject("SELECT extras::text FROM bookings WHERE source = 'FORM'", String.class))
+			.contains(extras.get(1).get("id").asString())
+			.doesNotContain(extras.get(2).get("id").asString());
+	}
+
+	@Test
 	void anIncludedPerkAddsNothingToTheBooking() throws Exception {
 		Client owner = loggedIn("owner@example.com");
 		JsonNode product = created(owner.post("/api/products", product(PERKS)));

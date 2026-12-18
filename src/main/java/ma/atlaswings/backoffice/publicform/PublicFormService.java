@@ -378,6 +378,9 @@ public class PublicFormService {
 			reasons.put("pickupAddress", "too_long");
 		}
 		List<BookingInput.ExtraChoice> extras = extras(in.extras(), reasons);
+		if (option != null) {
+			extras = withRequired(extras, product, option);
+		}
 		BookingInput.PickupPoint pickupPoint = (option != null) ? pickupPoint(option, in.pickup(), reasons) : null;
 		if (Boolean.TRUE.equals(in.guide()) && option != null && !OptionDefaults.guideForSale(option)) {
 			reasons.put("guide", "not_offered");
@@ -658,6 +661,23 @@ public class PublicFormService {
 			return null;
 		}
 		return id;
+	}
+
+	/**
+	 * The client's add-ons plus every required one this option offers (batch 12), even when the client did not send
+	 * it (quantity 1; priced like any add-on).
+	 */
+	static List<BookingInput.ExtraChoice> withRequired(List<BookingInput.ExtraChoice> chosen,
+			ProductRequest product, Option option) {
+		List<UUID> offered = OptionDefaults.perkIds(product, option);
+		List<BookingInput.ExtraChoice> all = new ArrayList<>(chosen);
+		for (ma.atlaswings.backoffice.product.ProductRequest.Extra extra : product.extras()) {
+			if (Boolean.TRUE.equals(extra.required()) && !"included".equals(extra.pricing())
+					&& offered.contains(extra.id()) && all.stream().noneMatch((c) -> extra.id().equals(c.id()))) {
+				all.add(new BookingInput.ExtraChoice(extra.id(), 1));
+			}
+		}
+		return all;
 	}
 
 	private static List<BookingInput.ExtraChoice> extras(List<PublicRequest.Extra> given, Map<String, String> reasons) {
