@@ -311,6 +311,67 @@ class CalendarIntegrationTests extends IntegrationTestBase {
 
 	// ---------------------------------------------------------------- helpers
 
+	@Test
+	void aRuleForOneOptionChangesOnlyThatOption() throws Exception {
+		user("owner@example.com", Role.OWNER);
+		Client client = loggedIn("owner@example.com");
+		JsonNode desert = created(client.post("/api/products", """
+				{"name":"Desert trip","categoryId":"%s",
+				 "peopleTypes":[{"code":"adult","enabled":true,"minAge":18,"maxAge":99}],
+				 "options":[{"name":"Standard","privacy":"shared","startTimes":["08:00"],"prices":[{"peopleType":"adult","price":20}]},
+				            {"name":"Sunset camel ride","privacy":"shared","startTimes":["08:00","17:00"],"prices":[{"peopleType":"adult","price":30}]}],
+				 "capacity":{"minPeople":1,"maxPeople":10,"seatsPerDay":10}}""".formatted(this.dayTrips)));
+		String id = desert.get("id").asString();
+		Product standard = new Product(id, desert.get("options").get(0).get("id").asString());
+		Product sunset = new Product(id, desert.get("options").get(1).get("id").asString());
+		LocalDate day = this.today.plusDays(6);
+		String body = """
+				{"kind":"RAISE","scope":"OPTION","scopeId":"%s","optionId":"%s","from":"%s","to":"%s",
+				 "priceChange":{"type":"percent","value":-10}}""".formatted(id, sunset.option(), day, day);
+
+		JsonNode preview = ok(client.post("/api/calendar/rules/preview", body));
+		assertThat(preview.get("productsAffected").asLong()).isEqualTo(1);
+		assertThat(preview.get("example").get("optionName").asString()).isEqualTo("Sunset camel ride");
+		assertThat(preview.get("example").get("price").decimalValue()).isEqualByComparingTo("30");
+		assertThat(preview.get("example").get("raisedPrice").decimalValue()).isEqualByComparingTo("27");
+		JsonNode rule = created(client.post("/api/calendar/rules", body));
+		assertThat(rule.get("scope").asString()).isEqualTo("OPTION");
+		assertThat(rule.get("scopeId").asString()).isEqualTo(id);
+		assertThat(rule.get("optionId").asString()).isEqualTo(sunset.option());
+		assertThat(rule.get("scopeName").asString()).isEqualTo("Sunset camel ride · Desert trip");
+		assertThat(ok(client.get("/api/calendar/rules")).get(0).get("scopeName").asString())
+			.isEqualTo("Sunset camel ride · Desert trip");
+
+		// Only that option's price changes.
+		assertThat(price(client, sunset, day)).isEqualTo("27.00");
+		assertThat(price(client, standard, day)).isEqualTo("20.00");
+		JsonNode calendarDay = ok(client.get("/api/calendar?from=" + day + "&to=" + day + "&productId=" + id))
+			.get("days")
+			.get(0);
+		assertThat(calendarDay.get("raise").isNull()).isTrue();
+		assertThat(calendarDay.get("rules").get(0).get("scope").asString()).isEqualTo("OPTION");
+		assertThat(calendarDay.get("rules").get(0).get("optionId").asString()).isEqualTo(sunset.option());
+		assertThat(calendarDay.get("rules").get(0).get("scopeName").asString())
+			.isEqualTo("Sunset camel ride · Desert trip");
+
+		// A stop on one option closes only that option.
+		created(client.post("/api/calendar/rules", """
+				{"kind":"STOP","scope":"OPTION","scopeId":"%s","optionId":"%s","from":"%s","to":"%s"}"""
+			.formatted(id, sunset.option(), day, day)));
+		assertThat(client.post("/api/bookings", booking(sunset, day, 1, "17:00", null)).body())
+			.contains("tripDate: this day is stopped");
+		book(client, standard, day, 1, "08:00", null);
+
+		// optionId: required for OPTION, only for OPTION, and an option of that product.
+		assertThat(client.post("/api/calendar/rules", stop("OPTION", id, day, day)).body())
+			.contains("optionId: required for OPTION");
+		assertThat(client.post("/api/calendar/rules", stop("PRODUCT", id, day, day)
+			.replace("}", ",\"optionId\":\"" + sunset.option() + "\"}")).body()).contains("optionId: only for OPTION");
+		assertThat(client.post("/api/calendar/rules", stop("OPTION", id, day, day)
+			.replace("}", ",\"optionId\":\"" + java.util.UUID.randomUUID() + "\"}")).body())
+			.contains("optionId: not an option of this product");
+	}
+
 	private record Product(String id, String option) {
 	}
 

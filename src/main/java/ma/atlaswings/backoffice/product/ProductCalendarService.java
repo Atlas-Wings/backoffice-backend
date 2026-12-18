@@ -246,7 +246,8 @@ public class ProductCalendarService {
 		Map<LocalDate, ProductUsage.Taken> taken = this.usage.taken(id, option.id(), first, last);
 		BigDecimal basePrice = optionPriceFrom(option);
 		Integer productLimit = OptionDefaults.capacity(stored.product(), option).seatsPerDay();
-		CalendarRules.ForProduct rules = this.rules.forProduct(id, stored.product().categoryId(), null, first, last);
+		CalendarRules.ForProduct rules = this.rules.forProduct(id, option.id(), stored.product().categoryId(), null,
+				first, last);
 		List<Day> days = new ArrayList<>();
 		for (LocalDate date : dates) {
 			DayOverride override = overrides.get(date);
@@ -294,8 +295,8 @@ public class ProductCalendarService {
 		Option option = optionOrFirst(stored.product(), optionId, false);
 		DayOverride override = overrides(productId, (option != null) ? option.id() : null, date, date).get(date);
 		Capacity capacity = OptionDefaults.capacity(stored.product(), option);
-		CalendarRules.ForProduct rules = this.rules.forProduct(productId, stored.product().categoryId(), brandId,
-				date, date);
+		CalendarRules.ForProduct rules = this.rules.forProduct(productId, (option != null) ? option.id() : null,
+				stored.product().categoryId(), brandId, date, date);
 		boolean stopped = rules.stopped(date);
 		boolean open = Boolean.TRUE.equals(stored.product().active()) && (override == null || override.active())
 				&& !stopped && OptionDefaults.runsOn(option, date);
@@ -325,7 +326,8 @@ public class ProductCalendarService {
 			LocalDate to) {
 		Map<LocalDate, DayOverride> overrides = overrides(productId, option.id(), from, to);
 		Map<LocalDate, ProductUsage.Taken> taken = this.usage.taken(productId, option.id(), from, to);
-		CalendarRules.ForProduct rules = this.rules.forProduct(productId, product.categoryId(), brandId, from, to);
+		CalendarRules.ForProduct rules = this.rules.forProduct(productId, option.id(), product.categoryId(), brandId,
+				from, to);
 		Integer productLimit = OptionDefaults.capacity(product, option).seatsPerDay();
 		List<FormDay> days = new ArrayList<>();
 		for (LocalDate date = from; !date.isAfter(to); date = date.plusDays(1)) {
@@ -389,7 +391,7 @@ public class ProductCalendarService {
 	}
 
 	/** The "from" price of one option: its Adult or traveler price (else its lowest price). */
-	static BigDecimal optionPriceFrom(Option option) {
+	public static BigDecimal optionPriceFrom(Option option) {
 		return option.prices()
 			.stream()
 			.filter((price) -> "adult".equals(price.peopleType()) || ProductCatalog.TRAVELER.equals(price.peopleType()))

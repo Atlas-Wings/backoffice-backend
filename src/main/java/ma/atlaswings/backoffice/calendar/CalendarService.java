@@ -66,7 +66,7 @@ public class CalendarService {
 
 	static final List<String> KINDS = List.of("STOP", "RAISE");
 
-	static final List<String> SCOPES = List.of("ALL", "CATEGORY", "BRAND", "PRODUCT");
+	static final List<String> SCOPES = List.of("ALL", "CATEGORY", "BRAND", "PRODUCT", "OPTION");
 
 	private static final BigDecimal MAX_PERCENT = new BigDecimal("1000");
 
@@ -260,7 +260,8 @@ public class CalendarService {
 				int seatsTaken = taken.getOrDefault(key(option.id(), day), 0);
 				Set<UUID> productCategories = above(product.categoryId(), parents);
 				boolean stopped = onDay.stream()
-					.anyMatch((rule) -> "STOP".equals(rule.kind()) && hitsProduct(rule, product.id(), productCategories));
+					.anyMatch((rule) -> "STOP".equals(rule.kind())
+							&& hitsProduct(rule, product.id(), option.id(), productCategories));
 				boolean open = product.active() && (override == null || override[0] == 1) && !stopped
 						&& option.runsOn(day);
 				boolean isFull = limit != null && seatsTaken > 0 && seatsTaken >= limit;
@@ -294,19 +295,23 @@ public class CalendarService {
 					(raise != null) ? new Raise(raise.id(), raise.priceChange().type(),
 							signed(raise.priceChange()).setScale(2, RoundingMode.HALF_UP)) : null,
 					onDay.stream()
-						.map((rule) -> new RuleRef(rule.id(), rule.kind(), rule.scope(),
-								scopeName(rule.scope(), rule.scopeId(), names)))
+						.map((rule) -> new RuleRef(rule.id(), rule.kind(), rule.scope(), rule.optionId(),
+								scopeName(rule.scope(), rule.scopeId(), rule.optionId(), names)))
 						.toList(),
 					dayBookings, seats));
 		}
 		return new CalendarRange(from, to, today, "EUR", days);
 	}
 
-	/** A rule hits a product: ALL, its product, or a category at or above its category. Brand rules: no. */
-	private static boolean hitsProduct(CalendarRules.Rule rule, UUID productId, Set<UUID> categories) {
+	/**
+	 * A rule hits one option of a product: ALL, its product, this option, or a category at or above its category.
+	 * Brand rules: no.
+	 */
+	private static boolean hitsProduct(CalendarRules.Rule rule, UUID productId, UUID optionId, Set<UUID> categories) {
 		return switch (rule.scope()) {
 			case "ALL" -> true;
 			case "PRODUCT" -> rule.scopeId().equals(productId);
+			case "OPTION" -> rule.scopeId().equals(productId) && optionId.equals(rule.optionId());
 			case "CATEGORY" -> categories.contains(rule.scopeId());
 			default -> false;
 		};
@@ -317,6 +322,8 @@ public class CalendarService {
 		return switch (rule.scope()) {
 			case "ALL" -> true;
 			case "PRODUCT" -> rule.scopeId().equals(f.productId());
+			// One option only: not the whole day's stop / price (it shows in the day's rules and the option's seats).
+			case "OPTION" -> false;
 			case "CATEGORY" -> filterCategories.contains(rule.scopeId());
 			case "BRAND" -> rule.scopeId().equals(f.brandId());
 			default -> false;
@@ -340,12 +347,22 @@ public class CalendarService {
 			String type = rs.getString("price_change_type");
 			LocalDate to = rs.getDate("date_to").toLocalDate();
 			return new Rule(rs.getObject("id", UUID.class), rs.getString("kind"), rs.getString("scope"),
-					rs.getObject("scope_id", UUID.class), null, rs.getDate("date_from").toLocalDate(), to,
+					rs.getObject("scope_id", UUID.class), rs.getObject("option_id", UUID.class), null,
+					rs.getDate("date_from").toLocalDate(), to,
 					(type != null) ? new PriceChange(type, rs.getBigDecimal("price_change_value")) : null,
 					rs.getString("reason"), rs.getTimestamp("created_at").toInstant(),
 					(by != null) ? new Ref(by, rs.getString("display_name")) : null, to.isBefore(today));
 		}, everything, Date.valueOf(today));
-		Map<UUID, String> names = names(found.stream().map(Rule::scopeId).filter((id) -> id != null).toList());
+		List<UUID> ids = new ArrayList<>();
+		found.forEach((rule) -> {
+			if (rule.scopeId() != null) {
+				ids.add(rule.scopeId());
+			}
+			if (rule.optionId() != null) {
+				ids.add(rule.optionId());
+			}
+		});
+		Map<UUID, String> names = names(ids);
 		return found.stream().map((rule) -> withName(rule, names)).toList();
 	}
 
@@ -358,20 +375,41 @@ public class CalendarService {
 		Long kept = this.jdbc.queryForObject("""
 				SELECT count(*) FROM bookings b JOIN products p ON p.id = b.product_id
 				WHERE b.status <> 'CANCELLED' AND b.trip_date BETWEEN ? AND ?""" + productScope
-				+ ("BRAND".equals(rule.scope()) ? " AND b.brand_id = ?" : ""),
+				+ ("BRAND".equals(rule.scope()) ? " AND b.brand_id = ?" : "")
+				+ ("OPTION".equals(rule.scope()) ? " AND b.option_id = ?" : ""),
 				Long.class, withBrand(rule, args).toArray());
 		List<Object> productArgs = new ArrayList<>();
 		String products = productScope(rule, productArgs);
 		Long affected = this.jdbc.queryForObject("SELECT count(*) FROM products p WHERE p.active" + products,
 				Long.class, productArgs.toArray());
 		Example example = null;
-		if ("RAISE".equals(rule.kind())) {
+		if ("RAISE".equals(rule.kind()) && "OPTION".equals(rule.scope())) {
+			// One option: its adult (or traveler) price, else its lowest price.
+			example = this.jdbc.query("""
+					SELECT p.id, p.name, o ->> 'name' AS option_name,
+					       coalesce((SELECT (x ->> 'price')::numeric FROM jsonb_array_elements(o -> 'prices') x
+					                 WHERE x ->> 'peopleType' IN ('adult', 'traveler') AND x ->> 'price' IS NOT NULL
+					                 LIMIT 1),
+					                (SELECT min((x ->> 'price')::numeric) FROM jsonb_array_elements(o -> 'prices') x))
+					           AS price
+					FROM products p CROSS JOIN LATERAL jsonb_array_elements(p.options) o
+					WHERE p.id = ? AND o ->> 'id' = ?""", (rs, n) -> {
+				BigDecimal price = rs.getBigDecimal("price");
+				if (price == null) {
+					return null;
+				}
+				price = price.setScale(2, RoundingMode.HALF_UP);
+				return new Example(rs.getObject("id", UUID.class), rs.getString("name"), price,
+						ProductCalendarService.dayPrice(price, rule.change(), null), rs.getString("option_name"));
+			}, rule.scopeId(), rule.optionId().toString()).stream().filter((e) -> e != null).findFirst().orElse(null);
+		}
+		else if ("RAISE".equals(rule.kind())) {
 			example = this.jdbc.query("""
 					SELECT p.id, p.name, p.price_from FROM products p WHERE p.price_from IS NOT NULL""" + products
 					+ " ORDER BY p.active DESC, lower(p.name), p.id LIMIT 1", (rs, n) -> {
 				BigDecimal price = rs.getBigDecimal("price_from").setScale(2, RoundingMode.HALF_UP);
 				return new Example(rs.getObject("id", UUID.class), rs.getString("name"), price,
-						ProductCalendarService.dayPrice(price, rule.change(), null));
+						ProductCalendarService.dayPrice(price, rule.change(), null), null);
 			}, productArgs.toArray()).stream().findFirst().orElse(null);
 		}
 		return new RulePreview((kept != null) ? kept : 0, (affected != null) ? affected : 0, example);
@@ -386,9 +424,10 @@ public class CalendarService {
 		Checked rule = check(body);
 		UUID id = UUID.randomUUID();
 		this.jdbc.update("""
-				INSERT INTO calendar_rules (id, kind, scope, scope_id, date_from, date_to, price_change_type,
+				INSERT INTO calendar_rules (id, kind, scope, scope_id, option_id, date_from, date_to, price_change_type,
 				       price_change_value, reason, created_at, created_by)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""", id, rule.kind(), rule.scope(), rule.scopeId(),
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""", id, rule.kind(), rule.scope(), rule.scopeId(),
+				rule.optionId(),
 				Date.valueOf(rule.from()), Date.valueOf(rule.to()),
 				(rule.change() != null) ? rule.change().type() : null,
 				(rule.change() != null) ? signed(rule.change()) : null, rule.reason(),
@@ -432,7 +471,7 @@ public class CalendarService {
 		}
 		String scope = upper(body.scope());
 		if (scope == null || !SCOPES.contains(scope)) {
-			reasons.add("scope: ALL, CATEGORY, BRAND or PRODUCT");
+			reasons.add("scope: ALL, CATEGORY, BRAND, PRODUCT or OPTION");
 		}
 		else if ("ALL".equals(scope)) {
 			if (body.scopeId() != null) {
@@ -451,8 +490,22 @@ public class CalendarService {
 			Long count = this.jdbc.queryForObject("SELECT count(*) FROM " + table + " WHERE id = ?", Long.class,
 					body.scopeId());
 			if (count == null || count == 0) {
-				reasons.add("scopeId: unknown " + scope.toLowerCase(Locale.ROOT));
+				reasons.add("scopeId: unknown " + ("OPTION".equals(scope) ? "product" : scope.toLowerCase(Locale.ROOT)));
 			}
+			else if ("OPTION".equals(scope) && body.optionId() != null) {
+				Long option = this.jdbc.queryForObject("""
+						SELECT count(*) FROM products p CROSS JOIN LATERAL jsonb_array_elements(p.options) o
+						WHERE p.id = ? AND o ->> 'id' = ?""", Long.class, body.scopeId(), body.optionId().toString());
+				if (option == null || option == 0) {
+					reasons.add("optionId: not an option of this product");
+				}
+			}
+		}
+		if ("OPTION".equals(scope) && body.optionId() == null) {
+			reasons.add("optionId: required for OPTION");
+		}
+		else if (scope != null && !"OPTION".equals(scope) && body.optionId() != null) {
+			reasons.add("optionId: only for OPTION");
 		}
 		LocalDate today = today();
 		LocalDate from = parse(body.from(), "from", reasons);
@@ -521,7 +574,8 @@ public class CalendarService {
 		if (!reasons.isEmpty()) {
 			throw ApiException.badRequest("invalid_rule", "The rule is not valid", reasons);
 		}
-		return new Checked(kind, scope, body.scopeId(), from, to, change, (reason != null) ? reason.strip() : null);
+		return new Checked(kind, scope, body.scopeId(), "OPTION".equals(scope) ? body.optionId() : null, from, to, change,
+				(reason != null) ? reason.strip() : null);
 	}
 
 	/** The stored value: less than 0 = lower. */
@@ -532,7 +586,7 @@ public class CalendarService {
 	/** " AND ..." for the products a rule hits (BRAND and ALL: every product). */
 	private String productScope(Checked rule, List<Object> args) {
 		return switch (rule.scope()) {
-			case "PRODUCT" -> {
+			case "PRODUCT", "OPTION" -> {
 				args.add(rule.scopeId());
 				yield " AND p.id = ?";
 			}
@@ -551,20 +605,32 @@ public class CalendarService {
 		if ("BRAND".equals(rule.scope())) {
 			args.add(rule.scopeId());
 		}
+		if ("OPTION".equals(rule.scope())) {
+			args.add(rule.optionId());
+		}
 		return args;
 	}
 
 	private Rule withName(Rule rule, Map<UUID, String> names) {
-		return new Rule(rule.id(), rule.kind(), rule.scope(), rule.scopeId(),
-				scopeName(rule.scope(), rule.scopeId(), names), rule.from(), rule.to(), rule.priceChange(),
+		return new Rule(rule.id(), rule.kind(), rule.scope(), rule.scopeId(), rule.optionId(),
+				scopeName(rule.scope(), rule.scopeId(), rule.optionId(), names), rule.from(), rule.to(), rule.priceChange(),
 				rule.reason(), rule.createdAt(), rule.createdBy(), rule.past());
 	}
 
 	private Map<UUID, String> scopeNames(List<CalendarRules.Rule> rules) {
-		return names(rules.stream().map(CalendarRules.Rule::scopeId).filter((id) -> id != null).toList());
+		List<UUID> ids = new ArrayList<>();
+		rules.forEach((rule) -> {
+			if (rule.scopeId() != null) {
+				ids.add(rule.scopeId());
+			}
+			if (rule.optionId() != null) {
+				ids.add(rule.optionId());
+			}
+		});
+		return names(ids);
 	}
 
-	/** Names of categories, brands and products by id (one query). */
+	/** Names of categories, brands, products and options ("option · product") by id. */
 	private Map<UUID, String> names(List<UUID> ids) {
 		Map<UUID, String> names = new HashMap<>();
 		if (ids.isEmpty()) {
@@ -578,10 +644,23 @@ public class CalendarService {
 				names.put(id, rs.getString("name"));
 			}
 		});
+		this.jdbc.query("""
+				SELECT o ->> 'id' AS option_id, o ->> 'name' AS option_name, p.name
+				FROM products p CROSS JOIN LATERAL jsonb_array_elements(p.options) o
+				WHERE o ->> 'id' IS NOT NULL""", (rs) -> {
+			UUID id = UUID.fromString(rs.getString("option_id"));
+			if (ids.contains(id)) {
+				names.put(id, rs.getString("option_name") + " · " + rs.getString("name"));
+			}
+		});
 		return names;
 	}
 
-	private static String scopeName(String scope, UUID id, Map<UUID, String> names) {
+	/** OPTION: "option name · product name"; ALL: "All products"; a removed one: "(removed)". */
+	private static String scopeName(String scope, UUID id, UUID optionId, Map<UUID, String> names) {
+		if ("OPTION".equals(scope)) {
+			return names.getOrDefault(optionId, "(removed)");
+		}
 		return "ALL".equals(scope) ? "All products" : names.getOrDefault(id, "(removed)");
 	}
 
@@ -696,7 +775,7 @@ public class CalendarService {
 		}
 	}
 
-	private record Checked(String kind, String scope, UUID scopeId, LocalDate from, LocalDate to,
+	private record Checked(String kind, String scope, UUID scopeId, UUID optionId, LocalDate from, LocalDate to,
 			ProductCalendarService.PriceChange change, String reason) {
 	}
 

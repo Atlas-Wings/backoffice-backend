@@ -15,7 +15,7 @@ import org.springframework.stereotype.Component;
 /**
  * Module 5 rules (CAL-09..19) as they hit one product: "stop reservations" and "raise the
  * price" for all products, a category (and its sub-categories), a brand (bookings from that
- * brand's form) or a product. Price order (owner): the newest raise rule first (no stacking),
+ * brand's form), a product or one option of a product (batch 12). Price order (owner): the newest raise rule first (no stacking),
  * then the product day override on top. A brand stop blocks only that brand's form: a manual
  * booking is allowed with a warning.
  */
@@ -29,15 +29,19 @@ public class CalendarRules {
 	}
 
 	/**
-	 * The rules for one product from {@code from} to {@code to}.
+	 * The rules for one option of a product from {@code from} to {@code to}.
+	 * @param optionId the option (OPTION rules count only for it); null = no OPTION rule
 	 * @param brandId the booking's brand (brand rules count only with a brand), or null
 	 */
-	public ForProduct forProduct(UUID productId, UUID categoryId, UUID brandId, LocalDate from, LocalDate to) {
+	public ForProduct forProduct(UUID productId, UUID optionId, UUID categoryId, UUID brandId, LocalDate from,
+			LocalDate to) {
 		List<UUID> categories = (categoryId != null) ? categoryAndAbove(categoryId) : List.of();
 		List<Rule> rules = load(from, to).stream()
 			.filter((rule) -> switch (rule.scope()) {
 				case "ALL" -> true;
 				case "PRODUCT" -> rule.scopeId().equals(productId);
+				case "OPTION" -> rule.scopeId().equals(productId) && rule.optionId() != null
+						&& rule.optionId().equals(optionId);
 				case "CATEGORY" -> categories.contains(rule.scopeId());
 				case "BRAND" -> rule.scopeId().equals(brandId);
 				default -> false;
@@ -54,10 +58,12 @@ public class CalendarRules {
 	/** Every rule that touches the dates, newest first. */
 	public List<Rule> load(LocalDate from, LocalDate to) {
 		return this.jdbc.query("""
-				SELECT id, kind, scope, scope_id, date_from, date_to, price_change_type, price_change_value, created_at
+				SELECT id, kind, scope, scope_id, option_id, date_from, date_to, price_change_type, price_change_value,
+				       created_at
 				FROM calendar_rules WHERE date_from <= ? AND date_to >= ? ORDER BY created_at DESC, id DESC""",
 				(rs, n) -> new Rule(rs.getObject("id", UUID.class), rs.getString("kind"), rs.getString("scope"),
-						rs.getObject("scope_id", UUID.class), rs.getDate("date_from").toLocalDate(),
+						rs.getObject("scope_id", UUID.class), rs.getObject("option_id", UUID.class),
+						rs.getDate("date_from").toLocalDate(),
 						rs.getDate("date_to").toLocalDate(),
 						"RAISE".equals(rs.getString("kind"))
 								? priceChange(rs.getString("price_change_type"), rs.getBigDecimal("price_change_value"))
@@ -77,9 +83,10 @@ public class CalendarRules {
 
 	/**
 	 * One rule.
+	 * @param optionId OPTION only (scopeId is then the product)
 	 * @param priceChange RAISE only
 	 */
-	public record Rule(UUID id, String kind, String scope, UUID scopeId, LocalDate from, LocalDate to,
+	public record Rule(UUID id, String kind, String scope, UUID scopeId, UUID optionId, LocalDate from, LocalDate to,
 			PriceChange priceChange, Instant createdAt) {
 
 		public boolean covers(LocalDate date) {

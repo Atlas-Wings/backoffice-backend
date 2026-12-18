@@ -37,7 +37,8 @@ public final class CalendarResponse {
 	public record Raise(UUID ruleId, String type, BigDecimal value) {
 	}
 
-	public record RuleRef(UUID id, String kind, String scope, String scopeName) {
+	/** @param optionId OPTION only (batch 12) */
+	public record RuleRef(UUID id, String kind, String scope, UUID optionId, String scopeName) {
 	}
 
 	public record FleetRef(UUID id, String name, String fleetType) {
@@ -68,8 +69,13 @@ public final class CalendarResponse {
 	public record PriceChange(String type, BigDecimal value) {
 	}
 
-	/** @param past the last day is before today */
-	public record Rule(UUID id, String kind, String scope, UUID scopeId, String scopeName, LocalDate from,
+	/**
+	 * @param scopeId the category, brand or product (OPTION: the product); null for ALL
+	 * @param optionId OPTION only: the option of that product (batch 12)
+	 * @param scopeName OPTION: "option name · product name"
+	 * @param past the last day is before today
+	 */
+	public record Rule(UUID id, String kind, String scope, UUID scopeId, UUID optionId, String scopeName, LocalDate from,
 			LocalDate to, PriceChange priceChange, String reason, Instant createdAt, Ref createdBy, boolean past) {
 	}
 
@@ -80,12 +86,24 @@ public final class CalendarResponse {
 	public record RulePreview(long bookingsKept, long productsAffected, Example example) {
 	}
 
-	public record Example(UUID productId, String productName, BigDecimal price, BigDecimal raisedPrice) {
+	/** @param optionName OPTION: the option the price is from (batch 12); else null */
+	public record Example(UUID productId, String productName, BigDecimal price, BigDecimal raisedPrice,
+			String optionName) {
 	}
 
-	/** POST body (also the preview). */
-	public record RuleInput(String kind, String scope, UUID scopeId, String from, String to, PriceChange priceChange,
-			String reason) {
+	/**
+	 * POST body (also the preview).
+	 * @param scope ALL, CATEGORY, BRAND, PRODUCT or OPTION (batch 12: scopeId = the product + optionId)
+	 */
+	public record RuleInput(String kind, String scope, UUID scopeId, UUID optionId, String from, String to,
+			PriceChange priceChange, String reason) {
+
+		/** Before batch 12 (no option). */
+		public RuleInput(String kind, String scope, UUID scopeId, String from, String to, PriceChange priceChange,
+				String reason) {
+			this(kind, scope, scopeId, null, from, to, priceChange, reason);
+		}
+
 	}
 
 }
