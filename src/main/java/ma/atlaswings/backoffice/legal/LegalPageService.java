@@ -44,8 +44,12 @@ public class LegalPageService {
 
 	private static final UUID NO_ID = new UUID(0, 0);
 
+	/** The page types (V56), in the order the back office lists them. */
+	public static final List<String> KINDS = List.of("TERMS", "PRIVACY", "CANCELLATION", "REFUND", "COOKIES",
+			"LEGAL_NOTICE", "OTHER");
+
 	private static final String SELECT = """
-			SELECT l.id, l.title, l.slug, l.brand_id, l.active, l.content, l.html, l.updated_at, l.updated_by,
+			SELECT l.id, l.title, l.slug, l.kind, l.brand_id, l.active, l.content, l.html, l.updated_at, l.updated_by,
 			       b.public_id AS brand_public_id, b.name AS brand_name, u.display_name AS updated_by_name
 			FROM legal_pages l
 			LEFT JOIN brands b ON b.id = l.brand_id
@@ -74,8 +78,8 @@ public class LegalPageService {
 		return this.jdbc.query(SELECT + " ORDER BY lower(l.title), l.brand_id NULLS FIRST, l.id",
 				(rs, n) -> {
 					Page page = page(rs, false);
-					return new Row(page.id(), page.title(), page.slug(), page.brand(), page.active(), page.updatedAt(),
-							page.updatedBy());
+					return new Row(page.id(), page.title(), page.slug(), page.kind(), page.brand(), page.active(),
+							page.updatedAt(), page.updatedBy());
 				});
 	}
 
@@ -99,9 +103,9 @@ public class LegalPageService {
 		Timestamp now = Timestamp.from(this.clock.instant());
 		try {
 			this.jdbc.update("""
-					INSERT INTO legal_pages (id, title, slug, brand_id, active, content, html, created_at, created_by,
+					INSERT INTO legal_pages (id, title, slug, kind, brand_id, active, content, html, created_at, created_by,
 					       updated_at, updated_by)
-					VALUES (?, ?, ?, ?, ?, ?::jsonb, ?, ?, ?, ?, ?)""", id, v.title, v.slug, v.brandId, v.active,
+					VALUES (?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?, ?, ?, ?)""", id, v.title, v.slug, v.kind, v.brandId, v.active,
 					v.content.toString(), v.html, now, actorId, now, actorId);
 		}
 		catch (DuplicateKeyException ex) {
@@ -113,7 +117,7 @@ public class LegalPageService {
 	}
 
 	/**
-	 * The full page. Left out: slug, brandId and active stay as they are; title and content are
+	 * The full page. Left out: slug, kind, brandId and active stay as they are; title and content are
 	 * required.
 	 * @throws ApiException 400 invalid_legal_page, 404, 409 legal_slug_taken
 	 */
@@ -122,16 +126,16 @@ public class LegalPageService {
 		Page before = lock(id);
 		Values v = check(body, before);
 		boolean contentChanged = !v.html.equals(before.html()) || !v.content.equals(before.content());
-		if (v.title.equals(before.title()) && v.slug.equals(before.slug())
+		if (v.title.equals(before.title()) && v.slug.equals(before.slug()) && v.kind.equals(before.kind())
 				&& java.util.Objects.equals(v.brandId, brandUuid(before)) && v.active == before.active()
 				&& !contentChanged) {
 			return before;
 		}
 		try {
 			this.jdbc.update("""
-					UPDATE legal_pages SET title = ?, slug = ?, brand_id = ?, active = ?, content = ?::jsonb, html = ?,
-					       updated_at = ?, updated_by = ?
-					WHERE id = ?""", v.title, v.slug, v.brandId, v.active, v.content.toString(), v.html,
+					UPDATE legal_pages SET title = ?, slug = ?, kind = ?, brand_id = ?, active = ?, content = ?::jsonb,
+					       html = ?, updated_at = ?, updated_by = ?
+					WHERE id = ?""", v.title, v.slug, v.kind, v.brandId, v.active, v.content.toString(), v.html,
 					Timestamp.from(this.clock.instant()), actorId, id);
 		}
 		catch (DuplicateKeyException ex) {
@@ -214,10 +218,11 @@ public class LegalPageService {
 	public PublicPage publicPage(String slug, String brandPublicId) {
 		UUID brandId = publicBrand(brandPublicId);
 		return this.jdbc.query("""
-				SELECT title, slug, html, content, updated_at FROM legal_pages
+				SELECT title, slug, kind, html, content, updated_at FROM legal_pages
 				WHERE slug = ? AND active AND (brand_id IS NULL OR brand_id = ?)
 				ORDER BY brand_id NULLS LAST LIMIT 1""",
-				(rs, n) -> new PublicPage(rs.getString("title"), rs.getString("slug"), rs.getString("html"),
+				(rs, n) -> new PublicPage(rs.getString("title"), rs.getString("slug"), rs.getString("kind"),
+						rs.getString("html"),
 						this.json.readTree(rs.getString("content")), rs.getTimestamp("updated_at").toInstant()),
 				(slug != null) ? slug : "", (brandId != null) ? brandId : NO_ID)
 			.stream()
@@ -230,12 +235,12 @@ public class LegalPageService {
 	public List<PublicRow> publicList(String brandPublicId) {
 		UUID brandId = publicBrand(brandPublicId);
 		return this.jdbc.query("""
-				SELECT title, slug, updated_at FROM (
-				  SELECT DISTINCT ON (slug) title, slug, updated_at FROM legal_pages
+				SELECT title, slug, kind, updated_at FROM (
+				  SELECT DISTINCT ON (slug) title, slug, kind, updated_at FROM legal_pages
 				  WHERE active AND (brand_id IS NULL OR brand_id = ?)
 				  ORDER BY slug, brand_id NULLS LAST) seen
 				ORDER BY lower(title), slug""",
-				(rs, n) -> new PublicRow(rs.getString("title"), rs.getString("slug"),
+				(rs, n) -> new PublicRow(rs.getString("title"), rs.getString("slug"), rs.getString("kind"),
 						rs.getTimestamp("updated_at").toInstant()),
 				(brandId != null) ? brandId : NO_ID);
 	}
@@ -297,6 +302,27 @@ public class LegalPageService {
 						reasons.add("brandId: this brand is turned off");
 					}
 				}
+			}
+		}
+
+		// The type (V56): required on create; left out on an edit = unchanged.
+		JsonNode kind = body.get("kind");
+		if (kind == null || kind.isNull()) {
+			if (before != null) {
+				v.kind = before.kind();
+			}
+			else {
+				reasons.add("kind: required");
+			}
+		}
+		else {
+			String given = string(kind);
+			String upper = (given != null) ? given.strip().toUpperCase(java.util.Locale.ROOT) : null;
+			if (upper == null || !KINDS.contains(upper)) {
+				reasons.add("kind: unknown");
+			}
+			else {
+				v.kind = upper;
 			}
 		}
 
@@ -401,6 +427,7 @@ public class LegalPageService {
 		Map<String, Object> view = new LinkedHashMap<>();
 		view.put("title", page.title());
 		view.put("slug", page.slug());
+		view.put("kind", page.kind());
 		view.put("brand", (page.brand() != null) ? page.brand().name() : "All brands");
 		view.put("active", page.active());
 		return view;
@@ -410,7 +437,7 @@ public class LegalPageService {
 		UUID brandId = rs.getObject("brand_id", UUID.class);
 		UUID by = rs.getObject("updated_by", UUID.class);
 		return new Page(rs.getObject("id", UUID.class), rs.getString("title"), rs.getString("slug"),
-				(brandId != null) ? new BrandRef(brandId, rs.getString("brand_public_id"), rs.getString("brand_name"))
+				rs.getString("kind"), (brandId != null) ? new BrandRef(brandId, rs.getString("brand_public_id"), rs.getString("brand_name"))
 						: null,
 				rs.getBoolean("active"), withBody ? this.json.readTree(rs.getString("content")) : null,
 				withBody ? rs.getString("html") : null, rs.getTimestamp("updated_at").toInstant(),
@@ -440,6 +467,8 @@ public class LegalPageService {
 
 		String slug;
 
+		String kind;
+
 		UUID brandId;
 
 		boolean active = true;
@@ -456,16 +485,17 @@ public class LegalPageService {
 
 	/**
 	 * A legal page.
+	 * @param kind TERMS, PRIVACY, CANCELLATION, REFUND, COOKIES, LEGAL_NOTICE or OTHER
 	 * @param brand null = All brands
 	 * @param content the cleaned Tiptap JSON
 	 * @param html made by the server from content (read-only)
 	 */
-	public record Page(UUID id, String title, String slug, BrandRef brand, boolean active, JsonNode content,
+	public record Page(UUID id, String title, String slug, String kind, BrandRef brand, boolean active, JsonNode content,
 			String html, Instant updatedAt, UserResponse.Inviter updatedBy) {
 	}
 
 	/** One row of the list. */
-	public record Row(UUID id, String title, String slug, BrandRef brand, boolean active, Instant updatedAt,
+	public record Row(UUID id, String title, String slug, String kind, BrandRef brand, boolean active, Instant updatedAt,
 			UserResponse.Inviter updatedBy) {
 	}
 
@@ -473,10 +503,10 @@ public class LegalPageService {
 	public record SlugCheck(boolean available, String normalized, String reason) {
 	}
 
-	public record PublicPage(String title, String slug, String html, JsonNode content, Instant updatedAt) {
+	public record PublicPage(String title, String slug, String kind, String html, JsonNode content, Instant updatedAt) {
 	}
 
-	public record PublicRow(String title, String slug, Instant updatedAt) {
+	public record PublicRow(String title, String slug, String kind, Instant updatedAt) {
 	}
 
 }

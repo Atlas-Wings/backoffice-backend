@@ -69,7 +69,8 @@ public class LegalPageController {
 	}
 
 	@Operation(summary = "New legal page",
-			description = "{title, slug?, brandId?, active?, content}. Slug left out: made from the title. "
+			description = "{title, kind, slug?, brandId?, active?, content}. kind (required): TERMS, PRIVACY, "
+					+ "CANCELLATION, REFUND, COOKIES, LEGAL_NOTICE or OTHER. Slug left out: made from the title. "
 					+ "400 invalid_legal_page, 409 legal_slug_taken.")
 	@PreAuthorize("hasAnyRole('OWNER', 'MANAGER')")
 	@RequiresPermission("legal.create")
@@ -81,7 +82,7 @@ public class LegalPageController {
 	}
 
 	@Operation(summary = "Save a legal page (live at once)",
-			description = "{title, content, slug?, brandId?, active?}: left out = unchanged. 400, 404, 409.")
+			description = "{title, content, kind?, slug?, brandId?, active?}: left out = unchanged. 400, 404, 409.")
 	@PreAuthorize("hasAnyRole('OWNER', 'MANAGER')")
 	@RequiresPermission("legal.edit")
 	@PutMapping("/api/legal-pages/{id}")
@@ -119,7 +120,7 @@ public class LegalPageController {
 			.body(this.pages.publicPage(slug, brand));
 	}
 
-	@Operation(summary = "Public: the pages a website shows", description = "brand: the brand publicId. {title, slug, updatedAt}.")
+	@Operation(summary = "Public: the pages a website shows", description = "brand: the brand publicId. {title, slug, kind, updatedAt}.")
 	@GetMapping("/api/public/legal")
 	public ResponseEntity<List<LegalPageService.PublicRow>> publicList(@RequestParam(required = false) String brand) {
 		return ResponseEntity.ok()

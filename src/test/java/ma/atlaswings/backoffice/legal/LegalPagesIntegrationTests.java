@@ -48,7 +48,7 @@ class LegalPagesIntegrationTests extends IntegrationTestBase {
 
 		// Slug left out: made from the title. The HTML is made by the server; client HTML is ignored.
 		JsonNode created = created(owner.post("/api/legal-pages", """
-				{"title":"  Privacy   policy ","content":%s,"html":"<script>alert(1)</script>"}"""
+				{"title":"  Privacy   policy ","kind":"PRIVACY","content":%s,"html":"<script>alert(1)</script>"}"""
 			.formatted(DOC.formatted("Privacy"))));
 		String id = created.get("id").asString();
 		assertThat(created.get("title").asString()).isEqualTo("Privacy policy");
@@ -153,6 +153,60 @@ class LegalPagesIntegrationTests extends IntegrationTestBase {
 	}
 
 	@Test
+	void aPageHasAKindFromTheFixedList() throws Exception {
+		user("owner@example.com", Role.OWNER);
+		Client owner = loggedIn("owner@example.com");
+		// Required on create; only the fixed values.
+		HttpResponse<String> missing = owner.post("/api/legal-pages", """
+				{"title":"Terms","content":%s}""".formatted(DOC.formatted("T")));
+		assertError(missing, 400, "invalid_legal_page");
+		assertThat(missing.body()).contains("kind: required");
+		HttpResponse<String> unknown = owner.post("/api/legal-pages", """
+				{"title":"Terms","kind":"FAQ","content":%s}""".formatted(DOC.formatted("T")));
+		assertError(unknown, 400, "invalid_legal_page");
+		assertThat(unknown.body()).contains("kind: unknown");
+		assertThat(owner.post("/api/legal-pages", """
+				{"title":"Terms","kind":3,"content":%s}""".formatted(DOC.formatted("T"))).body()).contains("kind: unknown");
+
+		// Round trip: create, detail, list, public page and public list. Lower case is accepted.
+		JsonNode created = created(owner.post("/api/legal-pages", """
+				{"title":"Terms","slug":"terms","kind":"terms","content":%s}""".formatted(DOC.formatted("T"))));
+		String id = created.get("id").asString();
+		assertThat(created.get("kind").asString()).isEqualTo("TERMS");
+		assertThat(ok(owner.get("/api/legal-pages/" + id)).get("kind").asString()).isEqualTo("TERMS");
+		assertThat(ok(owner.get("/api/legal-pages")).get(0).get("kind").asString()).isEqualTo("TERMS");
+		assertThat(ok(client().get("/api/public/legal/terms")).get("kind").asString()).isEqualTo("TERMS");
+		assertThat(ok(client().get("/api/public/legal")).get(0).get("kind").asString()).isEqualTo("TERMS");
+
+		// Edit: left out = kept; a new kind is saved and logged.
+		assertThat(ok(owner.put("/api/legal-pages/" + id, """
+				{"title":"Terms","content":%s}""".formatted(DOC.formatted("T")))).get("kind").asString()).isEqualTo("TERMS");
+		assertThat(ok(owner.put("/api/legal-pages/" + id, """
+				{"title":"Terms","kind":"CANCELLATION","content":%s}""".formatted(DOC.formatted("T")))).get("kind")
+			.asString()).isEqualTo("CANCELLATION");
+		assertThat(this.jdbc.queryForObject("""
+				SELECT old_value::text || ' -> ' || new_value::text FROM audit_log
+				WHERE action = 'LEGAL_PAGE_UPDATED' AND target_id = ?""", String.class, id))
+			.contains("\"kind\": \"TERMS\"", "\"kind\": \"CANCELLATION\"");
+		assertThat(this.jdbc.queryForObject("""
+				SELECT new_value ->> 'kind' FROM audit_log WHERE action = 'LEGAL_PAGE_CREATED' AND target_id = ?""",
+				String.class, id)).isEqualTo("TERMS");
+		assertError(owner.put("/api/legal-pages/" + id, """
+				{"title":"Terms","kind":"NOPE","content":%s}""".formatted(DOC.formatted("T"))), 400, "invalid_legal_page");
+
+		// The V56 default: a row saved without a kind is OTHER; the database refuses other values.
+		UUID raw = UUID.randomUUID();
+		this.jdbc.update("""
+				INSERT INTO legal_pages (id, title, slug, content, html, created_at, updated_at)
+				VALUES (?, 'Old page', 'old-page', '{"type":"doc","content":[]}'::jsonb, '', now(), now())""", raw);
+		assertThat(this.jdbc.queryForObject("SELECT kind FROM legal_pages WHERE id = ?", String.class, raw))
+			.isEqualTo("OTHER");
+		org.assertj.core.api.Assertions.assertThatThrownBy(() -> this.jdbc.update(
+				"UPDATE legal_pages SET kind = 'FAQ' WHERE id = ?", raw))
+			.isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
+	}
+
+	@Test
 	void slugAvailableIsPerBrand() throws Exception {
 		user("owner@example.com", Role.OWNER);
 		Client owner = loggedIn("owner@example.com");
@@ -200,7 +254,7 @@ class LegalPagesIntegrationTests extends IntegrationTestBase {
 			.get("id")
 			.asString();
 		created(owner.post("/api/legal-pages", """
-				{"title":"Hidden","slug":"hidden","active":false,"content":%s}""".formatted(DOC.formatted("H"))));
+				{"title":"Hidden","slug":"hidden","kind":"OTHER","active":false,"content":%s}""".formatted(DOC.formatted("H"))));
 
 		Client site = client();
 		HttpResponse<String> own = site.get("/api/public/legal/privacy?brand=brand_legal001");
@@ -237,7 +291,7 @@ class LegalPagesIntegrationTests extends IntegrationTestBase {
 
 	private String page(String title, String slug, String brandId) {
 		return """
-				{"title":"%s",%s%s"content":%s}""".formatted(title, (slug != null) ? "\"slug\":\"" + slug + "\"," : "",
+				{"title":"%s","kind":"OTHER",%s%s"content":%s}""".formatted(title, (slug != null) ? "\"slug\":\"" + slug + "\"," : "",
 				(brandId != null) ? "\"brandId\":\"" + brandId + "\"," : "", DOC.formatted(title));
 	}
 

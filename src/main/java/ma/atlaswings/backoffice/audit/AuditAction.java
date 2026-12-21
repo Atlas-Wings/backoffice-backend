@@ -82,7 +82,7 @@ public enum AuditAction {
 	BOOKING_FORM_ACTIVATED(AuditCategory.CONFIG),
 	BOOKING_FORM_DEACTIVATED(AuditCategory.CONFIG),
 	BOOKING_FORM_DELETED(AuditCategory.CONFIG),
-	// Legal pages (target LEGAL_PAGE): title, slug, brand, active; contentChanged on edits.
+	// Legal pages (target LEGAL_PAGE): title, slug, kind (V56), brand, active; contentChanged on edits.
 	LEGAL_PAGE_CREATED(AuditCategory.CONFIG),
 	LEGAL_PAGE_UPDATED(AuditCategory.CONFIG),
 	LEGAL_PAGE_DELETED(AuditCategory.CONFIG),
