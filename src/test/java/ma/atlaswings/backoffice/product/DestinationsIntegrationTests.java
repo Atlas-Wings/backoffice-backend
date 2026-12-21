@@ -75,21 +75,37 @@ class DestinationsIntegrationTests extends IntegrationTestBase {
 			.isEqualTo(201);
 
 		String id = marrakech.get("id").asString();
-		// Batch 10: the name and colour are fixed after create (the same values are fine); on/off stays.
-		assertError(owner.put("/api/destinations/" + id, "{\"colour\":\"teal\"}"), 409, "destination_locked");
-		assertError(owner.patch("/api/destinations/" + id, "{\"name\":\"Marrakech\"}"), 409, "destination_locked");
-		assertThat(ok(owner.put("/api/destinations/" + id, "{\"name\":\"Marrakech Medina\",\"colour\":\"#b4461f\"}"))
-			.get("name").asString()).isEqualTo("Marrakech Medina");
+		// Editable like labels (owner, 2026-12-21: the batch-10 lock is undone): only what is sent changes.
+		JsonNode recoloured = ok(owner.put("/api/destinations/" + id, "{\"colour\":\"teal\"}"));
+		assertThat(recoloured.get("colour").asString()).isEqualTo("teal");
+		assertThat(recoloured.get("name").asString()).isEqualTo("Marrakech Medina");
+		JsonNode renamed = ok(owner.patch("/api/destinations/" + id, "{\"name\":\" Marrakech  \"}"));
+		assertThat(renamed.get("name").asString()).isEqualTo("Marrakech");
+		assertThat(renamed.get("colour").asString()).isEqualTo("teal");
+		// A name used by another destination (any case): 409. Bad values: 400. The same values: no change.
+		assertError(owner.patch("/api/destinations/" + id, "{\"name\":\"AGAFAY\"}"), 409, "destination_name_taken");
+		HttpResponse<String> badEdit = owner.patch("/api/destinations/" + id, "{\"name\":\"\",\"colour\":\"gold\"}");
+		assertError(badEdit, 400, "invalid_destination");
+		assertThat(badEdit.body()).contains("name: 1 to 60 characters", "colour: one of gray, red");
+		assertThat(ok(owner.put("/api/destinations/" + id, "{\"name\":\"Marrakech\",\"colour\":\"teal\"}"))
+			.get("name").asString()).isEqualTo("Marrakech");
+		assertError(owner.patch("/api/destinations/" + UUID.randomUUID(), "{\"name\":\"X\"}"), 404,
+				"destination_not_found");
+		assertThat(this.jdbc.queryForObject("""
+				SELECT old_value::text || ' -> ' || new_value::text FROM audit_log
+				WHERE action = 'DESTINATION_UPDATED' AND target_id = ? ORDER BY id DESC LIMIT 1""", String.class, id))
+			.contains("\"name\": \"Marrakech Medina\"", "\"name\": \"Marrakech\"");
 		assertThat(ok(owner.patch("/api/destinations/" + id + "/active", "{\"active\":false}")).get("active")
 			.asBoolean()).isFalse();
 		assertError(owner.get("/api/destinations/" + UUID.randomUUID()), 404, "destination_not_found");
 
 		assertThat(names(ok(owner.get("/api/destinations?active=true")))).containsExactly("Agafay", "y".repeat(60));
-		assertThat(names(ok(owner.get("/api/destinations?active=false")))).containsExactly("Marrakech Medina");
+		assertThat(names(ok(owner.get("/api/destinations?active=false")))).containsExactly("Marrakech");
 		assertThat(this.jdbc.queryForList(
 				"SELECT action FROM audit_log WHERE target_type = 'DESTINATION' AND target_id = ? ORDER BY id",
 				String.class, id))
-			.containsExactly("DESTINATION_CREATED", "DESTINATION_DEACTIVATED");
+			.containsExactly("DESTINATION_CREATED", "DESTINATION_UPDATED", "DESTINATION_UPDATED",
+					"DESTINATION_DEACTIVATED");
 	}
 
 	@Test
@@ -124,6 +140,10 @@ class DestinationsIntegrationTests extends IntegrationTestBase {
 		JsonNode same = ok(owner.put("/api/products/" + productId, withDestinations(product("Desert dinner"), agafay,
 				medina)));
 		assertThat(names(same.get("destinations"))).containsExactly("Agafay", "Medina");
+		// A rename shows on the product at once (it keeps the destination by id).
+		ok(owner.patch("/api/destinations/" + medina, "{\"name\":\"Old Medina\"}"));
+		assertThat(names(ok(owner.get("/api/products/" + productId)).get("destinations")))
+			.containsExactly("Agafay", "Old Medina");
 
 		// Public form: the active ones, {name, colour}.
 		ok(owner.patch("/api/destinations/" + medina + "/active", "{\"active\":false}"));
@@ -147,8 +167,8 @@ class DestinationsIntegrationTests extends IntegrationTestBase {
 			}
 		}
 		assertThat(desert).isNotNull();
-		// (Only Medina is left on it since the last save.)
-		assertThat(names(desert.get("destinations"))).containsExactly("Medina");
+		// (Only Old Medina is left on it since the last save.)
+		assertThat(names(desert.get("destinations"))).containsExactly("Old Medina");
 		assertThat(desert.get("destinations").get(0).get("colour").asString()).isEqualTo("#123456");
 		assertThat(ok(owner.get("/api/products?destinationId=" + medina)).get("items")).hasSize(1);
 		assertThat(ok(owner.get("/api/products?destinationId=" + medina + "&destinationId=" + agafay)).get("items"))
@@ -179,7 +199,7 @@ class DestinationsIntegrationTests extends IntegrationTestBase {
 		ok(owner.put("/api/users/" + manager.getId() + "/permissions",
 				"{\"permissions\":[\"destinations.create\",\"destinations.edit\",\"destinations.delete\"]}"));
 		assertThat(client.post("/api/destinations", "{\"name\":\"Fes\"}").statusCode()).isEqualTo(201);
-		assertThat(client.put("/api/destinations/" + id, "{\"colour\":\"red\"}").statusCode()).isEqualTo(409);
+		assertThat(client.put("/api/destinations/" + id, "{\"colour\":\"red\"}").statusCode()).isEqualTo(200);
 		assertThat(client.delete("/api/destinations/" + id).statusCode()).isEqualTo(200);
 		ok(owner.put("/api/users/" + manager.getId() + "/permissions", "{\"permissions\":[\"bookings.view\"]}"));
 		assertError(client.get("/api/destinations"), 403, "missing_permission");

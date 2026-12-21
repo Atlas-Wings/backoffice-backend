@@ -93,9 +93,9 @@ public class DestinationService {
 	}
 
 	/**
-	 * Batch 10: a destination's name and colour are fixed after it is created. The same values are accepted
-	 * (nothing changes); a different name or colour is refused. Turning it on/off and deleting it stay.
-	 * @throws ApiException 400 invalid_destination, 404, 409 destination_locked
+	 * Name and/or colour, like labels (owner, 2026-12-21: the batch-10 lock is undone); only what is sent
+	 * changes. Products keep the destination by id, so a new name shows everywhere.
+	 * @throws ApiException 400 invalid_destination, 404, 409 destination_name_taken
 	 */
 	@Transactional
 	public Destination update(UUID actorId, UUID id, JsonNode body) {
@@ -103,11 +103,19 @@ public class DestinationService {
 		Map<String, Object> values = check(body, false);
 		String name = (String) values.getOrDefault("name", before.name());
 		String colour = (String) values.getOrDefault("colour", before.colour());
-		if (!name.equals(before.name()) || !colour.equals(before.colour())) {
-			throw new ApiException(HttpStatus.CONFLICT, "destination_locked",
-					"A destination's name and colour can't change after it is created.");
+		if (name.equals(before.name()) && colour.equals(before.colour())) {
+			return before;
 		}
-		return before;
+		try {
+			this.jdbc.update("UPDATE destinations SET name = ?, colour = ?, updated_at = ?, updated_by = ? WHERE id = ?",
+					name, colour, Timestamp.from(this.clock.instant()), actorId, id);
+		}
+		catch (DuplicateKeyException ex) {
+			throw nameTaken();
+		}
+		this.auditLog.record(AuditAction.DESTINATION_UPDATED, actorId, TARGET, id,
+				Map.of("name", before.name(), "colour", before.colour()), Map.of("name", name, "colour", colour));
+		return get(id);
 	}
 
 	/** @throws ApiException 400 invalid_destination, 404 destination_not_found */
