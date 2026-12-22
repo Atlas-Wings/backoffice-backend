@@ -60,10 +60,11 @@ public final class BookingResponse {
 	/**
 	 * @param pickupPrice the pickup zone price (part of the total); null = no pickup zone
 	 * @param guidePrice the added guide's price (part of the total); null = no paid guide
+	 * @param dropoffPrice batch 13: the drop-off ring price (part of the total); null = no drop-off zone
 	 */
 	public record Price(List<PeopleLine> people, List<ExtraLine> extras, BigDecimal total, BigDecimal depositDue,
 			BigDecimal amountPaid, BigDecimal leftToPay, Payment paymentRule, BigDecimal pickupPrice,
-			BigDecimal guidePrice) {
+			BigDecimal guidePrice, BigDecimal dropoffPrice) {
 	}
 
 	/**
@@ -101,7 +102,8 @@ public final class BookingResponse {
 			ma.atlaswings.backoffice.product.PickupZones.Zone pickupZone, GuideCopy guide,
 			ma.atlaswings.backoffice.product.ProductRequest.OptionDropoff dropoff, String optionPrivacy,
 			tools.jackson.databind.JsonNode transfer, List<PaymentRecord> payments,
-			ma.atlaswings.backoffice.payment.OnlinePaymentService.Link paymentLink) {
+			ma.atlaswings.backoffice.payment.OnlinePaymentService.Link paymentLink,
+			ma.atlaswings.backoffice.product.PickupZones.Zone dropoffZone) {
 	}
 
 	/**

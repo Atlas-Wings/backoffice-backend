@@ -240,6 +240,95 @@ class PickupZonesIntegrationTests extends IntegrationTestBase {
 				Boolean.class, id)).isTrue();
 	}
 
+	@Test
+	void dropoffZonesByRadiusPriceTheRingAndKeepThePoint() throws Exception {
+		Client owner = loggedIn("owner@example.com");
+		// The rules: the same as pickup radius, with the dropoff path.
+		HttpResponse<String> bad = owner.post("/api/products", product("""
+				[{"name":"Bad","privacy":"shared","startTimes":["09:00"],"prices":[{"peopleType":"adult","price":20}],
+				  "dropoff":{"mode":"radius","center":{"lat":91,"lng":-8.0},"rings":[{"radiusKm":10},{"radiusKm":5}]}},
+				 {"name":"No center","privacy":"shared","startTimes":["09:00"],"prices":[{"peopleType":"adult","price":20}],
+				  "dropoff":{"mode":"radius","rings":[]}},
+				 {"name":"Odd","privacy":"shared","startTimes":["09:00"],"prices":[{"peopleType":"adult","price":20}],
+				  "dropoff":{"mode":"circle"}}]""").replace("Ourika valley", "Bad drops"));
+		assertThat(bad.statusCode()).isEqualTo(400);
+		assertThat(bad.body()).contains("options[0].dropoff.center.lat: -90 to 90",
+				"options[0].dropoff.rings[1].radiusKm: must be bigger than the ring before",
+				"options[1].dropoff.center: required", "options[1].dropoff.rings: 1 to 10 rings",
+				"options[2].dropoff.mode: none, samePickup, other or radius");
+
+		// Center 31.63, -8.0: up to 5 km free, up to 10 km 8 EUR.
+		JsonNode product = created(owner.post("/api/products", product("""
+				[{"name":"Drop tour","privacy":"shared","startTimes":["09:00"],"prices":[{"peopleType":"adult","price":20}],
+				  "dropoff":{"mode":"radius","center":{"lat":31.63,"lng":-8.0,"label":"Jemaa el-Fna"},
+				             "rings":[{"radiusKm":5,"price":0},{"radiusKm":10,"price":8}]}}]""").replace("Ourika valley",
+				"Drop tour")));
+		String id = product.get("id").asString();
+		String option = product.get("options").get(0).get("id").asString();
+		JsonNode saved = product.get("options").get(0).get("dropoff");
+		assertThat(saved.get("mode").asString()).isEqualTo("radius");
+		assertThat(saved.get("center").get("label").asString()).isEqualTo("Jemaa el-Fna");
+		assertThat(saved.get("rings")).hasSize(2);
+		assertThat(saved.get("rings").get(1).get("id").isNull()).isFalse();
+		// Other modes have no center or rings.
+		assertThat(ok(owner.get("/api/products/" + this.productId)).get("options").get(0).get("dropoff").has("rings"))
+			.isFalse();
+
+		// The public form shows the center and rings.
+		JsonNode form = ok(client().get("/api/public/form?brand=" + BRAND + "&product=" + id)).get("product");
+		JsonNode formDropoff = form.get("options").get(0).get("dropoff");
+		assertThat(formDropoff.get("mode").asString()).isEqualTo("radius");
+		assertThat(formDropoff.get("rings").get(1).get("price").decimalValue()).isEqualByComparingTo("8");
+
+		// Public requests: required, invalid, too long, out of zone.
+		String base = request(option, null).replace(this.productId, id);
+		assertThat(reasons(client().post("/api/public/requests", base)).get("dropoff").asString()).isEqualTo("required");
+		assertThat(reasons(client().post("/api/public/requests", withDropoff(base, "{\"lat\":95,\"lng\":-8.0}")))
+			.get("dropoff").asString()).isEqualTo("invalid");
+		assertThat(reasons(client().post("/api/public/requests", withDropoff(base,
+				"{\"lat\":31.65,\"lng\":-8.0,\"address\":\"" + "a".repeat(201) + "\"}"))).get("dropoff").asString())
+			.isEqualTo("too_long");
+		assertThat(reasons(client().post("/api/public/requests", withDropoff(base, "{\"lat\":31.73,\"lng\":-8.0}")))
+			.get("dropoff").asString()).isEqualTo("out_of_zone");
+		// In the 10 km ring: 2 x 20 + 8 = 48; the point, ring and address are kept.
+		JsonNode booked = booking(reference(client().post("/api/public/requests", withDropoff(base,
+				"{\"lat\":31.69,\"lng\":-8.0,\"address\":\" Riad Yasmine \"}"))));
+		assertThat(booked.get("total").decimalValue()).isEqualByComparingTo("48");
+		assertThat(booked.get("price").get("dropoffPrice").decimalValue()).isEqualByComparingTo("8");
+		JsonNode zone = booked.get("dropoffZone");
+		assertThat(zone.get("ringKm").decimalValue()).isEqualByComparingTo("10");
+		assertThat(zone.get("lat").asDouble()).isEqualTo(31.69);
+		assertThat(zone.get("zone").asString()).isEqualTo("Riad Yasmine");
+		assertThat(booked.get("dropoff").get("mode").asString()).isEqualTo("radius");
+		assertThat(booked.get("dropoff").get("address").asString()).isEqualTo("Riad Yasmine");
+		assertThat(booked.get("cardText").asString()).contains("Drop-off: Riad Yasmine",
+				"Drop-off zone: within 10.0 km (8.00 EUR)");
+
+		// Back office: the smallest ring (free inside 5 km), the errors, and the zone kept on edit.
+		String manual = manual(option, null).replace(this.productId, id);
+		JsonNode quote = ok(owner.post("/api/bookings/quote", withDropoff(manual, "{\"lat\":31.65,\"lng\":-8.0}")));
+		assertThat(quote.get("price").get("dropoffPrice").decimalValue()).isEqualByComparingTo("0");
+		assertThat(quote.get("price").get("total").decimalValue()).isEqualByComparingTo("40");
+		assertThat(owner.post("/api/bookings", manual).body()).contains("dropoff: lat and lng required");
+		assertThat(owner.post("/api/bookings", withDropoff(manual, "{\"lat\":31.73,\"lng\":-8.0}")).body())
+			.contains("dropoff: outside the drop-off zones");
+		JsonNode created = created(owner.post("/api/bookings", withDropoff(manual, "{\"lat\":31.69,\"lng\":-8.0}")));
+		assertThat(created.get("total").decimalValue()).isEqualByComparingTo("48");
+		this.jdbc.update("UPDATE products SET options = jsonb_set(options, '{0,dropoff,rings,1,price}', '30') "
+				+ "WHERE id = ?::uuid", id);
+		JsonNode edited = ok(owner.put("/api/bookings/" + created.get("id").asString(), manual.replace("\"adult\":2",
+				"\"adult\":3")));
+		assertThat(edited.get("dropoffZone").get("price").decimalValue()).isEqualByComparingTo("8");
+		assertThat(edited.get("total").decimalValue()).isEqualByComparingTo("68"); // 3 x 20 + 8
+		assertThat(this.jdbc.queryForObject("SELECT dropoff_zone ->> 'ringKm' FROM bookings WHERE id = ?::uuid",
+				String.class, created.get("id").asString())).isEqualTo("10.0");
+	}
+
+	/** Adds "dropoff": json to a request or booking body. */
+	private static String withDropoff(String body, String dropoff) {
+		return body.replaceFirst("\\{", "{\"dropoff\":" + java.util.regex.Matcher.quoteReplacement(dropoff) + ",");
+	}
+
 	// ---------------------------------------------------------------- helpers
 
 	private static final String OPTIONS = """

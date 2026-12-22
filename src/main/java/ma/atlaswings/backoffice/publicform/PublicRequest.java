@@ -24,7 +24,18 @@ public record PublicRequest(String productRef, String productName, String brandI
 		String optionId, String date, String time, Map<String, Object> tickets, List<Extra> extras,
 		String pickupAddress, String fullName, Phone phone, String email, Messaging messaging, String language,
 		Map<String, Object> browser, String website, String startedAt, Pickup pickup, Boolean guide,
-		String vehicleClassId, String payment) {
+		String vehicleClassId, String payment, Pickup dropoff) {
+
+	/** Without a drop-off point (batch 13: {lat, lng, address?} for an option with drop-off mode radius). */
+	public PublicRequest(String productRef, String productName, String brandId, Map<String, Object> channel,
+			String optionId, String date, String time, Map<String, Object> tickets, List<Extra> extras,
+			String pickupAddress, String fullName, Phone phone, String email, Messaging messaging, String language,
+			Map<String, Object> browser, String website, String startedAt, Pickup pickup, Boolean guide,
+			String vehicleClassId, String payment) {
+		this(productRef, productName, brandId, channel, optionId, date, time, tickets, extras, pickupAddress, fullName,
+				phone, email, messaging, language, browser, website, startedAt, pickup, guide, vehicleClassId, payment,
+				null);
+	}
 
 	/** Without online payment (batch 11: payment = "deposit" | "full"; null = "Send request"). */
 	public PublicRequest(String productRef, String productName, String brandId, Map<String, Object> channel,

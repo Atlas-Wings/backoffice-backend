@@ -989,8 +989,13 @@ final class ProductRules {
 			}
 			return new OptionDropoff("samePickup", null, null);
 		}
+		if (PickupZones.RADIUS.equals(value.mode())) {
+			// Batch 13: the same center and rings as a pickup radius.
+			return new OptionDropoff(PickupZones.RADIUS, null, null, center(value.center(), at, reasons),
+					rings(value.rings(), at + ".rings", reasons));
+		}
 		if (!"other".equals(value.mode())) {
-			reasons.add(at + ".mode: none, samePickup or other");
+			reasons.add(at + ".mode: none, samePickup, other or radius");
 			return NO_DROPOFF;
 		}
 		boolean hasAddress = value.address() != null && !value.address().isBlank();
@@ -1025,23 +1030,22 @@ final class ProductRules {
 					List.of());
 		}
 		if (PickupZones.RADIUS.equals(mode)) {
-			PickupCenter center = null;
-			if (value.center() == null) {
-				reasons.add(at + ".center: required");
-			}
-			else {
-				boolean ok = point(value.center().lat(), value.center().lng(), at + ".center", reasons);
-				String label = oneLine(value.center().label(), at + ".center.label", 0, PICKUP_NAME_MAX, false,
-						reasons);
-				if (ok) {
-					center = new PickupCenter(value.center().lat(), value.center().lng(), label);
-				}
-			}
-			return new OptionPickup(PickupZones.RADIUS, note, List.of(), center,
+			return new OptionPickup(PickupZones.RADIUS, note, List.of(), center(value.center(), at, reasons),
 					rings(value.rings(), at + ".rings", reasons));
 		}
 		reasons.add(at + ".mode: none, places or radius");
 		return PickupZones.NO_PICKUP;
+	}
+
+	/** A radius center (pickup and drop-off): required, a valid point, label 0 to 80 characters. */
+	private static PickupCenter center(PickupCenter value, String at, List<String> reasons) {
+		if (value == null) {
+			reasons.add(at + ".center: required");
+			return null;
+		}
+		boolean ok = point(value.lat(), value.lng(), at + ".center", reasons);
+		String label = oneLine(value.label(), at + ".center.label", 0, PICKUP_NAME_MAX, false, reasons);
+		return ok ? new PickupCenter(value.lat(), value.lng(), label) : null;
 	}
 
 	private static List<PickupPlace> places(List<PickupPlace> values, String field, List<String> reasons) {

@@ -76,12 +76,34 @@ public final class PickupZones {
 			}
 			return null;
 		}
-		if (RADIUS.equals(p.mode()) && p.center() != null && validPoint(lat, lng) && p.rings() != null) {
-			double km = distanceKm(p.center().lat(), p.center().lng(), lat, lng);
-			for (PickupRing ring : p.rings()) {
-				if (km <= ring.radiusKm().doubleValue()) {
-					return new Zone(RADIUS, lat, lng, null, null, ring.radiusKm(), price(ring.price()));
-				}
+		if (RADIUS.equals(p.mode())) {
+			return ring(p.center(), p.rings(), lat, lng, null);
+		}
+		return null;
+	}
+
+	/**
+	 * Batch 13: the drop-off zone of an option with drop-off mode radius (the same rings as pickup).
+	 * @param address the address the customer gave (kept in the zone), or null
+	 * @return the zone, or null when the point is outside every ring (or the mode is not radius)
+	 */
+	public static Zone dropoff(ProductRequest.OptionDropoff dropoff, Double lat, Double lng, String address) {
+		if (dropoff == null || !RADIUS.equals(dropoff.mode())) {
+			return null;
+		}
+		return ring(dropoff.center(), dropoff.rings(), lat, lng, address);
+	}
+
+	/** The smallest ring (rings are smallest first) whose radius reaches the point, by haversine from the center. */
+	private static Zone ring(ProductRequest.PickupCenter center, List<PickupRing> rings, Double lat, Double lng,
+			String zone) {
+		if (center == null || rings == null || !validPoint(lat, lng)) {
+			return null;
+		}
+		double km = distanceKm(center.lat(), center.lng(), lat, lng);
+		for (PickupRing ring : rings) {
+			if (km <= ring.radiusKm().doubleValue()) {
+				return new Zone(RADIUS, lat, lng, null, zone, ring.radiusKm(), price(ring.price()));
 			}
 		}
 		return null;

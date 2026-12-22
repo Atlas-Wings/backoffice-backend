@@ -205,12 +205,23 @@ public record ProductRequest(String name, UUID categoryId, String overview, Stri
 	}
 
 	/**
-	 * The drop-off of one option (V33). Free.
-	 * @param mode none, samePickup (only when the option's pickup is on) or other
+	 * The drop-off of one option (V33). Free, except mode radius (batch 13: a price per ring).
+	 * @param mode none, samePickup (only when the option's pickup is on), other or radius
 	 * @param place other: a map pin with a name (or address instead, never both)
-	 * @param address other: a typed address, 1 to 200 characters
+	 * @param address other: a typed address, 1 to 200 characters; on a booking's radius copy: the address given
+	 * @param center radius only: like a pickup radius center
+	 * @param rings radius only: 1 to 10, like pickup rings (price per booking)
 	 */
-	public record OptionDropoff(String mode, DropoffPlace place, String address) {
+	public record OptionDropoff(String mode, DropoffPlace place, String address,
+			@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+			PickupCenter center,
+			@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+			List<PickupRing> rings) {
+
+		public OptionDropoff(String mode, DropoffPlace place, String address) {
+			this(mode, place, address, null, null);
+		}
+
 	}
 
 	/** @param name 1 to 80 characters */

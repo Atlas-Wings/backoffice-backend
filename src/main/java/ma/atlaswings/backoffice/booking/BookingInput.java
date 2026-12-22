@@ -15,13 +15,23 @@ import java.util.UUID;
  * edit when the option stays the same)
  * @param guide true = add the option's guide (not included: its price per booking); left out = no
  * (create) or unchanged (edit, same option). An included guide is always copied.
+ * @param dropoff batch 13: the drop-off point {lat, lng, address?} for an option with drop-off mode radius
  * @param vehicleClassId byVehicle options (batch 6): the vehicle; left out = the cheapest that fits (or the
  * booking's vehicle on edit). Staff may pick a row that is too small (warning vehicle_too_small).
  */
 public record BookingInput(UUID productId, UUID optionId, String tripDate, String startTime,
 		Map<String, Integer> people, List<ExtraChoice> extras, String pickupAddress, String flight, Customer customer,
 		UUID brandId, UUID channelId, String status, String internalNote, PickupPoint pickup, Boolean guide,
-		UUID vehicleClassId) {
+		UUID vehicleClassId, PickupPoint dropoff) {
+
+	/** Without a drop-off point (batch 13: options with drop-off mode radius). */
+	public BookingInput(UUID productId, UUID optionId, String tripDate, String startTime, Map<String, Integer> people,
+			List<ExtraChoice> extras, String pickupAddress, String flight, Customer customer, UUID brandId,
+			UUID channelId, String status, String internalNote, PickupPoint pickup, Boolean guide,
+			UUID vehicleClassId) {
+		this(productId, optionId, tripDate, startTime, people, extras, pickupAddress, flight, customer, brandId,
+				channelId, status, internalNote, pickup, guide, vehicleClassId, null);
+	}
 
 	/** Without a vehicle. */
 	public BookingInput(UUID productId, UUID optionId, String tripDate, String startTime, Map<String, Integer> people,

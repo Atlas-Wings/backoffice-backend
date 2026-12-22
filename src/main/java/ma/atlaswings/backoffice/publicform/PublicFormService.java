@@ -391,6 +391,7 @@ public class PublicFormService {
 			extras = withRequired(extras, product, option);
 		}
 		BookingInput.PickupPoint pickupPoint = (option != null) ? pickupPoint(option, in.pickup(), reasons) : null;
+		BookingInput.PickupPoint dropoffPoint = (option != null) ? dropoffPoint(option, in.dropoff(), reasons) : null;
 		if (Boolean.TRUE.equals(in.guide()) && option != null && !OptionDefaults.guideForSale(option)) {
 			reasons.put("guide", "not_offered");
 		}
@@ -448,7 +449,7 @@ public class PublicFormService {
 		}
 		BookingInput booking = new BookingInput(found.id(), option.id(), date.toString(), time, people, extras, pickup,
 				null, new BookingInput.Customer(fullName, phone, email), brand.id(), channel(tracking), "NEW", null,
-				pickupPoint, Boolean.TRUE.equals(in.guide()), vehicleClassId);
+				pickupPoint, Boolean.TRUE.equals(in.guide()), vehicleClassId, dropoffPoint);
 		FormOutcome outcome = this.bookings.createFromForm(booking, details);
 		if (outcome.reference() != null) {
 			if (choice == null) {
@@ -499,6 +500,11 @@ public class PublicFormService {
 			}
 			else if (reason.startsWith("guide")) {
 				reasons.putIfAbsent("guide", "not_offered");
+			}
+			else if (reason.startsWith("dropoff")) {
+				reasons.putIfAbsent("dropoff", reason.equals(BookingService.DROPOFF_OUT_OF_ZONE) ? "out_of_zone"
+						: reason.startsWith("dropoff: lat and lng") ? "required"
+								: reason.startsWith("dropoff.address") ? "too_long" : "invalid");
 			}
 			else if (reason.startsWith("pickup")) {
 				reasons.putIfAbsent("pickup", reason.startsWith("pickup: required") ? "required" : "invalid");
@@ -553,6 +559,36 @@ public class PublicFormService {
 			return null;
 		}
 		return new BookingInput.PickupPoint(in.lat(), in.lng(), placeId, address);
+	}
+
+	/**
+	 * Batch 13: the drop-off point of an option with drop-off mode radius ({lat, lng, address?}, like pickup).
+	 * Reasons under "dropoff": required, invalid, too_long or out_of_zone. Other modes: ignored (null).
+	 */
+	private static BookingInput.PickupPoint dropoffPoint(Option option, PublicRequest.Pickup in,
+			Map<String, String> reasons) {
+		ProductRequest.OptionDropoff dropoff = OptionDefaults.dropoff(option.dropoff());
+		if (!PickupZones.RADIUS.equals(dropoff.mode())) {
+			return null;
+		}
+		if (in == null || in.lat() == null || in.lng() == null) {
+			reasons.put("dropoff", "required");
+			return null;
+		}
+		String address = blank(in.address()) ? null : in.address().strip();
+		if (address != null && address.length() > 200) {
+			reasons.put("dropoff", "too_long");
+			return null;
+		}
+		if (!PickupZones.validPoint(in.lat(), in.lng())) {
+			reasons.put("dropoff", "invalid");
+			return null;
+		}
+		if (PickupZones.dropoff(dropoff, in.lat(), in.lng(), address) == null) {
+			reasons.put("dropoff", "out_of_zone");
+			return null;
+		}
+		return new BookingInput.PickupPoint(in.lat(), in.lng(), null, address);
 	}
 
 	/** 400 pickup_out_of_zone: the form shows "Contact us on WhatsApp" (form settings number). */
