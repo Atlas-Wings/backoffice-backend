@@ -40,8 +40,14 @@ class IntegrationsIntegrationTests extends IntegrationTestBase {
 		assertThat(client().get("/api/integrations/keys?service=stripe").statusCode()).isEqualTo(401);
 		assertThat(this.jdbc.queryForObject("SELECT count(*) FROM integration_keys", Integer.class)).isZero();
 
-		JsonNode services = ok(loggedIn("owner@example.com").get("/api/integrations/services"));
+		assertThat(manager.get("/api/integrations/services/stripe/logo").statusCode()).isEqualTo(403);
+		Client owner = loggedIn("owner@example.com");
+		JsonNode services = ok(owner.get("/api/integrations/services"));
 		assertThat(services.get(0).get("service").asString()).isEqualTo("stripe");
+		// Logos: fetched live from the service's website (not called here: no network in tests); unknown = 404.
+		assertThat(services.get(0).get("logoUrl").asString()).startsWith("/api/integrations/services/stripe/logo?v=");
+		assertThat(services.get(4).get("logoUrl").asString()).startsWith("/api/integrations/services/whatsapp/logo");
+		assertThat(owner.get("/api/integrations/services/paypal/logo").statusCode()).isEqualTo(404);
 		assertThat(services.get(0).get("kinds")).hasSize(3);
 		assertThat(services.get(0).get("kinds").get(2).get("secret").asBoolean()).isFalse(); // publishable
 	}

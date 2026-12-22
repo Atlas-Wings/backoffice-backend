@@ -41,7 +41,8 @@ Every value is 8 to 500 characters, with no spaces. All values are **encrypted a
 
 | method | path | body | answer |
 |---|---|---|---|
-| GET | `/api/integrations/services` | – | `[{service, label, kinds:[{kind, label, secret, showFull}]}]` |
+| GET | `/api/integrations/services` | – | `[{service, label, logoUrl, kinds:[{kind, label, secret, showFull}]}]` |
+| GET | `/api/integrations/services/{service}/logo` | – | the service's logo image, fetched live from its website (stripe.com, resend.com, maps.google.com, cloudflare.com, whatsapp.com) and kept in memory for 12 h, like a brand's website logo. Nothing is stored. 404 `logo_not_found` means there is no logo: show the name. |
 | GET | `/api/integrations/keys?service=stripe` | – | `[key]`, sorted by name (the table searches, filters, sorts and pages in the browser) |
 | POST | `/api/integrations/keys` | `{service, kind, name, value, active?, password}` | 201 key |
 | PUT | `/api/integrations/keys/{id}/value` | `{value, password}` | 200 key (replace the key) |

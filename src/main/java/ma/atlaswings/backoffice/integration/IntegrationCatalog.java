@@ -28,7 +28,8 @@ public final class IntegrationCatalog {
 
 	}
 
-	public record Service(String service, String label, List<Kind> kinds) {
+	/** @param website where its logo is found (fetched live, like a brand's website logo; nothing stored) */
+	public record Service(String service, String label, String website, List<Kind> kinds) {
 
 		public Optional<Kind> kind(String code) {
 			return this.kinds.stream().filter((k) -> k.kind().equals(code)).findFirst();
@@ -37,23 +38,23 @@ public final class IntegrationCatalog {
 	}
 
 	public static final List<Service> SERVICES = List.of(
-			new Service("stripe", "Stripe", List.of(
+			new Service("stripe", "Stripe", "https://stripe.com", List.of(
 					new Kind("secret_key", "Secret key", true, List.of("sk_test_", "sk_live_", "rk_test_", "rk_live_"),
 							"a Stripe secret key starts with sk_test_, sk_live_, rk_test_ or rk_live_"),
 					new Kind("webhook_secret", "Webhook secret", true, List.of("whsec_"),
 							"a Stripe webhook secret starts with whsec_"),
 					new Kind("publishable_key", "Publishable key", false, List.of("pk_test_", "pk_live_"),
 							"a Stripe publishable key starts with pk_test_ or pk_live_"))),
-			new Service("resend", "Resend", List.of(
+			new Service("resend", "Resend", "https://resend.com", List.of(
 					new Kind("api_key", "API key", true, List.of("re_"), "a Resend API key starts with re_"))),
-			new Service("maps", "Google Maps", List.of(
+			new Service("maps", "Google Maps", "https://maps.google.com", List.of(
 					new Kind("browser_key", "Browser key", false, List.of("AIza"), "a Google API key starts with AIza"),
 					new Kind("server_key", "Server key", true, List.of("AIza"), "a Google API key starts with AIza"))),
-			new Service("turnstile", "Cloudflare Turnstile", List.of(
+			new Service("turnstile", "Cloudflare Turnstile", "https://www.cloudflare.com", List.of(
 					new Kind("site_key", "Site key", false, List.of(), null),
 					new Kind("secret_key", "Secret key", true, List.of(), null))),
 			// WhatsApp Business (Cloud API, owner 2026-12-22): kept and tested only; nothing sends yet.
-			new Service("whatsapp", "WhatsApp Business", List.of(
+			new Service("whatsapp", "WhatsApp Business", "https://www.whatsapp.com", List.of(
 					new Kind("access_token", "Access token", true, List.of("EAA"),
 							"a WhatsApp access token starts with EAA"),
 					new Kind("app_secret", "App secret", true, List.of(), "an app secret is 32 letters a-f and digits",

@@ -57,8 +57,12 @@ public class IntegrationKeyService {
 
 	private final Clock clock;
 
+	private final ma.atlaswings.backoffice.configuration.logo.LiveLogos logos;
+
 	public IntegrationKeyService(JdbcTemplate jdbc, IntegrationKeys keys, KeyChecker checker, UserRepository users,
-			PasswordEncoder passwordEncoder, AuditLog auditLog, AppProperties properties, Clock clock) {
+			PasswordEncoder passwordEncoder, AuditLog auditLog, AppProperties properties, Clock clock,
+			ma.atlaswings.backoffice.configuration.logo.LiveLogos logos) {
+		this.logos = logos;
 		this.jdbc = jdbc;
 		this.keys = keys;
 		this.checker = checker;
@@ -74,7 +78,8 @@ public class IntegrationKeyService {
 	public record KindView(String kind, String label, boolean secret, boolean showFull) {
 	}
 
-	public record ServiceView(String service, String label, List<KindView> kinds) {
+	/** @param logoUrl the service's logo (GET, owner only; 404 = none: show the name) */
+	public record ServiceView(String service, String label, String logoUrl, List<KindView> kinds) {
 	}
 
 	public record UpdatedBy(UUID id, String name) {
@@ -107,9 +112,28 @@ public class IntegrationKeyService {
 
 	// ---------------------------------------------------------------- reads
 
+	/** The live logo cache's key of a service (logos are fetched like a brand's website logo, never stored). */
+	static UUID logoId(String service) {
+		return UUID.nameUUIDFromBytes(("integration-service:" + service).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+	}
+
+	/**
+	 * The service's logo from its website (kept in memory 12 h, like brand logos; nothing stored).
+	 * @throws ApiException 404 logo_not_found (unknown service, or no logo found)
+	 */
+	public ma.atlaswings.backoffice.configuration.BrandService.ShownLogo logo(String service) {
+		IntegrationCatalog.Service s = IntegrationCatalog.service(service)
+			.orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "logo_not_found", "No logo"));
+		return this.logos.get(logoId(s.service()), s.website())
+			.map((l) -> new ma.atlaswings.backoffice.configuration.BrandService.ShownLogo(l.contentType(), l.bytes(),
+					"website"))
+			.orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "logo_not_found", "No logo"));
+	}
+
 	public List<ServiceView> services() {
 		return IntegrationCatalog.SERVICES.stream()
 			.map((s) -> new ServiceView(s.service(), s.label(),
+					"/api/integrations/services/" + s.service() + "/logo?v=" + this.logos.version(logoId(s.service())),
 					s.kinds().stream().map((k) -> new KindView(k.kind(), k.label(), k.secret(), k.showFull())).toList()))
 			.toList();
 	}

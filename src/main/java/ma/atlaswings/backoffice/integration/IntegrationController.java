@@ -44,6 +44,15 @@ public class IntegrationController {
 		return this.service.services();
 	}
 
+	@Operation(summary = "A service's logo (OWNER only)",
+			description = "From the service's website, fetched live and kept in memory 12 h like a brand's website logo "
+					+ "(nothing stored). 404 logo_not_found: show the name.")
+	@RequiresPermission(ownerOnly = true)
+	@GetMapping("/api/integrations/services/{service}/logo")
+	public ResponseEntity<byte[]> logo(@PathVariable String service) {
+		return ma.atlaswings.backoffice.configuration.BrandController.image(this.service.logo(service), false);
+	}
+
 	@Operation(summary = "A service's keys (OWNER only)", description = "Sorted by name. 400 invalid_key (service).")
 	@RequiresPermission(ownerOnly = true)
 	@GetMapping("/api/integrations/keys")

@@ -161,7 +161,7 @@ public class BrandController {
 	}
 
 	/** The image answer, for this controller and the public one. */
-	static ResponseEntity<byte[]> image(BrandService.ShownLogo logo, boolean shared) {
+	public static ResponseEntity<byte[]> image(BrandService.ShownLogo logo, boolean shared) {
 		CacheControl cache = CacheControl.maxAge(BrandService.LOGO_UPLOAD.equals(logo.source()) ? Duration.ofDays(1)
 				: LiveLogos.TTL);
 		return ResponseEntity.ok()
