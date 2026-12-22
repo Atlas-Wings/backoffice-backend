@@ -6,6 +6,7 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.util.List;
 import java.util.UUID;
 
 import ma.atlaswings.backoffice.IntegrationTestBase;
@@ -155,6 +156,56 @@ class PerksIntegrationTests extends IntegrationTestBase {
 		assertThat(this.jdbc.queryForObject("SELECT extras::text FROM bookings WHERE source = 'FORM'", String.class))
 			.contains(extras.get(1).get("id").asString())
 			.doesNotContain(extras.get(2).get("id").asString());
+	}
+
+	@Test
+	void addOnsKeepTheSavedOrderEverywhere() throws Exception {
+		Client owner = loggedIn("owner@example.com");
+		// Not by name, price, type or pricing: the order sent.
+		JsonNode product = created(owner.post("/api/products", product("""
+				[{"type":"other","name":"Zebra ride","pricing":"perGroup","price":5},
+				 {"type":"transport","item":"ac_vehicle","pricing":"perPerson","price":30,"required":true},
+				 {"type":"food_drinks","item":"lunch","pricing":"included"},
+				 {"type":"other","name":"Apple tea","pricing":"perPerson","price":1}]""")));
+		String productId = product.get("id").asString();
+		assertThat(names(product.get("extras"))).containsExactly("Zebra ride", "Air-conditioned vehicle", "Lunch",
+				"Apple tea");
+		List<String> ids = new java.util.ArrayList<>();
+		product.get("extras").forEach((e) -> ids.add(e.get("id").asString()));
+
+		// Drag and drop: a new order (same ids), and an option offering 3 of them sent in another order.
+		String reordered = product("""
+				[{"id":"%s","type":"other","name":"Apple tea","pricing":"perPerson","price":1},
+				 {"id":"%s","type":"food_drinks","item":"lunch","pricing":"included"},
+				 {"id":"%s","type":"other","name":"Zebra ride","pricing":"perGroup","price":5},
+				 {"id":"%s","type":"transport","item":"ac_vehicle","pricing":"perPerson","price":30,"required":true}]"""
+			.formatted(ids.get(3), ids.get(2), ids.get(0), ids.get(1)))
+			.replace("\"capacity\":{\"minPeople\":1", "\"perkIds\":[\"%s\",\"%s\",\"%s\"],\"capacity\":{\"minPeople\":1"
+				.formatted(ids.get(1), ids.get(0), ids.get(3)));
+		JsonNode saved = ok(owner.put("/api/products/" + productId, reordered));
+		List<String> order = List.of("Apple tea", "Lunch", "Zebra ride", "Air-conditioned vehicle");
+		assertThat(names(saved.get("extras"))).containsExactlyElementsOf(order);
+		assertThat(names(ok(owner.get("/api/products/" + productId)).get("extras"))).containsExactlyElementsOf(order);
+		assertThat(this.jdbc.queryForObject("SELECT extras::text FROM products WHERE id = ?::uuid", String.class,
+				productId)).containsSubsequence("Apple tea", "Lunch", "Zebra ride", "Air-conditioned vehicle");
+		// The option's perks follow the product's order, not the order sent.
+		List<String> optionPerks = new java.util.ArrayList<>();
+		saved.get("options").get(0).get("perkIds").forEach((id) -> optionPerks.add(id.asString()));
+		assertThat(optionPerks).containsExactly(ids.get(3), ids.get(0), ids.get(1));
+
+		// The public form: the same order, also per option and with the required one.
+		JsonNode form = ok(client().get("/api/public/form?brand=" + BRAND + "&product=" + productId)).get("product");
+		assertThat(names(form.get("extras"))).containsExactlyElementsOf(order);
+		assertThat(form.get("extras").get(3).get("required").asBoolean()).isTrue();
+		List<String> formPerks = new java.util.ArrayList<>();
+		form.get("options").get(0).get("perkIds").forEach((id) -> formPerks.add(id.asString()));
+		assertThat(formPerks).containsExactly(ids.get(3), ids.get(0), ids.get(1));
+	}
+
+	private static List<String> names(JsonNode extras) {
+		List<String> names = new java.util.ArrayList<>();
+		extras.forEach((e) -> names.add(e.get("name").asString()));
+		return names;
 	}
 
 	@Test
