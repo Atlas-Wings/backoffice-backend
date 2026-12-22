@@ -76,6 +76,12 @@ public abstract class IntegrationTestBase {
 	protected FakePaymentGateway paymentGateway;
 
 	@Autowired
+	protected FakeKeyChecker keyChecker;
+
+	@Autowired
+	private ma.atlaswings.backoffice.integration.IntegrationKeys integrationKeys;
+
+	@Autowired
 	private AuthService authService;
 
 	/**
@@ -125,6 +131,10 @@ public abstract class IntegrationTestBase {
 	void cleanState() throws IOException {
 		tagsJdbc = this.jdbc;
 		this.paymentGateway.reset();
+		this.keyChecker.reset();
+		// Keys kept in Settings › Integrations would change Stripe, Resend, Maps and Turnstile for every test.
+		this.jdbc.update("DELETE FROM integration_keys");
+		this.integrationKeys.changed();
 		this.jdbc.update("DELETE FROM bookings");
 		this.jdbc.update("DELETE FROM calendar_rules");
 		this.jdbc.update("DELETE FROM spring_session");
@@ -431,6 +441,13 @@ public abstract class IntegrationTestBase {
 		@Primary
 		FakePaymentGateway fakePaymentGateway() {
 			return new FakePaymentGateway();
+		}
+
+		/** No network: the key tests of Settings › Integrations, faked (see FakeKeyChecker). */
+		@Bean
+		@Primary
+		FakeKeyChecker fakeKeyChecker() {
+			return new FakeKeyChecker();
 		}
 
 		/** No network: OSRM faked (see FakeRouteClient); tests never call the real router. */

@@ -90,7 +90,7 @@ public class SecurityConfig {
 						"/api/public/availability", "/api/public/products/*/image", "/api/public/favicon",
 						"/api/public/workspace", "/api/public/legal", "/api/public/legal/*",
 						"/api/public/vehicle-classes/*/images/*", "/api/public/transfer/settings",
-						"/api/public/payments/status")
+						"/api/public/payments/status", "/api/public/keys")
 				.permitAll()
 				// The public transfer form (TransferPublicController: limited per IP).
 				.requestMatchers(HttpMethod.POST, "/api/public/requests", "/api/public/transfer/quote",

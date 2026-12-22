@@ -1,0 +1,79 @@
+package ma.atlaswings.backoffice.integration;
+
+import java.util.List;
+import java.util.Optional;
+
+/**
+ * The services whose keys the owner keeps in Settings › Integrations (design/batch-15/integrations-contract.md).
+ * A new service = one more entry here (and, if it can be tested online, a case in {@link KeyChecker}).
+ */
+public final class IntegrationCatalog {
+
+	private IntegrationCatalog() {
+	}
+
+	/**
+	 * @param secret false for keys made to be public (Stripe publishable, Maps browser, Turnstile site key) or ids
+	 * @param prefixes the value must start with one of these (empty = any)
+	 * @param prefixHelp the error when it doesn't (or doesn't match pattern)
+	 * @param pattern the whole value must match (null = any)
+	 * @param showFull an id, not a key: the API shows the whole value
+	 */
+	public record Kind(String kind, String label, boolean secret, List<String> prefixes, String prefixHelp,
+			String pattern, boolean showFull) {
+
+		Kind(String kind, String label, boolean secret, List<String> prefixes, String prefixHelp) {
+			this(kind, label, secret, prefixes, prefixHelp, null, false);
+		}
+
+	}
+
+	public record Service(String service, String label, List<Kind> kinds) {
+
+		public Optional<Kind> kind(String code) {
+			return this.kinds.stream().filter((k) -> k.kind().equals(code)).findFirst();
+		}
+
+	}
+
+	public static final List<Service> SERVICES = List.of(
+			new Service("stripe", "Stripe", List.of(
+					new Kind("secret_key", "Secret key", true, List.of("sk_test_", "sk_live_", "rk_test_", "rk_live_"),
+							"a Stripe secret key starts with sk_test_, sk_live_, rk_test_ or rk_live_"),
+					new Kind("webhook_secret", "Webhook secret", true, List.of("whsec_"),
+							"a Stripe webhook secret starts with whsec_"),
+					new Kind("publishable_key", "Publishable key", false, List.of("pk_test_", "pk_live_"),
+							"a Stripe publishable key starts with pk_test_ or pk_live_"))),
+			new Service("resend", "Resend", List.of(
+					new Kind("api_key", "API key", true, List.of("re_"), "a Resend API key starts with re_"))),
+			new Service("maps", "Google Maps", List.of(
+					new Kind("browser_key", "Browser key", false, List.of("AIza"), "a Google API key starts with AIza"),
+					new Kind("server_key", "Server key", true, List.of("AIza"), "a Google API key starts with AIza"))),
+			new Service("turnstile", "Cloudflare Turnstile", List.of(
+					new Kind("site_key", "Site key", false, List.of(), null),
+					new Kind("secret_key", "Secret key", true, List.of(), null))),
+			// WhatsApp Business (Cloud API, owner 2026-12-22): kept and tested only; nothing sends yet.
+			new Service("whatsapp", "WhatsApp Business", List.of(
+					new Kind("access_token", "Access token", true, List.of("EAA"),
+							"a WhatsApp access token starts with EAA"),
+					new Kind("app_secret", "App secret", true, List.of(), "an app secret is 32 letters a-f and digits",
+							"[0-9a-fA-F]{32}", false),
+					new Kind("phone_number_id", "Phone number ID", false, List.of(), "a phone number ID is digits only",
+							"[0-9]{8,25}", true),
+					new Kind("business_account_id", "WhatsApp Business Account ID", false, List.of(),
+							"a WhatsApp Business Account ID is digits only", "[0-9]{8,25}", true))));
+
+	public static Optional<Service> service(String code) {
+		return SERVICES.stream().filter((s) -> s.service().equals(code)).findFirst();
+	}
+
+	/** Stripe secret and publishable keys: "test" or "live" from the prefix; else null. */
+	public static String mode(String service, String kind, String value) {
+		if (!"stripe".equals(service) || value == null
+				|| !("secret_key".equals(kind) || "publishable_key".equals(kind))) {
+			return null;
+		}
+		return value.contains("_live_") ? "live" : "test";
+	}
+
+}

@@ -161,7 +161,19 @@ public enum AuditAction {
 	/** A price rule with a negative value (a promo): prices go down. */
 	CALENDAR_LOWER_ADDED(AuditCategory.OPERATIONS),
 	/** Reopen (a stop) or remove (a raise): the rule is deleted; {@code oldValue} keeps it. */
-	CALENDAR_RULE_REMOVED(AuditCategory.OPERATIONS);
+	CALENDAR_RULE_REMOVED(AuditCategory.OPERATIONS),
+
+	// Settings › Integrations (batch 15), OWNER only; target INTEGRATION_KEY. Values: {service, kind, name, last4,
+	// active} only, never the key.
+	INTEGRATION_KEY_ADDED(AuditCategory.CONFIG),
+	/** A new value for the key ({@code oldValue.last4} → {@code newValue.last4}). */
+	INTEGRATION_KEY_REPLACED(AuditCategory.CONFIG),
+	INTEGRATION_KEY_RENAMED(AuditCategory.CONFIG),
+	INTEGRATION_KEY_ACTIVATED(AuditCategory.CONFIG),
+	INTEGRATION_KEY_DEACTIVATED(AuditCategory.CONFIG),
+	INTEGRATION_KEY_REMOVED(AuditCategory.CONFIG),
+	/** Tried with its service ({@code newValue.ok}). */
+	INTEGRATION_KEY_TESTED(AuditCategory.CONFIG);
 
 	private final AuditCategory category;
 

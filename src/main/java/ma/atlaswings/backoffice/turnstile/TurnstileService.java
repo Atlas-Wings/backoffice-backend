@@ -3,9 +3,11 @@ package ma.atlaswings.backoffice.turnstile;
 import java.util.List;
 
 import ma.atlaswings.backoffice.common.ApiException;
+import ma.atlaswings.backoffice.integration.IntegrationKeys;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -35,9 +37,18 @@ public class TurnstileService {
 
 	private final String secret;
 
+	private final IntegrationKeys keys;
+
+	public TurnstileService(TurnstileClient client, boolean enabled, String secret) {
+		this(client, enabled, secret, null);
+	}
+
+	/** The active secret key of Settings › Integrations (batch 15) first; the env value when none is on. */
+	@Autowired
 	public TurnstileService(TurnstileClient client, @Value("${app.turnstile.enabled:true}") boolean enabled,
-			@Value("${app.turnstile.secret-key:}") String secret) {
+			@Value("${app.turnstile.secret-key:}") String secret, IntegrationKeys keys) {
 		this.client = client;
+		this.keys = keys;
 		this.enabled = enabled;
 		this.secret = (secret != null) ? secret.strip() : "";
 		if (enabled && (this.secret.isEmpty() || this.secret.contains("${"))) {
@@ -70,7 +81,9 @@ public class TurnstileService {
 		}
 		boolean ok;
 		try {
-			ok = this.client.verify(this.secret, token.strip(), remoteIp);
+			String secret = (this.keys != null) ? this.keys.activeOr("turnstile", "secret_key", this.secret)
+					: this.secret;
+			ok = this.client.verify(secret, token.strip(), remoteIp);
 		}
 		catch (RuntimeException ex) {
 			// Fail closed: no login without the check. Logged, so an outage is visible.

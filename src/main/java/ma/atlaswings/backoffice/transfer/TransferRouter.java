@@ -47,9 +47,24 @@ public class TransferRouter {
 
 	private final Map<String, Cached> cache = new ConcurrentHashMap<>();
 
-	public TransferRouter(@Value("${app.transfer.google-server-key:}") String key, Clock clock) {
+	private final ma.atlaswings.backoffice.integration.IntegrationKeys keys;
+
+	public TransferRouter(String key, Clock clock) {
+		this(key, clock, null);
+	}
+
+	/** The active Maps server key of Settings › Integrations (batch 15) first; the env value when none is on. */
+	@org.springframework.beans.factory.annotation.Autowired
+	public TransferRouter(@Value("${app.transfer.google-server-key:}") String key, Clock clock,
+			ma.atlaswings.backoffice.integration.IntegrationKeys keys) {
 		this.key = (key != null) ? key.strip() : "";
 		this.clock = clock;
+		this.keys = keys;
+	}
+
+	private String key() {
+		String key = (this.keys != null) ? this.keys.activeOr("maps", "server_key", this.key) : this.key;
+		return (key != null) ? key : "";
 	}
 
 	/** @param source google or estimate */
@@ -63,7 +78,7 @@ public class TransferRouter {
 		if (cached != null && cached.until().isAfter(now)) {
 			return cached.route();
 		}
-		Route route = this.key.isEmpty() ? null : google(fromLat, fromLng, toLat, toLng);
+		Route route = key().isEmpty() ? null : google(fromLat, fromLng, toLat, toLng);
 		if (route == null) {
 			route = estimate(fromLat, fromLng, toLat, toLng);
 		}
@@ -98,7 +113,7 @@ public class TransferRouter {
 			HttpRequest request = HttpRequest.newBuilder(ROUTES)
 				.timeout(Duration.ofSeconds(5))
 				.header("Content-Type", "application/json")
-				.header("X-Goog-Api-Key", this.key)
+				.header("X-Goog-Api-Key", key())
 				.header("X-Goog-FieldMask", "routes.distanceMeters,routes.duration")
 				.POST(HttpRequest.BodyPublishers.ofString(body))
 				.build();

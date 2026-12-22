@@ -13,6 +13,9 @@ import com.stripe.net.Webhook;
 import com.stripe.param.PaymentIntentCreateParams;
 import com.stripe.param.checkout.SessionCreateParams;
 
+import ma.atlaswings.backoffice.integration.IntegrationKeys;
+
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
@@ -33,22 +36,49 @@ public class StripeGateway implements PaymentGateway {
 
 	private final String publishableKey;
 
+	private final IntegrationKeys keys;
+
+	/** Keys from the env only (tests, tools). */
+	public StripeGateway(String secretKey, String webhookSecret, String publishableKey) {
+		this(secretKey, webhookSecret, publishableKey, null);
+	}
+
+	/**
+	 * The active keys of Settings › Integrations (batch 15) first; the env values when no key of that kind is on.
+	 */
+	@Autowired
 	public StripeGateway(@Value("${app.payments.stripe.secret-key:}") String secretKey,
 			@Value("${app.payments.stripe.webhook-secret:}") String webhookSecret,
-			@Value("${app.payments.stripe.publishable-key:}") String publishableKey) {
+			@Value("${app.payments.stripe.publishable-key:}") String publishableKey, IntegrationKeys keys) {
 		this.secretKey = (secretKey != null) ? secretKey.strip() : "";
 		this.webhookSecret = (webhookSecret != null) ? webhookSecret.strip() : "";
 		this.publishableKey = (publishableKey != null) ? publishableKey.strip() : "";
+		this.keys = keys;
+	}
+
+	private String secret() {
+		return key("secret_key", this.secretKey);
+	}
+
+	private String webhook() {
+		return key("webhook_secret", this.webhookSecret);
+	}
+
+	private String key(String kind, String env) {
+		String key = (this.keys != null) ? this.keys.activeOr("stripe", kind, env) : env;
+		return (key != null) ? key : "";
 	}
 
 	@Override
 	public String publishableKey() {
-		return this.publishableKey.isEmpty() ? null : this.publishableKey;
+		String key = key("publishable_key", this.publishableKey);
+		return key.isEmpty() ? null : key;
 	}
 
 	@Override
 	public String mode() {
-		return (this.secretKey.startsWith("sk_live_") || this.secretKey.startsWith("rk_live_")) ? "live" : "test";
+		String secret = secret();
+		return (secret.startsWith("sk_live_") || secret.startsWith("rk_live_")) ? "live" : "test";
 	}
 
 	@Override
@@ -84,12 +114,12 @@ public class StripeGateway implements PaymentGateway {
 
 	@Override
 	public boolean available() {
-		return !this.secretKey.isEmpty();
+		return !secret().isEmpty();
 	}
 
 	@Override
 	public boolean webhookReady() {
-		return !this.webhookSecret.isEmpty();
+		return !webhook().isEmpty();
 	}
 
 	@Override
@@ -138,7 +168,7 @@ public class StripeGateway implements PaymentGateway {
 	@Override
 	public String verifyWebhook(String payload, String signatureHeader) {
 		try {
-			Webhook.Signature.verifyHeader(payload, signatureHeader, this.webhookSecret, TOLERANCE_SECONDS);
+			Webhook.Signature.verifyHeader(payload, signatureHeader, webhook(), TOLERANCE_SECONDS);
 			return payload;
 		}
 		catch (SignatureVerificationException ex) {
@@ -151,12 +181,12 @@ public class StripeGateway implements PaymentGateway {
 		if (paymentIntent == null || paymentIntent.isBlank()) {
 			return null;
 		}
-		return "https://dashboard.stripe.com/" + (this.secretKey.startsWith("sk_live_") ? "" : "test/") + "payments/"
+		return "https://dashboard.stripe.com/" + ("live".equals(mode()) ? "" : "test/") + "payments/"
 				+ paymentIntent;
 	}
 
 	private RequestOptions options() {
-		return RequestOptions.builder().setApiKey(this.secretKey).build();
+		return RequestOptions.builder().setApiKey(secret()).build();
 	}
 
 }
