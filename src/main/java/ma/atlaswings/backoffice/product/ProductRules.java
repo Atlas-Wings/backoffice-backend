@@ -449,14 +449,22 @@ final class ProductRules {
 			OptionPickup pickup = optionPickup(option.pickup(), at + ".pickup", reasons);
 			ProductRequest.OptionSchedule schedule = schedule(option.schedule(), option.startTimes(), at, reasons);
 			ProductRequest.OptionPeople people = people(option.people(), productTypes, at + ".people", reasons);
+			Capacity capacity = optionCapacity(option.capacity(), productCapacity, at + ".capacity", reasons);
+			Integer lastTicket = people.lastPricedTicket();
+			Integer maxPeople = (capacity != null) ? capacity.maxPeople() : null;
+			if (lastTicket != null && maxPeople != null && lastTicket > maxPeople) {
+				reasons.add(at + ".people.priceRanges: the last range ends after the option's " + maxPeople
+						+ " max people");
+			}
 			clean.add(new Option(id, name,
 					text(option.description(), at + ".description", 0, OPTION_DESCRIPTION_MAX, false, reasons),
 					duration(option.durationMinutes(), at + ".durationMinutes", reasons), startTimes(schedule),
 					items(option.included(), at + ".included", LIST_MAX, reasons),
 					items(option.notIncluded(), at + ".notIncluded", LIST_MAX, reasons),
 					people.withVehicles() ? vehiclePrices(people)
-							: prices(option.prices(), at + ".prices", priceCodes(people), reasons), pickup,
-					optionCapacity(option.capacity(), productCapacity, at + ".capacity", reasons),
+							: (people.priceRanges() != null) ? rangePrices(people.priceRanges())
+									: prices(option.prices(), at + ".prices", priceCodes(people), reasons),
+					pickup, capacity,
 					guide(option.guide(), at + ".guide", reasons),
 					dropoff(option.dropoff(), pickup, at + ".dropoff", reasons),
 					privacy(option.privacy(), at + ".privacy", reasons),
@@ -631,7 +639,10 @@ final class ProductRules {
 			return new ProductRequest.OptionPeople("byType", types);
 		}
 		if ("travelers".equals(value.mode())) {
-			return new ProductRequest.OptionPeople("travelers", List.of());
+			// Batch 15: optional ticket ranges (the range of the total prices every ticket).
+			List<ProductRequest.SeatRange> ranges = (value.priceRanges() == null || value.priceRanges().isEmpty())
+					? null : seatRanges(value.priceRanges(), path + ".priceRanges", OPTION_PEOPLE_MAX, reasons);
+			return new ProductRequest.OptionPeople("travelers", List.of(), List.of(), null, null, ranges);
 		}
 		if ("byVehicle".equals(value.mode())) {
 			// Batch 13: whole vehicle only; the old per-seat charge is the bySeat mode now.
@@ -723,11 +734,15 @@ final class ProductRules {
 	 * price = its cheapest seat price.
 	 */
 	static ProductRequest.OptionPeople bySeat(ProductRequest.OptionPeople value, String path, List<String> reasons) {
+		// Batch 15: one rule only (left out = ALL_SEATS); "Step by step" was removed.
 		String rule = value.seatRule();
-		if (!ProductRequest.OptionPeople.ALL_SEATS.equals(rule) && !ProductRequest.OptionPeople.STEPPED.equals(rule)) {
-			reasons.add(path + ".seatRule: ALL_SEATS or STEPPED");
-			rule = ProductRequest.OptionPeople.ALL_SEATS;
+		if (ProductRequest.OptionPeople.STEPPED.equals(rule)) {
+			reasons.add(path + ".seatRule: STEPPED was removed (ALL_SEATS only)");
 		}
+		else if (rule != null && !ProductRequest.OptionPeople.ALL_SEATS.equals(rule)) {
+			reasons.add(path + ".seatRule: ALL_SEATS");
+		}
+		rule = ProductRequest.OptionPeople.ALL_SEATS;
 		List<ProductRequest.VehicleRow> values = value.vehicles();
 		List<ProductRequest.VehicleRow> rows = new ArrayList<>();
 		if (values == null || values.isEmpty() || values.size() > VEHICLE_ROWS_MAX) {
@@ -746,7 +761,8 @@ final class ProductRules {
 				reasons.add(at + ".vehicleClassId: already in the list");
 				continue;
 			}
-			List<ProductRequest.SeatRange> ranges = seatRanges(row.seatRanges(), at + ".seatRanges", reasons);
+			List<ProductRequest.SeatRange> ranges = seatRanges(row.seatRanges(), at + ".seatRanges",
+					VEHICLE_CAPACITY_MAX, reasons);
 			BigDecimal cheapest = ranges.stream()
 				.map(ProductRequest.SeatRange::price)
 				.filter((p) -> p != null)
@@ -757,8 +773,11 @@ final class ProductRules {
 		return new ProductRequest.OptionPeople("bySeat", List.of(), rows, null, rule);
 	}
 
-	/** The seat ranges of one bySeat card: from 1, each next from = the previous to + 1, to at least from. */
-	static List<ProductRequest.SeatRange> seatRanges(List<ProductRequest.SeatRange> values, String path,
+	/**
+	 * The seat ranges of one bySeat card, or a travelers option's ticket ranges (batch 15): from 1, each next from =
+	 * the previous to + 1, to at least from and at most max.
+	 */
+	static List<ProductRequest.SeatRange> seatRanges(List<ProductRequest.SeatRange> values, String path, int max,
 			List<String> reasons) {
 		List<ProductRequest.SeatRange> ranges = new ArrayList<>();
 		if (values == null || values.isEmpty() || values.size() > SEAT_RANGES_MAX) {
@@ -777,8 +796,8 @@ final class ProductRules {
 				reasons.add(at + ".from: must be " + expected + ((i == 0) ? "" : " (no gaps or overlaps)"));
 				return ranges;
 			}
-			if (range.to() == null || range.to() < range.from() || range.to() > VEHICLE_CAPACITY_MAX) {
-				reasons.add(at + ".to: at least from (" + range.from() + "), " + VEHICLE_CAPACITY_MAX + " at most");
+			if (range.to() == null || range.to() < range.from() || range.to() > max) {
+				reasons.add(at + ".to: at least from (" + range.from() + "), " + max + " at most");
 				return ranges;
 			}
 			BigDecimal price = money(range.price(), at + ".price", reasons);
@@ -793,6 +812,16 @@ final class ProductRules {
 			expected = range.to() + 1;
 		}
 		return ranges;
+	}
+
+	/** travelers with ranges (batch 15): prices = the cheapest range ("from" prices, lists). */
+	static List<OptionPrice> rangePrices(List<ProductRequest.SeatRange> ranges) {
+		ProductRequest.SeatRange cheapest = ranges.stream()
+			.filter((r) -> r.price() != null)
+			.min(Comparator.comparing(ProductRequest.SeatRange::price))
+			.orElse(null);
+		return List.of(new OptionPrice(ProductCatalog.TRAVELER, (cheapest != null) ? cheapest.price() : null,
+				(cheapest != null) ? cheapest.oldPrice() : null));
 	}
 
 	/** The price codes an option needs: traveler, or one per type (byVehicle/bySeat: none, the rows are the prices). */

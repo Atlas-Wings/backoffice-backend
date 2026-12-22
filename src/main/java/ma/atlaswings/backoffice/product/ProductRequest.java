@@ -253,14 +253,18 @@ public record ProductRequest(String name, UUID categoryId, String overview, Stri
 	 * @param vehicles byVehicle / bySeat: 1 to 10 rows, one per vehicle class
 	 * @param vehicleCharge input only, before batch 13: "VEHICLE" is ignored, "SEAT" is refused (now bySeat); never
 	 * saved or returned
-	 * @param seatRule bySeat only: ALL_SEATS (the range of the total count prices every seat) or STEPPED (seat by
-	 * seat through the ranges); null otherwise
+	 * @param priceRanges travelers only (batch 15, optional): ticket ranges {from, to, price, oldPrice}; the range
+	 * holding the total ticket count prices every ticket. Null = the single price in prices.
+	 * @param seatRule bySeat only: ALL_SEATS (the range of the total count prices every seat; batch 15: the only
+	 * rule, STEPPED was removed by V61); null otherwise
 	 */
 	public record OptionPeople(String mode, List<OptionPeopleType> types, List<VehicleRow> vehicles,
 			@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
 			String vehicleCharge,
 			@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
-			String seatRule) {
+			String seatRule,
+			@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+			List<SeatRange> priceRanges) {
 
 		public static final String SEAT = "SEAT";
 
@@ -273,19 +277,45 @@ public record ProductRequest(String name, UUID categoryId, String overview, Stri
 			if (!"bySeat".equals(mode)) {
 				seatRule = null;
 			}
+			if (!"travelers".equals(mode) || (priceRanges != null && priceRanges.isEmpty())) {
+				priceRanges = null;
+			}
+		}
+
+		/** Without travelers price ranges (batch 15). */
+		public OptionPeople(String mode, List<OptionPeopleType> types, List<VehicleRow> vehicles, String vehicleCharge,
+				String seatRule) {
+			this(mode, types, vehicles, vehicleCharge, seatRule, null);
 		}
 
 		public OptionPeople(String mode, List<OptionPeopleType> types, List<VehicleRow> vehicles,
 				String vehicleCharge) {
-			this(mode, types, vehicles, vehicleCharge, null);
+			this(mode, types, vehicles, vehicleCharge, null, null);
 		}
 
 		public OptionPeople(String mode, List<OptionPeopleType> types, List<VehicleRow> vehicles) {
-			this(mode, types, vehicles, null, null);
+			this(mode, types, vehicles, null, null, null);
 		}
 
 		public OptionPeople(String mode, List<OptionPeopleType> types) {
-			this(mode, types, null, null, null);
+			this(mode, types, null, null, null, null);
+		}
+
+		/** travelers (batch 15): the range holding this many tickets, or null (no ranges, or past the last). */
+		public SeatRange priceRange(int tickets) {
+			if (this.priceRanges == null) {
+				return null;
+			}
+			return this.priceRanges.stream()
+				.filter((r) -> r.from() != null && r.to() != null && tickets >= r.from() && tickets <= r.to())
+				.findFirst()
+				.orElse(null);
+		}
+
+		/** travelers with ranges: the last range's to (the most tickets priced), else null. */
+		public Integer lastPricedTicket() {
+			return (this.priceRanges == null || this.priceRanges.isEmpty()) ? null
+					: this.priceRanges.get(this.priceRanges.size() - 1).to();
 		}
 
 		/** byVehicle or bySeat: the booking picks a vehicle row. */

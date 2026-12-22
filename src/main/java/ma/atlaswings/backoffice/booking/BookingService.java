@@ -935,6 +935,12 @@ public class BookingService {
 		if (peopleCount < 1) {
 			d.reasons.add("people: at least 1 person");
 		}
+		// Batch 15: travelers ranges price up to the last range's to.
+		Integer lastTicket = (option != null) ? OptionDefaults.people(product, option).lastPricedTicket() : null;
+		if (lastTicket != null && peopleCount > lastTicket) {
+			d.reasons.add("people: " + peopleCount + " travelers is more than the last price range (" + lastTicket
+					+ ")");
+		}
 		vehicle(in, existing, product, option, peopleCount, d);
 
 		// Extras (PRD-28..31).
@@ -991,8 +997,7 @@ public class BookingService {
 		boolean extrasChanged = existing == null || !sameExtras(existing.extras(), chosen);
 		d.people = !tripChanged ? existing.people()
 				: (d.vehicle != null && OptionDefaults.bySeat(product, option))
-						? BookingPricing.bySeat(d.vehicle, d.vehicleName, peopleCount,
-								OptionDefaults.people(product, option).seatRule(), day::price)
+						? BookingPricing.bySeat(d.vehicle, d.vehicleName, peopleCount, day::price)
 				: (d.vehicle != null) ? BookingPricing.vehicle(d.vehicle, d.vehicleName, peopleCount, day::price)
 						: BookingPricing.people(option, counts, day::price);
 		d.extras = (tripChanged || extrasChanged) ? BookingPricing.extras(productExtras, chosen, d.people)
@@ -1220,9 +1225,8 @@ public class BookingService {
 		else if (seatRule != null) {
 			// bySeat: the card with the lowest total for these seats.
 			chosen = rows.stream()
-				.filter((row) -> BookingPricing.seatTotal(row, peopleCount, seatRule) != null)
-				.min(java.util.Comparator.comparing((ProductRequest.VehicleRow row) -> BookingPricing.seatTotal(row,
-						peopleCount, seatRule)))
+				.filter((row) -> BookingPricing.seatTotal(row, peopleCount) != null)
+				.min(java.util.Comparator.comparing((ProductRequest.VehicleRow row) -> BookingPricing.seatTotal(row, peopleCount)))
 				.orElse(null);
 			if (chosen == null) {
 				d.reasons.add("vehicleClassId: no vehicle fits " + peopleCount + " people");

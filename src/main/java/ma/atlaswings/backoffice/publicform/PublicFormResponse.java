@@ -113,11 +113,20 @@ public final class PublicFormResponse {
 	 * (tickets {"traveler": N}) then one vehicle whose maxPeople fits (request vehicleClassId).
 	 * bySeat (batch 13): "Seats: N" (tickets {"traveler": N}) then one vehicle card whose ranges reach N.
 	 * @param vehicles byVehicle / bySeat: cheapest first; else empty
-	 * @param seatRule bySeat only: ALL_SEATS or STEPPED; null otherwise
+	 * @param seatRule bySeat only: ALL_SEATS (batch 15: the only rule); null otherwise
+	 * @param priceRanges travelers with ranges only (batch 15): {from, to, price, oldPrice}; the range holding the
+	 * ticket count prices every ticket (day prices in availability, keyed "traveler:from"); null otherwise
 	 */
 	public record OptionPeople(String mode, List<OptionPeopleType> types, List<Vehicle> vehicles,
 			@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
-			String seatRule) {
+			String seatRule,
+			@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+			List<ma.atlaswings.backoffice.product.ProductRequest.SeatRange> priceRanges) {
+
+		public OptionPeople(String mode, List<OptionPeopleType> types, List<Vehicle> vehicles, String seatRule) {
+			this(mode, types, vehicles, seatRule, null);
+		}
+
 	}
 
 	/**

@@ -233,6 +233,13 @@ public class PublicFormService {
 							}
 						}
 					}
+					// Travelers ranges (batch 15): each range's ticket price that day, keyed "traveler:from".
+					List<ProductRequest.SeatRange> ticketRanges = OptionDefaults.people(product, option).priceRanges();
+					if (ticketRanges != null) {
+						for (ProductRequest.SeatRange range : ticketRanges) {
+							byType.put(ProductCatalog.TRAVELER + ":" + range.from(), day.price(range.price()));
+						}
+					}
 					prices.put(option.id(), byType);
 					priced = (priced == null) ? day : priced;
 				}
@@ -700,7 +707,9 @@ public class PublicFormService {
 			boolean infant = ProductCatalog.anyPeopleType(entry.getKey()).map((d) -> d.infant()).orElse(false);
 			counted += (!infant || infantsCount) ? entry.getValue() : 0;
 		}
-		if (counted > settings.tickets().maxPerBooking() || counted > capacity.maxPeople()) {
+		Integer lastTicket = (option != null) ? OptionDefaults.people(product, option).lastPricedTicket() : null;
+		if (counted > settings.tickets().maxPerBooking() || counted > capacity.maxPeople()
+				|| (lastTicket != null && total > lastTicket)) {
 			reasons.putIfAbsent("tickets", "over_max");
 		}
 		if (counted < capacity.minPeople()) {
@@ -725,9 +734,9 @@ public class PublicFormService {
 				: null;
 		// bySeat (batch 13): the cards whose ranges reach these seats, the lowest total first.
 		List<ProductRequest.VehicleRow> fits = (seatRule != null) ? rows.stream()
-			.filter((row) -> ma.atlaswings.backoffice.booking.BookingPricing.seatTotal(row, total, seatRule) != null)
+			.filter((row) -> ma.atlaswings.backoffice.booking.BookingPricing.seatTotal(row, total) != null)
 			.sorted(java.util.Comparator.comparing((ProductRequest.VehicleRow row) -> ma.atlaswings.backoffice.booking
-				.BookingPricing.seatTotal(row, total, seatRule)))
+				.BookingPricing.seatTotal(row, total)))
 			.toList()
 				: rows.stream()
 					.filter((row) -> row.maxPeople() != null && row.maxPeople() >= total)
@@ -1035,7 +1044,8 @@ public class PublicFormService {
 						vehicleNames.get(row.vehicleClassId()), row.maxPeople(), row.price(),
 						bySeat ? row.seatRanges() : null)));
 		}
-		return new PublicFormResponse.OptionPeople(people.mode(), types, vehicles, people.seatRule());
+		return new PublicFormResponse.OptionPeople(people.mode(), types, vehicles, people.seatRule(),
+				people.priceRanges());
 	}
 
 	/** The option's people per booking (the form's people pickers use it). */
