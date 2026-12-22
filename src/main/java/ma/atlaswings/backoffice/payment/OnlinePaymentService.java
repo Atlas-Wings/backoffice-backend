@@ -111,7 +111,8 @@ public class OnlinePaymentService {
 			return null;
 		}
 		Instant now = this.clock.instant();
-		Instant expiresAt = now.plusSeconds(Math.max(30, minutes) * 60L);
+		// Whole seconds (Stripe's unit): a repeated request gets the same value back from the database.
+		Instant expiresAt = now.plusSeconds(Math.max(30, minutes) * 60L).truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
 		String token = token();
 		String base = (formUrl != null && !formUrl.isBlank()) ? formUrl.strip() : "https://book.atlaswings.ma";
 		String sep = base.contains("?") ? "&" : "?";

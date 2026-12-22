@@ -174,7 +174,7 @@ public class SecurityConfig {
 		CorsConfiguration config = new CorsConfiguration();
 		config.setAllowedOriginPatterns(allowed);
 		config.setAllowedMethods(List.of("GET", "POST"));
-		config.setAllowedHeaders(List.of("Content-Type", "Accept"));
+		config.setAllowedHeaders(List.of("Content-Type", "Accept", "Idempotency-Key"));
 		config.setExposedHeaders(List.of("Retry-After"));
 		config.setAllowCredentials(false);
 		config.setMaxAge(Duration.ofHours(1));

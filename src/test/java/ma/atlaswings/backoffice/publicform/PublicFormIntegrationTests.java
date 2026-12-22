@@ -289,7 +289,9 @@ class PublicFormIntegrationTests extends IntegrationTestBase {
 		String[] bodies = { withApp.replace("\"messaging\":{\"app\":\"whatsapp\",\"handle\":\"\"},", ""),
 				withApp.replace("{\"app\":\"whatsapp\",\"handle\":\"\"}", "null"),
 				withApp.replace("{\"app\":\"whatsapp\",\"handle\":\"\"}", "{\"app\":\"\",\"handle\":\"@emma\"}") };
-		for (String body : bodies) {
+		for (int i = 0; i < bodies.length; i++) {
+			// Another email each time: no messaging and messaging null are the same request (one booking in 60 s).
+			String body = bodies[i].replace("emma@example.com", "emma" + i + "@example.com");
 			HttpResponse<String> sent = visitor.post("/api/public/requests", body);
 			assertThat(sent.statusCode()).as(sent.body()).isEqualTo(201);
 			String details = this.jdbc.queryForObject("SELECT form_details::text FROM bookings WHERE reference = ?",
@@ -437,6 +439,17 @@ class PublicFormIntegrationTests extends IntegrationTestBase {
 		assertThat(allowed.statusCode()).isEqualTo(200);
 		assertThat(allowed.headers().firstValue("Access-Control-Allow-Origin")).hasValue("https://book.atlaswings.ma");
 		assertThat(allowed.headers().firstValue("Access-Control-Allow-Credentials")).isEmpty();
+		// The form sends Idempotency-Key (one booking per click); local dev calls the API from another origin.
+		HttpResponse<String> keyed = HttpClient.newHttpClient()
+			.send(HttpRequest.newBuilder(URI.create("http://localhost:" + this.port + "/api/public/requests"))
+				.method("OPTIONS", HttpRequest.BodyPublishers.noBody())
+				.header("Origin", "http://localhost:4321")
+				.header("Access-Control-Request-Method", "POST")
+				.header("Access-Control-Request-Headers", "content-type,idempotency-key")
+				.build(), HttpResponse.BodyHandlers.ofString());
+		assertThat(keyed.statusCode()).isEqualTo(200);
+		assertThat(keyed.headers().firstValue("Access-Control-Allow-Headers").orElse("").toLowerCase())
+			.contains("idempotency-key");
 		assertThat(preflight("/api/public/form", "http://localhost:4321").headers()
 			.firstValue("Access-Control-Allow-Origin")).hasValue("http://localhost:4321");
 		assertThat(preflight("/api/public/requests", "https://evil.example").statusCode()).isEqualTo(403);

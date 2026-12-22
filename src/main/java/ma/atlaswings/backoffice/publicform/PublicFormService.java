@@ -96,10 +96,14 @@ public class PublicFormService {
 
 	private final ma.atlaswings.backoffice.payment.OnlinePaymentService payments;
 
+	private final RequestClaims claims;
+
 	public PublicFormService(JdbcTemplate jdbc, ProductCalendarService calendar, FormSettingsService formSettings,
 			BookingService bookings, ProductImageService images, Clock clock,
-			@Value("${app.time-zone}") String timeZone, ma.atlaswings.backoffice.payment.OnlinePaymentService payments) {
+			@Value("${app.time-zone}") String timeZone, ma.atlaswings.backoffice.payment.OnlinePaymentService payments,
+			RequestClaims claims) {
 		this.payments = payments;
+		this.claims = claims;
 		this.jdbc = jdbc;
 		this.images = images;
 		this.calendar = calendar;
@@ -259,14 +263,47 @@ public class PublicFormService {
 	 * product errors of {@link #form}
 	 */
 	public PublicFormResponse.Created request(PublicRequest in) {
+		return request(in, null).answer();
+	}
+
+	/** What POST /requests answers: a repeat (same Idempotency-Key, or the same request within 60 s) is 200. */
+	public record Sent(PublicFormResponse.Created answer, boolean repeat) {
+	}
+
+	/**
+	 * {@link #request(PublicRequest)} once per click: a request with the same Idempotency-Key (24 h), or without one
+	 * the same request (all fields but startedAt, browser and channel) within 60 s, gets the first booking's answer (same
+	 * reference, same checkout) and books nothing. Safe when both come at the same moment (V59).
+	 * @throws PublicFormException 400 invalid_request {reasons: {idempotencyKey: invalid}}, 409 request_in_progress
+	 */
+	public Sent request(PublicRequest in, String idempotencyKey) {
 		if (in == null) {
 			throw PublicFormException.invalid(Map.of("body", "required"));
 		}
 		String spam = spam(in);
 		if (spam != null) {
 			logger.info("Public booking form: a request was dropped as spam ({})", spam);
-			return new PublicFormResponse.Created(fakeReference());
+			return new Sent(new PublicFormResponse.Created(fakeReference()), false);
 		}
+		RequestClaims.Claim claim = this.claims.claim(RequestClaims.keyOf(idempotencyKey, in));
+		if (!claim.mine()) {
+			logger.info("Public booking form: a repeated request got booking {} again", claim.answer().reference());
+			return new Sent(claim.answer(), true);
+		}
+		PublicFormResponse.Created answer = null;
+		try {
+			answer = book(in);
+			this.claims.done(claim, answer);
+			return new Sent(answer, false);
+		}
+		finally {
+			if (answer == null) {
+				this.claims.release(claim);
+			}
+		}
+	}
+
+	private PublicFormResponse.Created book(PublicRequest in) {
 		BrandRow brand = brand(in.brandId());
 		Found found = product(in.productRef(), brand);
 		ProductRequest product = found.product();

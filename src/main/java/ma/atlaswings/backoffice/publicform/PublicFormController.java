@@ -21,6 +21,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -93,14 +94,19 @@ public class PublicFormController {
 	}
 
 	@Operation(summary = "Send a booking request (a NEW booking)",
-			description = "201 {reference}. The price is calculated by the server. 400 invalid_request {reasons: "
+			description = "201 {reference}. The price is calculated by the server. Header Idempotency-Key (a UUID "
+					+ "per click): the same key again (24 h), or without it the same request (all fields but startedAt, "
+					+ "browser and channel) within 60 s, gives 200 with the first booking's answer and books nothing; 409 "
+					+ "request_in_progress if the first is still being sent after 15 s. 400 invalid_request {reasons: "
 					+ "{field: code}}, the brand and product errors of /form, 429 too_many_requests "
 					+ "(Retry-After + retryAfterSeconds).")
 	@PostMapping("/requests")
 	public ResponseEntity<PublicFormResponse.Created> send(@RequestBody(required = false) PublicRequest body,
+			@RequestHeader(name = "Idempotency-Key", required = false) String idempotencyKey,
 			HttpServletRequest request) {
 		limit(this.sends, request);
-		return ResponseEntity.status(HttpStatus.CREATED).body(this.service.request(body));
+		PublicFormService.Sent sent = this.service.request(body, idempotencyKey);
+		return ResponseEntity.status(sent.repeat() ? HttpStatus.OK : HttpStatus.CREATED).body(sent.answer());
 	}
 
 	@ExceptionHandler(PublicFormException.class)
