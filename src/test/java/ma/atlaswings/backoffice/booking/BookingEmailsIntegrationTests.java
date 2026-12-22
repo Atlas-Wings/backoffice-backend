@@ -37,6 +37,9 @@ class BookingEmailsIntegrationTests extends IntegrationTestBase {
 	@Autowired
 	private ma.atlaswings.backoffice.publicform.PublicFormController form;
 
+	@Autowired
+	private BookingEmails bookingEmails;
+
 	private String original;
 
 	private String productId;
@@ -96,6 +99,7 @@ class BookingEmailsIntegrationTests extends IntegrationTestBase {
 		HttpResponse<String> sent = client().post("/api/public/requests", request(null));
 		assertThat(sent.statusCode()).as(sent.body()).isEqualTo(201);
 		String reference = JSON.readTree(sent.body()).get("reference").asString();
+		assertThat(this.bookingEmails.awaitSent(java.time.Duration.ofSeconds(10))).isTrue();
 
 		// Staff: owner and manager (not the driver); nothing to the customer yet.
 		assertThat(this.mails.to("emma@example.com")).isEmpty();
@@ -117,6 +121,7 @@ class BookingEmailsIntegrationTests extends IntegrationTestBase {
 		String id = this.jdbc.queryForObject("SELECT id::text FROM bookings WHERE reference = ?", String.class, reference);
 		HttpResponse<String> confirmed = loggedIn("owner@example.com").post("/api/bookings/" + id + "/confirm", "");
 		assertThat(confirmed.statusCode()).as(confirmed.body()).isEqualTo(200);
+		assertThat(this.bookingEmails.awaitSent(java.time.Duration.ofSeconds(10))).isTrue();
 		MailMessage customer = this.mails.to("emma@example.com").get(0);
 		assertThat(customer.subject()).isEqualTo("Your booking " + reference + " is confirmed");
 		assertThat(customer.html()).contains("Your booking is confirmed", "Thank you, Emma", reference, "€130",
@@ -135,6 +140,7 @@ class BookingEmailsIntegrationTests extends IntegrationTestBase {
 
 		String intent = this.paymentGateway.intents.get(0).id();
 		assertThat(webhook(intent, 3900).statusCode()).isEqualTo(200); // 30 % of 130
+		assertThat(this.bookingEmails.awaitSent(java.time.Duration.ofSeconds(10))).isTrue();
 		MailMessage customer = this.mails.to("emma@example.com").get(0);
 		assertThat(customer.subject()).isEqualTo("Your booking " + reference + " is confirmed");
 		assertThat(customer.html()).contains("Paid online", "€39", "Left to pay on the day", "€91");
@@ -142,6 +148,21 @@ class BookingEmailsIntegrationTests extends IntegrationTestBase {
 		assertThat(this.mails.to("owner@example.com").get(0).html()).contains("Paid online on the booking form",
 				"Paid online");
 		assertThat(this.mails.to("manager@example.com")).hasSize(1);
+	}
+
+	@Test
+	void sendRequestDoesNotWaitForTheMailService() throws Exception {
+		// A mail service that takes 3 s per email: the request answers at once, the emails still go out.
+		this.mails.delayMillis = 3000;
+		long start = System.nanoTime();
+		HttpResponse<String> sent = client().post("/api/public/requests", request(null));
+		long ms = (System.nanoTime() - start) / 1_000_000;
+		assertThat(sent.statusCode()).as(sent.body()).isEqualTo(201);
+		assertThat(ms).as("the request took %d ms", ms).isLessThan(2500);
+		assertThat(this.mails.count()).isZero();
+		String reference = JSON.readTree(sent.body()).get("reference").asString();
+		assertThat(this.mails.awaitTo("owner@example.com", 1).get(0).subject()).startsWith("New booking " + reference);
+		assertThat(this.mails.awaitTo("manager@example.com", 1)).hasSize(1);
 	}
 
 	// ---------------------------------------------------------------- helpers

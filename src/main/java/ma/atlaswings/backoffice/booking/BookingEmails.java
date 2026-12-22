@@ -35,7 +35,8 @@ import tools.jackson.databind.json.JsonMapper;
 /**
  * The booking emails that look like the form's receipt (design/batch-15/receipt-emails-contract.md): "Booking
  * confirmed" to the customer and "New booking" to every active OWNER and MANAGER. Asked with {@link #customer} /
- * {@link #staff}; sent after the commit (a mail error is logged, never undoes the booking).
+ * {@link #staff}; sent after the commit on a background thread (the request never waits for the mail service; a
+ * mail error is logged, never undoes the booking).
  */
 @Component
 public class BookingEmails {
@@ -68,6 +69,14 @@ public class BookingEmails {
 
 	private final ZoneId zone;
 
+	/** The emails go out here, after the commit: two threads, daemon (never keeps the app running). */
+	private final java.util.concurrent.ThreadPoolExecutor executor = new java.util.concurrent.ThreadPoolExecutor(2, 2,
+			60, java.util.concurrent.TimeUnit.SECONDS, new java.util.concurrent.LinkedBlockingQueue<>(), (task) -> {
+				Thread thread = new Thread(task, "booking-emails");
+				thread.setDaemon(true);
+				return thread;
+			});
+
 	public BookingEmails(ApplicationEventPublisher events, ObjectProvider<BookingService> bookings, JdbcTemplate jdbc,
 			MailSender mail, FormSettingsService formSettings, ProductImageService images,
 			@Value("${app.public-form.base-url:https://book.atlaswings.ma}") String formBaseUrl,
@@ -98,7 +107,36 @@ public class BookingEmails {
 		this.events.publishEvent(new Requested(bookingId, true, true));
 	}
 
+	/** After the commit (or at once without a transaction): queued, sent on the background thread. */
 	@TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT, fallbackExecution = true)
+	void queue(Requested request) {
+		this.executor.execute(() -> send(request));
+	}
+
+	/** Waits until every queued email was sent (tests; the shutdown). @return true when nothing is left */
+	public boolean awaitSent(java.time.Duration max) {
+		long end = System.nanoTime() + max.toNanos();
+		while (System.nanoTime() < end) {
+			if (this.executor.getQueue().isEmpty() && this.executor.getActiveCount() == 0) {
+				return true;
+			}
+			try {
+				Thread.sleep(20);
+			}
+			catch (InterruptedException ex) {
+				Thread.currentThread().interrupt();
+				return false;
+			}
+		}
+		return false;
+	}
+
+	@jakarta.annotation.PreDestroy
+	void stop() {
+		awaitSent(java.time.Duration.ofSeconds(10));
+		this.executor.shutdown();
+	}
+
 	void send(Requested request) {
 		try {
 			BookingResponse.Booking b = this.bookings.getObject().forEmail(request.bookingId());

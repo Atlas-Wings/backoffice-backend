@@ -84,6 +84,9 @@ public abstract class IntegrationTestBase {
 	@Autowired
 	private AuthService authService;
 
+	@Autowired
+	private ma.atlaswings.backoffice.booking.BookingEmails bookingEmails;
+
 	/**
 	 * Batch 10: a product save needs at least one label and one destination. Tests that don't care about them
 	 * leave them out; {@link Client#post} and {@link Client#put} then add these defaults to a product save.
@@ -130,6 +133,9 @@ public abstract class IntegrationTestBase {
 	@BeforeEach
 	void cleanState() throws IOException {
 		tagsJdbc = this.jdbc;
+		// Booking emails of the last test still on their way: let them land before the mails are cleared.
+		this.bookingEmails.awaitSent(java.time.Duration.ofSeconds(10));
+		this.mails.delayMillis = 0;
 		this.paymentGateway.reset();
 		this.keyChecker.reset();
 		// Keys kept in Settings › Integrations would change Stripe, Resend, Maps and Turnstile for every test.
@@ -395,9 +401,29 @@ public abstract class IntegrationTestBase {
 
 		private final List<MailMessage> sent = Collections.synchronizedList(new ArrayList<>());
 
+		/** A slow mail service (ms per email), to check that requests don't wait for it. */
+		public volatile long delayMillis;
+
 		@Override
 		public void send(MailMessage message) {
+			if (this.delayMillis > 0) {
+				try {
+					Thread.sleep(this.delayMillis);
+				}
+				catch (InterruptedException ex) {
+					Thread.currentThread().interrupt();
+				}
+			}
 			this.sent.add(message);
+		}
+
+		/** The emails to this address, once at least `count` arrived (booking emails are sent in the background). */
+		public List<MailMessage> awaitTo(String email, int count) throws InterruptedException {
+			long end = System.currentTimeMillis() + 10_000;
+			while (to(email).size() < count && System.currentTimeMillis() < end) {
+				Thread.sleep(20);
+			}
+			return to(email);
 		}
 
 		public List<MailMessage> to(String email) {

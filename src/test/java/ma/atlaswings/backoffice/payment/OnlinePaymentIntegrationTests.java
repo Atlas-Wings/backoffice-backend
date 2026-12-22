@@ -169,7 +169,7 @@ class OnlinePaymentIntegrationTests extends IntegrationTestBase {
 		assertThat(status(reference)).isEqualTo("CONFIRMED");
 		assertThat(this.jdbc.queryForObject("SELECT payment_status FROM bookings WHERE reference = ?", String.class,
 				reference)).isEqualTo("DEPOSIT_PAID");
-		assertThat(this.mails.to("emma@example.com")).hasSize(1);
+		assertThat(this.mails.awaitTo("emma@example.com", 1)).hasSize(1); // sent in the background (batch 15)
 		assertThat(this.mails.to("emma@example.com").get(0).subject()).contains(reference, "confirmed");
 		// The same event again: nothing more.
 		assertThat(webhook(paid).body()).contains("already handled");
