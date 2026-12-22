@@ -98,8 +98,8 @@ class RequestClaims {
 			int taken = this.jdbc.update("""
 					INSERT INTO public_request_claims (claim_key, created_at) VALUES (?, ?)
 					ON CONFLICT (claim_key) DO UPDATE SET created_at = EXCLUDED.created_at, booking_id = NULL,
-					    reference = NULL, checkout_url = NULL, amount = NULL, currency = NULL, choice = NULL,
-					    expires_at = NULL
+					    reference = NULL, checkout_url = NULL, client_secret = NULL, mode = NULL, amount = NULL,
+					    currency = NULL, choice = NULL, expires_at = NULL
 					WHERE public_request_claims.created_at < ?
 					   OR (public_request_claims.reference IS NULL AND public_request_claims.created_at < ?)""",
 					key, Timestamp.from(now), Timestamp.from(now.minus(life)), Timestamp.from(now.minus(STUCK)));
@@ -107,7 +107,8 @@ class RequestClaims {
 				return new Claim(key, null);
 			}
 			List<Map<String, Object>> rows = this.jdbc.queryForList("""
-					SELECT c.reference, c.checkout_url, c.amount, c.currency, c.choice, c.expires_at, b.status
+					SELECT c.reference, c.checkout_url, c.client_secret, c.mode, c.amount, c.currency, c.choice,
+					       c.expires_at, b.status
 					FROM public_request_claims c LEFT JOIN bookings b ON b.id = c.booking_id
 					WHERE c.claim_key = ?""", key);
 			if (!rows.isEmpty() && rows.get(0).get("reference") != null) {
@@ -143,8 +144,9 @@ class RequestClaims {
 		this.jdbc.update("""
 				UPDATE public_request_claims SET reference = ?,
 				    booking_id = (SELECT id FROM bookings WHERE reference = ?),
-				    checkout_url = ?, amount = ?, currency = ?, choice = ?, expires_at = ?
+				    checkout_url = ?, client_secret = ?, mode = ?, amount = ?, currency = ?, choice = ?, expires_at = ?
 				WHERE claim_key = ?""", answer.reference(), answer.reference(), (pay != null) ? pay.checkoutUrl() : null,
+				(pay != null) ? pay.clientSecret() : null, (pay != null) ? pay.mode() : null,
 				(pay != null) ? pay.amount() : null, (pay != null) ? pay.currency() : null,
 				(pay != null) ? pay.choice() : null,
 				(pay != null && pay.expiresAt() != null) ? Timestamp.from(pay.expiresAt()) : null, claim.key());
@@ -157,14 +159,15 @@ class RequestClaims {
 
 	private static PublicFormResponse.Created answer(Map<String, Object> row) {
 		String reference = (String) row.get("reference");
-		if (row.get("checkout_url") == null) {
+		if (row.get("checkout_url") == null && row.get("client_secret") == null) {
 			return new PublicFormResponse.Created(reference);
 		}
 		Timestamp expires = (Timestamp) row.get("expires_at");
 		return new PublicFormResponse.Created(reference,
 				new OnlinePaymentService.Start((String) row.get("checkout_url"), (BigDecimal) row.get("amount"),
 						(String) row.get("currency"), (String) row.get("choice"),
-						(expires != null) ? expires.toInstant() : null));
+						(expires != null) ? expires.toInstant() : null, (String) row.get("client_secret"),
+						(String) row.get("mode")));
 	}
 
 	private static String strip(String value) {

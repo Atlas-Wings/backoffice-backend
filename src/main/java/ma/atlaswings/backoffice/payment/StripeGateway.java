@@ -6,16 +6,19 @@ import java.util.Map;
 
 import com.stripe.exception.SignatureVerificationException;
 import com.stripe.exception.StripeException;
+import com.stripe.model.PaymentIntent;
 import com.stripe.model.checkout.Session;
 import com.stripe.net.RequestOptions;
 import com.stripe.net.Webhook;
+import com.stripe.param.PaymentIntentCreateParams;
 import com.stripe.param.checkout.SessionCreateParams;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 /**
- * Stripe Checkout (batch 11), EUR, locale auto. STRIPE_SECRET_KEY and STRIPE_WEBHOOK_SECRET come from the server env
+ * Stripe Checkout (batch 11: payment links, the transfer form) and PaymentIntents (batch 14: the booking form's
+ * own card fields), EUR, locale auto. STRIPE_SECRET_KEY and STRIPE_WEBHOOK_SECRET come from the server env
  * only (never in git). No secret key: online payment is unavailable and the forms keep "Send request".
  */
 @Component
@@ -28,10 +31,55 @@ public class StripeGateway implements PaymentGateway {
 
 	private final String webhookSecret;
 
+	private final String publishableKey;
+
 	public StripeGateway(@Value("${app.payments.stripe.secret-key:}") String secretKey,
-			@Value("${app.payments.stripe.webhook-secret:}") String webhookSecret) {
+			@Value("${app.payments.stripe.webhook-secret:}") String webhookSecret,
+			@Value("${app.payments.stripe.publishable-key:}") String publishableKey) {
 		this.secretKey = (secretKey != null) ? secretKey.strip() : "";
 		this.webhookSecret = (webhookSecret != null) ? webhookSecret.strip() : "";
+		this.publishableKey = (publishableKey != null) ? publishableKey.strip() : "";
+	}
+
+	@Override
+	public String publishableKey() {
+		return this.publishableKey.isEmpty() ? null : this.publishableKey;
+	}
+
+	@Override
+	public String mode() {
+		return (this.secretKey.startsWith("sk_live_") || this.secretKey.startsWith("rk_live_")) ? "live" : "test";
+	}
+
+	@Override
+	public Intent createIntent(BigDecimal amount, String description, String customerEmail,
+			Map<String, String> metadata) {
+		PaymentIntentCreateParams.Builder params = PaymentIntentCreateParams.builder()
+			.setAmount(amount.movePointRight(2).longValueExact())
+			.setCurrency("eur")
+			.addAllowedPaymentMethodType(PaymentIntentCreateParams.AllowedPaymentMethodType.CARD)
+			.setDescription(description)
+			.putAllMetadata(metadata);
+		if (customerEmail != null && !customerEmail.isBlank()) {
+			params.setReceiptEmail(customerEmail);
+		}
+		try {
+			PaymentIntent intent = PaymentIntent.create(params.build(), options());
+			return new Intent(intent.getId(), intent.getClientSecret());
+		}
+		catch (StripeException ex) {
+			throw new PaymentException("Stripe did not create the payment", ex);
+		}
+	}
+
+	@Override
+	public void cancelIntent(String intentId) {
+		try {
+			PaymentIntent.retrieve(intentId, options()).cancel(options());
+		}
+		catch (StripeException ex) {
+			// Best effort: a paid or already cancelled PaymentIntent can't be cancelled.
+		}
 	}
 
 	@Override

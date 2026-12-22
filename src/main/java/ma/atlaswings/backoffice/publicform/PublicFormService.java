@@ -115,6 +115,13 @@ public class PublicFormService {
 
 	// ---------------------------------------------------------------- GET form
 
+	/** formSettings.payment: with the Stripe.js key and mode when the form can take cards (batch 14). */
+	private PublicFormResponse.OnlinePayment onlinePayment(FormSettings settings) {
+		boolean available = this.formSettings.bookingFormPaymentAvailable(settings);
+		return new PublicFormResponse.OnlinePayment(available, settings.payment().timeToPayMinutes(),
+				available ? this.formSettings.publishableKey() : null, available ? this.formSettings.paymentMode() : null);
+	}
+
 	/**
 	 * @throws PublicFormException 400 brand_required / product_required, 404 brand_not_found /
 	 * product_not_found, 410 brand_inactive / product_inactive (product errors carry the brand)
@@ -126,8 +133,7 @@ public class PublicFormService {
 		FormSettings settings = this.formSettings.current();
 		return new Form(brand.view(), new PublicFormResponse.Settings(settings.dates(), settings.tickets(),
 				settings.contact(), settings.help(), FormSettingsService.MESSAGING_APPS,
-				new PublicFormResponse.OnlinePayment(this.formSettings.onlinePaymentAvailable(settings),
-						settings.payment().timeToPayMinutes())),
+				onlinePayment(settings)),
 				view(found, settings.tickets().infantsCountTowardMax(), imageUrl(found.id(), brand),
 						destinations(found.id()), vehicleNames(), settings.payment().defaultRule()));
 	}
@@ -443,7 +449,7 @@ public class PublicFormService {
 			.effective(product.payment(), settings.payment().defaultRule());
 		String choice = blank(in.payment()) ? null : in.payment().strip();
 		String paymentProblem = ma.atlaswings.backoffice.payment.OnlinePaymentService.check(choice,
-				this.formSettings.onlinePaymentAvailable(settings), rule);
+				this.formSettings.bookingFormPaymentAvailable(settings), rule);
 		if (paymentProblem != null) {
 			reasons.put("payment", paymentProblem);
 		}
@@ -494,10 +500,10 @@ public class PublicFormService {
 			}
 			Map<String, Object> saved = this.jdbc.queryForMap("SELECT id, total FROM bookings WHERE reference = ?",
 					outcome.reference());
-			ma.atlaswings.backoffice.payment.OnlinePaymentService.Start start = this.payments.start(
+			// Batch 14: paid on the form's own page (a PaymentIntent the form confirms), no Checkout redirect.
+			ma.atlaswings.backoffice.payment.OnlinePaymentService.Start start = this.payments.startIntent(
 					List.of((UUID) saved.get("id")), outcome.reference(), choice, rule, (java.math.BigDecimal) saved.get("total"),
 					email, product.name() + " - " + option.name() + " (" + outcome.reference() + ")",
-					(found.bookingForm() != null) ? found.bookingForm().url() : null,
 					settings.payment().timeToPayMinutes());
 			return new PublicFormResponse.Created(outcome.reference(), start);
 		}

@@ -97,6 +97,21 @@ public class FormSettingsService {
 		return s.payment().onlineEnabled() && this.gateway.available();
 	}
 
+	/** The booking form's own card fields (batch 14) also need the publishable key. */
+	public boolean bookingFormPaymentAvailable(FormSettings s) {
+		return onlinePaymentAvailable(s) && this.gateway.publishableKey() != null;
+	}
+
+	/** The public key for Stripe.js (null when not set). */
+	public String publishableKey() {
+		return this.gateway.publishableKey();
+	}
+
+	/** "test" or "live". */
+	public String paymentMode() {
+		return this.gateway.mode();
+	}
+
 	/** The current settings only (for the public booking form and the request checks). */
 	@Transactional(readOnly = true)
 	public FormSettings current() {

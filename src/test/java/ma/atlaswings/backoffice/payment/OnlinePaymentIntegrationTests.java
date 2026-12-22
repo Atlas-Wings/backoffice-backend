@@ -116,9 +116,15 @@ class OnlinePaymentIntegrationTests extends IntegrationTestBase {
 	}
 
 	@Test
-	void aDepositPaidOnlineConfirmsTheBooking() throws Exception {
+	void aDepositPaidOnTheFormPageConfirmsTheBooking() throws Exception {
 		ok(loggedIn("owner@example.com").put("/api/config/form-settings", settings(true, "percent", "30", false, 30)));
 		Client visitor = client();
+		// The form gets the Stripe.js key and the mode (batch 14).
+		JsonNode publicPayment = ok(client().get("/api/public/form?brand=" + BRAND + "&product=" + this.productId))
+			.get("formSettings").get("payment");
+		assertThat(publicPayment.get("available").asBoolean()).isTrue();
+		assertThat(publicPayment.get("publishableKey").asString()).isEqualTo("pk_test_fake_for_tests_only");
+		assertThat(publicPayment.get("mode").asString()).isEqualTo("test");
 		// "full" is not allowed by this rule.
 		assertThat(visitor.post("/api/public/requests", request(2, "full")).body())
 			.contains("\"payment\":\"full_not_allowed\"");
@@ -127,18 +133,32 @@ class OnlinePaymentIntegrationTests extends IntegrationTestBase {
 		String reference = sent.get("reference").asString();
 		JsonNode payment = sent.get("payment");
 		assertThat(payment.get("amount").decimalValue()).isEqualByComparingTo("12"); // 30 % of 40
-		assertThat(payment.get("checkoutUrl").asString()).startsWith("https://checkout.stripe.test/");
+		assertThat(payment.has("checkoutUrl")).isFalse();
 		assertThat(payment.get("choice").asString()).isEqualTo("deposit");
-		FakePaymentGateway.Created session = this.paymentGateway.created.get(0);
-		assertThat(session.successUrl()).isEqualTo("https://book.atlaswings.ma?paid=" + reference);
-		assertThat(session.cancelUrl()).startsWith("https://book.atlaswings.ma?cancelled=" + reference + "&token=");
+		assertThat(payment.get("currency").asString()).isEqualTo("EUR");
+		assertThat(payment.get("mode").asString()).isEqualTo("test");
+		assertThat(this.paymentGateway.created).isEmpty(); // no Checkout page
+		FakePaymentGateway.CreatedIntent intent = this.paymentGateway.intents.get(0);
+		assertThat(payment.get("clientSecret").asString()).isEqualTo(intent.clientSecret());
+		assertThat(intent.amount()).isEqualByComparingTo("12");
+		assertThat(intent.customerEmail()).isEqualTo("emma@example.com");
+		assertThat(intent.metadata()).containsEntry("reference", reference).containsEntry("choice", "deposit")
+			.containsKey("bookingIds");
 		assertThat(status(reference)).isEqualTo("AWAITING_PAYMENT");
 		// Seats are held: 4 a day, 2 taken.
 		assertThat(this.jdbc.queryForObject("SELECT sum(seats) FROM bookings WHERE status <> 'CANCELLED'", Integer.class))
 			.isEqualTo(2);
 
+		// A card refused: the booking keeps waiting (another card may be tried).
+		assertThat(webhook(event("evt_fail_1", "payment_intent.payment_failed", """
+				{"id":"%s","object":"payment_intent","status":"requires_payment_method",
+				 "last_payment_error":{"code":"card_declined"}}""".formatted(intent.id()))).body()).contains("failed");
+		assertThat(status(reference)).isEqualTo("AWAITING_PAYMENT");
+		assertThat(ok(client().get("/api/public/payments/status?reference=" + reference)).get("status").asString())
+			.isEqualTo("AWAITING_PAYMENT");
+
 		// A wrong signature is refused.
-		String paid = completed("evt_paid_1", session.sessionId(), 1200, "pi_test_1");
+		String paid = succeeded("evt_paid_1", intent.id(), 1200);
 		HttpResponse<String> forged = client().header("Stripe-Signature", "t=" + Instant.now().getEpochSecond() + ",v1=00")
 			.post("/api/public/payments/stripe/webhook", paid);
 		assertThat(forged.statusCode()).isEqualTo(400);
@@ -155,58 +175,65 @@ class OnlinePaymentIntegrationTests extends IntegrationTestBase {
 		assertThat(webhook(paid).body()).contains("already handled");
 		assertThat(this.jdbc.queryForObject("SELECT count(*) FROM booking_payments", Integer.class)).isEqualTo(1);
 		JsonNode status = ok(client().get("/api/public/payments/status?reference=" + reference));
+		assertThat(status.get("status").asString()).isEqualTo("CONFIRMED");
 		assertThat(status.get("paymentStatus").asString()).isEqualTo("DEPOSIT_PAID");
+		assertThat(status.size()).isEqualTo(3); // reference, status, paymentStatus: no personal data
 
 		// The back office sees the payment with its Stripe link.
 		String id = this.jdbc.queryForObject("SELECT id::text FROM bookings WHERE reference = ?", String.class, reference);
 		JsonNode booking = ok(loggedIn("owner@example.com").get("/api/bookings/" + id));
 		assertThat(booking.get("payments").get(0).get("amount").decimalValue()).isEqualByComparingTo("12");
 		assertThat(booking.get("payments").get(0).get("dashboardUrl").asString())
-			.isEqualTo("https://dashboard.stripe.com/test/payments/pi_test_1");
+			.isEqualTo("https://dashboard.stripe.com/test/payments/" + intent.id());
 		assertThat(booking.get("cardText").asString()).contains("Paid online: 12.00 EUR");
 
 		// A refund made in Stripe (5 of 12).
 		assertThat(webhook(event("evt_refund_1", "charge.refunded", """
-				{"id":"ch_test_1","payment_intent":"pi_test_1","amount_refunded":500}""")).statusCode()).isEqualTo(200);
+				{"id":"ch_test_1","payment_intent":"%s","amount_refunded":500}""".formatted(intent.id()))).statusCode())
+			.isEqualTo(200);
 		assertThat(this.jdbc.queryForObject("SELECT amount_paid FROM bookings WHERE reference = ?",
 				java.math.BigDecimal.class, reference)).isEqualByComparingTo("7");
 		assertThat(this.jdbc.queryForObject("SELECT count(*) FROM booking_payments WHERE kind = 'refund'", Integer.class))
 			.isEqualTo(1);
 		assertThat(status(reference)).isEqualTo("CONFIRMED");
+
+		// A PaymentIntent made by a Checkout (payment link, transfer form) is not counted twice.
+		assertThat(webhook(succeeded("evt_other_pi", "pi_from_a_checkout", 999)).body()).contains("unknown payment intent");
 	}
 
 	@Test
 	void unpaidBookingsAreCancelledAndTheirSeatsFreed() throws Exception {
 		ok(loggedIn("owner@example.com").put("/api/config/form-settings", settings(true, "fixed", "10", true, 30)));
 		Client visitor = client();
-		// Expired at Stripe.
+		// Cancelled at Stripe.
 		String first = created(visitor.post("/api/public/requests", request(2, "full"))).get("reference").asString();
-		assertThat(this.paymentGateway.created.get(0).amount()).isEqualByComparingTo("40");
-		assertThat(webhook(event("evt_exp_1", "checkout.session.expired",
-				"{\"id\":\"" + this.paymentGateway.created.get(0).sessionId() + "\"}")).statusCode()).isEqualTo(200);
+		FakePaymentGateway.CreatedIntent intent = this.paymentGateway.intents.get(0);
+		assertThat(intent.amount()).isEqualByComparingTo("40");
+		assertThat(webhook(event("evt_can_1", "payment_intent.canceled",
+				"{\"id\":\"" + intent.id() + "\",\"status\":\"canceled\"}")).statusCode()).isEqualTo(200);
 		assertThat(status(first)).isEqualTo("CANCELLED");
 		assertThat(this.jdbc.queryForObject("SELECT cancel_reason FROM bookings WHERE reference = ?", String.class, first))
-			.isEqualTo("payment_expired");
+			.isEqualTo("payment_cancelled");
 
-		// Cancelled by the client on Stripe's page (the cancel return link).
+		// Not paid in time (the job): the PaymentIntent is cancelled at Stripe too.
 		String second = created(visitor.post("/api/public/requests", request(2, "deposit"))).get("reference").asString();
-		String cancelUrl = this.paymentGateway.created.get(1).cancelUrl();
-		String token = cancelUrl.substring(cancelUrl.indexOf("token=") + 6);
-		assertThat(client().post("/api/public/payments/cancel", "{\"reference\":\"" + second + "\",\"token\":\"wrong\"}")
-			.statusCode()).isEqualTo(404);
-		JsonNode cancelled = ok(client().post("/api/public/payments/cancel",
-				"{\"reference\":\"" + second + "\",\"token\":\"" + token + "\"}"));
-		assertThat(cancelled.get("status").asString()).isEqualTo("CANCELLED");
-		assertThat(this.paymentGateway.expired).contains(this.paymentGateway.created.get(1).sessionId());
-
-		// Not paid in time (the job, if the webhook is late).
-		String third = created(visitor.post("/api/public/requests", request(2, "deposit"))).get("reference").asString();
+		String secondIntent = this.paymentGateway.intents.get(1).id();
 		this.jdbc.update("UPDATE payment_checkouts SET expires_at = now() - interval '1 minute' WHERE status = 'open'");
 		this.payments.expireOverdue();
-		assertThat(status(third)).isEqualTo("CANCELLED");
+		assertThat(status(second)).isEqualTo("CANCELLED");
+		assertThat(this.jdbc.queryForObject("SELECT cancel_reason FROM bookings WHERE reference = ?", String.class, second))
+			.isEqualTo("payment_expired");
+		assertThat(this.paymentGateway.cancelledIntents).containsExactly(secondIntent);
+		assertThat(this.paymentGateway.expired).isEmpty();
 		// All seats are free again.
 		assertThat(this.jdbc.queryForObject("SELECT coalesce(sum(seats), 0) FROM bookings WHERE status <> 'CANCELLED'",
 				Integer.class)).isZero();
+		// Paid anyway just after (the cancel came too late): it stays cancelled, with a "refund it" warning.
+		assertThat(webhook(succeeded("evt_late", secondIntent, 1000)).statusCode()).isEqualTo(200);
+		assertThat(status(second)).isEqualTo("CANCELLED");
+		assertThat(this.jdbc.queryForObject("""
+				SELECT count(*) FROM audit_log WHERE new_value::text LIKE '%refund it in Stripe%'
+				  AND target_id = (SELECT id::text FROM bookings WHERE reference = ?)""", Integer.class, second)).isEqualTo(1);
 	}
 
 	@Test
@@ -227,6 +254,18 @@ class OnlinePaymentIntegrationTests extends IntegrationTestBase {
 		assertThat(failed.body()).contains("payment_unavailable");
 		assertThat(this.jdbc.queryForObject("SELECT count(*) FROM bookings WHERE status = 'CANCELLED'", Integer.class))
 			.isEqualTo(1);
+
+		// No publishable key on the server: the booking form can't show card fields (payment links still work).
+		this.paymentGateway.fail = false;
+		this.paymentGateway.publishableKey = null;
+		JsonNode publicPayment = ok(client().get("/api/public/form?brand=" + BRAND + "&product=" + this.productId))
+			.get("formSettings").get("payment");
+		assertThat(publicPayment.get("available").asBoolean()).isFalse();
+		assertThat(publicPayment.has("publishableKey")).isFalse();
+		assertThat(visitor.post("/api/public/requests", request(1, "full")).body())
+			.contains("\"payment\":\"not_available\"");
+		assertThat(ok(loggedIn("owner@example.com").get("/api/config/form-settings")).get("onlinePaymentAvailable")
+			.asBoolean()).isTrue();
 	}
 
 	@Test
@@ -293,6 +332,12 @@ class OnlinePaymentIntegrationTests extends IntegrationTestBase {
 		return event(eventId, "checkout.session.completed", """
 				{"id":"%s","object":"checkout.session","payment_status":"paid","amount_total":%d,"payment_intent":"%s"}"""
 			.formatted(sessionId, cents, intent));
+	}
+
+	private static String succeeded(String eventId, String intentId, long cents) {
+		return event(eventId, "payment_intent.succeeded", """
+				{"id":"%s","object":"payment_intent","status":"succeeded","amount_received":%d}"""
+			.formatted(intentId, cents));
 	}
 
 	private static String event(String id, String type, String object) {

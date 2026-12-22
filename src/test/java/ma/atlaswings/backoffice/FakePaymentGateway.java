@@ -18,7 +18,7 @@ public class FakePaymentGateway implements PaymentGateway {
 
 	public static final String WEBHOOK_SECRET = "whsec_fake_secret_for_tests_only";
 
-	private final StripeGateway signatures = new StripeGateway("", WEBHOOK_SECRET);
+	private final StripeGateway signatures = new StripeGateway("", WEBHOOK_SECRET, "");
 
 	public volatile boolean available = true;
 
@@ -27,6 +27,17 @@ public class FakePaymentGateway implements PaymentGateway {
 	public final List<Created> created = new CopyOnWriteArrayList<>();
 
 	public final List<String> expired = new CopyOnWriteArrayList<>();
+
+	/** A made-up public key (not a real one); null = not set on the server. */
+	public volatile String publishableKey = "pk_test_fake_for_tests_only";
+
+	public final List<CreatedIntent> intents = new CopyOnWriteArrayList<>();
+
+	public final List<String> cancelledIntents = new CopyOnWriteArrayList<>();
+
+	public record CreatedIntent(String id, String clientSecret, BigDecimal amount, String customerEmail,
+			Map<String, String> metadata) {
+	}
 
 	public record Created(String sessionId, BigDecimal amount, String successUrl, String cancelUrl, Instant expiresAt,
 			Map<String, String> metadata) {
@@ -37,6 +48,36 @@ public class FakePaymentGateway implements PaymentGateway {
 		this.fail = false;
 		this.created.clear();
 		this.expired.clear();
+		this.publishableKey = "pk_test_fake_for_tests_only";
+		this.intents.clear();
+		this.cancelledIntents.clear();
+	}
+
+	@Override
+	public String publishableKey() {
+		return this.publishableKey;
+	}
+
+	@Override
+	public String mode() {
+		return "test";
+	}
+
+	@Override
+	public Intent createIntent(BigDecimal amount, String description, String customerEmail,
+			Map<String, String> metadata) {
+		if (this.fail) {
+			throw new PaymentException("fake failure", new IllegalStateException("fake"));
+		}
+		String id = "pi_test_" + UUID.randomUUID().toString().replace("-", "");
+		String secret = id + "_secret_fake" + UUID.randomUUID().toString().replace("-", "").substring(0, 12);
+		this.intents.add(new CreatedIntent(id, secret, amount, customerEmail, Map.copyOf(metadata)));
+		return new Intent(id, secret);
+	}
+
+	@Override
+	public void cancelIntent(String intentId) {
+		this.cancelledIntents.add(intentId);
 	}
 
 	@Override

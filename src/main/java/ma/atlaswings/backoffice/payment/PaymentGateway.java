@@ -28,6 +28,23 @@ public interface PaymentGateway {
 	/** Ends an open session (best effort). */
 	void expire(String sessionId);
 
+	/** The public key for Stripe.js on the booking form (batch 14), or null when not set. */
+	String publishableKey();
+
+	/** "test" or "live" (from the keys). */
+	String mode();
+
+	/**
+	 * A PaymentIntent the booking form confirms on its own page (card, Apple Pay, Google Pay).
+	 * @param amount EUR, 2 decimals
+	 * @param metadata kept on the PaymentIntent (our ids)
+	 * @throws PaymentException the provider refused or did not answer
+	 */
+	Intent createIntent(BigDecimal amount, String description, String customerEmail, Map<String, String> metadata);
+
+	/** Cancels a PaymentIntent not paid yet (best effort). */
+	void cancelIntent(String intentId);
+
 	/**
 	 * Checks a webhook's signature. @return the payload to read
 	 * @throws PaymentException invalid signature
@@ -38,6 +55,9 @@ public interface PaymentGateway {
 	String dashboardUrl(String paymentIntent);
 
 	record Checkout(String sessionId, String url) {
+	}
+
+	record Intent(String id, String clientSecret) {
 	}
 
 	class PaymentException extends RuntimeException {

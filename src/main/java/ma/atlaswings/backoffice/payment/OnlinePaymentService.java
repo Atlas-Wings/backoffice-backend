@@ -1,5 +1,6 @@
 package ma.atlaswings.backoffice.payment;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.security.SecureRandom;
@@ -146,8 +147,65 @@ public class OnlinePaymentService {
 		return new Start(checkout.url(), amount, CURRENCY, choice, expiresAt);
 	}
 
-	/** What the form gets to open the payment page. */
-	public record Start(String checkoutUrl, BigDecimal amount, String currency, String choice, Instant expiresAt) {
+	/**
+	 * What the form gets: checkoutUrl (Stripe Checkout: the transfer form) or clientSecret + mode (the booking form's
+	 * own card fields, batch 14).
+	 */
+	public record Start(@JsonInclude(JsonInclude.Include.NON_NULL) String checkoutUrl, BigDecimal amount,
+			String currency, String choice, Instant expiresAt,
+			@JsonInclude(JsonInclude.Include.NON_NULL) String clientSecret,
+			@JsonInclude(JsonInclude.Include.NON_NULL) String mode) {
+
+		public Start(String checkoutUrl, BigDecimal amount, String currency, String choice, Instant expiresAt) {
+			this(checkoutUrl, amount, currency, choice, expiresAt, null, null);
+		}
+
+	}
+
+	/**
+	 * The booking form pays on its own page (batch 14, design/batch-14/onpage-payment-contract.md): the bookings
+	 * wait for their payment (AWAITING_PAYMENT, seats held) and one PaymentIntent is made for the deposit (or the
+	 * whole total); the form confirms it with Stripe.js. Stripe failing: the bookings are cancelled and 502
+	 * payment_unavailable.
+	 */
+	@Transactional(noRollbackFor = PublicFormException.class)
+	public Start startIntent(List<UUID> bookingIds, String reference, String choice, ProductRequest.Payment effective,
+			BigDecimal total, String customerEmail, String description, int minutes) {
+		BigDecimal amount = "full".equals(choice) ? total.setScale(2, RoundingMode.HALF_UP)
+				: PaymentRules.deposit(effective, total);
+		if (amount == null || amount.signum() <= 0) {
+			return null;
+		}
+		Instant now = this.clock.instant();
+		Instant expiresAt = now.plusSeconds(Math.max(30, minutes) * 60L)
+			.truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
+		for (UUID id : bookingIds) {
+			this.jdbc.update("UPDATE bookings SET status = 'AWAITING_PAYMENT' WHERE id = ? AND status = 'NEW'", id);
+		}
+		Map<String, String> metadata = new LinkedHashMap<>();
+		metadata.put("reference", reference);
+		metadata.put("bookingIds", String.join(",", bookingIds.stream().map(UUID::toString).toList()));
+		metadata.put("choice", choice);
+		PaymentGateway.Intent intent;
+		try {
+			intent = this.gateway.createIntent(amount, description, customerEmail, metadata);
+		}
+		catch (PaymentGateway.PaymentException ex) {
+			logger.warn("Online payment: Stripe did not create the payment for {} ({})", reference,
+					(ex.getCause() != null) ? ex.getCause().getClass().getSimpleName() : "error");
+			for (UUID id : bookingIds) {
+				cancelBooking(id, "payment_failed");
+			}
+			throw new PublicFormException(HttpStatus.BAD_GATEWAY, "payment_unavailable",
+					"Online payment is not available right now. Please try again or send a request.");
+		}
+		this.jdbc.update("""
+				INSERT INTO payment_checkouts (id, kind, stripe_session_id, url, booking_ids, amount, choice, status,
+				                               cancel_token, expires_at, created_at)
+				VALUES (?, 'intent', ?, NULL, ?, ?, ?, 'open', ?, ?, ?)""", UUID.randomUUID(), intent.id(),
+				bookingIds.toArray(new UUID[0]), amount, choice, token(), Timestamp.from(expiresAt),
+				Timestamp.from(now));
+		return new Start(null, amount, CURRENCY, choice, expiresAt, intent.clientSecret(), this.gateway.mode());
 	}
 
 	// ---------------------------------------------------------------- the client cancels, the form polls
@@ -162,7 +220,7 @@ public class OnlinePaymentService {
 			throw notFound();
 		}
 		List<Map<String, Object>> found = this.jdbc.queryForList("""
-				SELECT c.id, c.stripe_session_id, c.booking_ids FROM payment_checkouts c
+				SELECT c.id, c.kind, c.stripe_session_id, c.booking_ids FROM payment_checkouts c
 				WHERE c.cancel_token = ? AND c.status = 'open'
 				  AND EXISTS (SELECT 1 FROM bookings b WHERE b.id = ANY (c.booking_ids) AND b.reference = ?)
 				FOR UPDATE""", token.strip(), reference.strip());
@@ -174,8 +232,7 @@ public class OnlinePaymentService {
 		for (UUID id : ids(checkout.get("booking_ids"))) {
 			cancelBooking(id, "payment_cancelled");
 		}
-		String session = (String) checkout.get("stripe_session_id");
-		afterCommit(() -> this.gateway.expire(session));
+		endAtStripe((String) checkout.get("kind"), (String) checkout.get("stripe_session_id"));
 		return Map.of("reference", reference.strip(), "status", "CANCELLED");
 	}
 
@@ -226,7 +283,10 @@ public class OnlinePaymentService {
 		return switch (type) {
 			case "checkout.session.completed", "checkout.session.async_payment_succeeded" -> paid(object);
 			case "checkout.session.expired", "checkout.session.async_payment_failed" -> expired(
-					object.path("id").asString(""));
+					object.path("id").asString(""), "payment_expired");
+			case "payment_intent.succeeded" -> paidIntent(object);
+			case "payment_intent.payment_failed" -> failedIntent(object);
+			case "payment_intent.canceled" -> expired(object.path("id").asString(""), "payment_cancelled");
 			case "charge.refunded" -> refunded(object);
 			default -> "ignored";
 		};
@@ -240,16 +300,52 @@ public class OnlinePaymentService {
 		if (!"paid".equals(session.path("payment_status").asString(""))) {
 			return "not paid yet";
 		}
-		String sessionId = session.path("id").asString("");
+		String intent = session.path("payment_intent").isString() ? session.path("payment_intent").asString() : null;
+		return paid(session.path("id").asString(""), session.path("amount_total").asLong(0), intent, true);
+	}
+
+	/**
+	 * The booking form's PaymentIntent succeeded (batch 14). PaymentIntents made by a Checkout (links, transfer
+	 * form) are not in payment_checkouts under their own id: their checkout.session.completed counts, not this.
+	 */
+	private String paidIntent(JsonNode intent) {
+		if (!"succeeded".equals(intent.path("status").asString(""))) {
+			return "not paid yet";
+		}
+		String id = intent.path("id").asString("");
+		return paid(id, intent.path("amount_received").asLong(0), id, false);
+	}
+
+	/** A card was refused: the booking keeps waiting (the customer may try another card until the time is over). */
+	private String failedIntent(JsonNode intent) {
+		List<Map<String, Object>> found = this.jdbc.queryForList("""
+				SELECT booking_ids FROM payment_checkouts WHERE stripe_session_id = ? AND kind = 'intent'
+				  AND status = 'open'""", intent.path("id").asString(""));
+		if (found.isEmpty()) {
+			return "unknown payment intent";
+		}
+		String why = intent.path("last_payment_error").path("code").asString("");
+		for (UUID id : ids(found.get(0).get("booking_ids"))) {
+			this.auditLog.record(AuditAction.BOOKING_PAYMENT_CHANGED, null, TARGET, id, null,
+					Map.of("warning", "card payment failed" + (why.isEmpty() ? "" : " (" + why + ")")
+							+ ": the client may try again"));
+		}
+		return "failed";
+	}
+
+	/** Paid: a Checkout session, or the booking form's PaymentIntent (id = the PaymentIntent). cents = the amount. */
+	private String paid(String sessionId, long cents, String intent, boolean isSession) {
 		List<Map<String, Object>> found = this.jdbc.queryForList(
 				"SELECT id, booking_ids, status FROM payment_checkouts WHERE stripe_session_id = ? FOR UPDATE", sessionId);
 		if (found.isEmpty()) {
-			return "unknown session";
+			return isSession ? "unknown session" : "unknown payment intent";
 		}
 		Map<String, Object> checkout = found.get(0);
+		if ("paid".equals(checkout.get("status"))) {
+			return "already paid";
+		}
 		this.jdbc.update("UPDATE payment_checkouts SET status = 'paid' WHERE id = ?", checkout.get("id"));
-		BigDecimal left = BigDecimal.valueOf(session.path("amount_total").asLong(0)).movePointLeft(2);
-		String intent = session.path("payment_intent").isString() ? session.path("payment_intent").asString() : null;
+		BigDecimal left = BigDecimal.valueOf(cents).movePointLeft(2);
 		List<UUID> ids = new ArrayList<>();
 		List<Map<String, Object>> rows = new ArrayList<>();
 		for (UUID id : ids(checkout.get("booking_ids"))) {
@@ -268,7 +364,7 @@ public class OnlinePaymentService {
 			BigDecimal share = shares[i];
 			BigDecimal nowPaid = paid;
 			if (share.signum() > 0) {
-				recordPayment(id, "payment", share, sessionId, intent, null);
+				recordPayment(id, "payment", share, isSession ? sessionId : null, intent, null);
 				nowPaid = paid.add(share).min(total);
 				moveAmount(id, b, nowPaid);
 			}
@@ -296,7 +392,7 @@ public class OnlinePaymentService {
 	}
 
 	/** Not paid in time (or failed): the bookings still awaiting payment are cancelled, seats freed. */
-	private String expired(String sessionId) {
+	private String expired(String sessionId, String reason) {
 		List<Map<String, Object>> found = this.jdbc.queryForList("""
 				SELECT id, kind, booking_ids FROM payment_checkouts WHERE stripe_session_id = ? AND status = 'open'
 				FOR UPDATE""", sessionId);
@@ -305,9 +401,9 @@ public class OnlinePaymentService {
 		}
 		this.jdbc.update("UPDATE payment_checkouts SET status = 'expired' WHERE id = ?", found.get(0).get("id"));
 		// A staff payment link that runs out changes nothing on the booking.
-		if ("form".equals(found.get(0).get("kind"))) {
+		if (!"link".equals(found.get(0).get("kind"))) {
 			for (UUID id : ids(found.get(0).get("booking_ids"))) {
-				cancelBooking(id, "payment_expired");
+				cancelBooking(id, reason);
 			}
 		}
 		return "expired";
@@ -351,12 +447,23 @@ public class OnlinePaymentService {
 	@Scheduled(fixedDelay = 60_000, initialDelay = 60_000)
 	@Transactional
 	public void expireOverdue() {
-		List<String> sessions = this.jdbc.queryForList(
-				"SELECT stripe_session_id FROM payment_checkouts WHERE status = 'open' AND expires_at < ?", String.class,
+		List<Map<String, Object>> overdue = this.jdbc.queryForList(
+				"SELECT kind, stripe_session_id FROM payment_checkouts WHERE status = 'open' AND expires_at < ?",
 				Timestamp.from(this.clock.instant()));
-		for (String session : sessions) {
-			expired(session);
-			afterCommit(() -> this.gateway.expire(session));
+		for (Map<String, Object> row : overdue) {
+			String session = (String) row.get("stripe_session_id");
+			expired(session, "payment_expired");
+			endAtStripe((String) row.get("kind"), session);
+		}
+	}
+
+	/** After the commit: the Checkout session expired, or the PaymentIntent cancelled (best effort). */
+	private void endAtStripe(String kind, String id) {
+		if ("intent".equals(kind)) {
+			afterCommit(() -> this.gateway.cancelIntent(id));
+		}
+		else {
+			afterCommit(() -> this.gateway.expire(id));
 		}
 	}
 

@@ -106,14 +106,16 @@ class DoubleBookingIntegrationTests extends IntegrationTestBase {
 		JsonNode a = JSON.readTree(first.body());
 		JsonNode b = JSON.readTree(again.body());
 		assertThat(b.get("reference").asString()).isEqualTo(a.get("reference").asString());
-		assertThat(b.get("payment").get("checkoutUrl").asString()).isEqualTo(a.get("payment").get("checkoutUrl").asString())
-			.startsWith("https://checkout.stripe.test/");
+		assertThat(b.get("payment").get("clientSecret").asString())
+			.isEqualTo(a.get("payment").get("clientSecret").asString())
+			.isEqualTo(this.paymentGateway.intents.get(0).clientSecret());
+		assertThat(b.get("payment").get("mode").asString()).isEqualTo("test");
 		assertThat(b.get("payment").get("amount").decimalValue()).isEqualByComparingTo("40");
 		assertThat(b.get("payment").get("choice").asString()).isEqualTo("full");
 		assertThat(b.get("payment").get("currency").asString()).isEqualTo("EUR");
 		assertThat(b.get("payment").get("expiresAt").asString()).isEqualTo(a.get("payment").get("expiresAt").asString());
 		assertThat(bookings()).isEqualTo(1);
-		assertThat(this.paymentGateway.created).hasSize(1);
+		assertThat(this.paymentGateway.intents).hasSize(1);
 		// The key is kept with the booking.
 		assertThat(this.jdbc.queryForObject("""
 				SELECT b.reference FROM public_request_claims c JOIN bookings b ON b.id = c.booking_id
@@ -194,7 +196,7 @@ class DoubleBookingIntegrationTests extends IntegrationTestBase {
 				codes.add(r.statusCode());
 				JsonNode body = JSON.readTree(r.body());
 				references.add(body.get("reference").asString());
-				urls.add(body.get("payment").get("checkoutUrl").asString());
+				urls.add(body.get("payment").get("clientSecret").asString());
 			}
 			assertThat(codes).containsOnly(201, 200);
 			assertThat(codes.stream().filter((c) -> c == 201).count()).isEqualTo(1);
@@ -205,7 +207,7 @@ class DoubleBookingIntegrationTests extends IntegrationTestBase {
 			pool.shutdownNow();
 		}
 		assertThat(bookings()).isEqualTo(1);
-		assertThat(this.paymentGateway.created).hasSize(1);
+		assertThat(this.paymentGateway.intents).hasSize(1);
 	}
 
 	@Test

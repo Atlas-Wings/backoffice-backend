@@ -35,7 +35,15 @@ public final class PublicFormResponse {
 			FormSettings.Help help, List<String> messagingApps, OnlinePayment payment) {
 	}
 
-	public record OnlinePayment(boolean available, int timeToPayMinutes) {
+	public record OnlinePayment(boolean available, int timeToPayMinutes,
+			@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) String publishableKey,
+			@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) String mode) {
+
+		/** Without the card fields' key (batch 14 adds publishableKey and mode when available). */
+		public OnlinePayment(boolean available, int timeToPayMinutes) {
+			this(available, timeToPayMinutes, null, null);
+		}
+
 	}
 
 	/**
