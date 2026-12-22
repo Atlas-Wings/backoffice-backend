@@ -166,10 +166,13 @@ public class BookingService {
 
 	private final ma.atlaswings.backoffice.payment.OnlinePaymentService onlinePayments;
 
+	private final BookingEmails bookingEmails;
+
 	public BookingService(JdbcTemplate jdbc, JsonMapper json, ProductCalendarService calendar,
 			FormSettingsService formSettings, AuditLog auditLog, Clock clock,
 			@Value("${app.time-zone}") String timeZone, ma.atlaswings.backoffice.payment.PaymentGateway gateway,
-			ma.atlaswings.backoffice.payment.OnlinePaymentService onlinePayments) {
+			ma.atlaswings.backoffice.payment.OnlinePaymentService onlinePayments, BookingEmails bookingEmails) {
+		this.bookingEmails = bookingEmails;
 		this.gateway = gateway;
 		this.onlinePayments = onlinePayments;
 		this.jdbc = jdbc;
@@ -360,6 +363,12 @@ public class BookingService {
 		return details(load(id));
 	}
 
+	/** The details for the receipt emails (batch 15): like {@link #get} without marking it seen. */
+	@Transactional(readOnly = true, propagation = org.springframework.transaction.annotation.Propagation.REQUIRES_NEW)
+	public Booking forEmail(UUID id) {
+		return details(load(id));
+	}
+
 	// ---------------------------------------------------------------- create, edit, quote
 
 	/**
@@ -520,6 +529,8 @@ public class BookingService {
 			throw invalidStatus("Only a New booking can be confirmed.");
 		}
 		setStatus(id, "CONFIRMED");
+		// Batch 15: the receipt email to the customer (after the commit; none without an email).
+		this.bookingEmails.customer(id);
 		return logChange(actorId, AuditAction.BOOKING_CONFIRMED, before);
 	}
 

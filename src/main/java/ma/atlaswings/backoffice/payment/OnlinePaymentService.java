@@ -63,8 +63,11 @@ public class OnlinePaymentService {
 
 	private final SecureRandom random = new SecureRandom();
 
+	private final ma.atlaswings.backoffice.booking.BookingEmails bookingEmails;
+
 	public OnlinePaymentService(JdbcTemplate jdbc, PaymentGateway gateway, AuditLog auditLog, MailSender mail,
-			Clock clock) {
+			Clock clock, ma.atlaswings.backoffice.booking.BookingEmails bookingEmails) {
+		this.bookingEmails = bookingEmails;
 		this.jdbc = jdbc;
 		this.gateway = gateway;
 		this.auditLog = auditLog;
@@ -356,6 +359,8 @@ public class OnlinePaymentService {
 			}
 		}
 		BigDecimal[] shares = shares(rows, left);
+		boolean formBooking = false;
+		boolean cancelled = false;
 		for (int i = 0; i < ids.size(); i++) {
 			UUID id = ids.get(i);
 			Map<String, Object> b = rows.get(i);
@@ -369,6 +374,8 @@ public class OnlinePaymentService {
 				moveAmount(id, b, nowPaid);
 			}
 			String status = (String) b.get("status");
+			formBooking |= "AWAITING_PAYMENT".equals(status);
+			cancelled |= "CANCELLED".equals(status);
 			BigDecimal deposit = (BigDecimal) b.get("deposit_due");
 			// A form booking awaiting payment, or a NEW booking paid by link up to its deposit: confirmed.
 			if ("AWAITING_PAYMENT".equals(status)
@@ -385,8 +392,15 @@ public class OnlinePaymentService {
 						Map.of("warning", "paid online after the booking was cancelled: refund it in Stripe"));
 			}
 		}
-		if (!ids.isEmpty()) {
-			confirmationEmail(ids.get(0));
+		// Batch 15: the receipt to the customer (as before, on every payment), and "New booking" to the staff
+		// when a form booking got paid (not for a payment that came after the cancel: refund it).
+		if (!ids.isEmpty() && !cancelled) {
+			if (formBooking) {
+				this.bookingEmails.customerAndStaff(ids.get(0));
+			}
+			else {
+				this.bookingEmails.customer(ids.get(0));
+			}
 		}
 		return "paid";
 	}
@@ -748,49 +762,6 @@ public class OnlinePaymentService {
 			this.auditLog.record(AuditAction.BOOKING_CANCELLED, null, TARGET, id, Map.of("status", "AWAITING_PAYMENT"),
 					Map.of("status", "CANCELLED", "reason", reason));
 		}
-	}
-
-	private void confirmationEmail(UUID bookingId) {
-		List<Map<String, Object>> found = this.jdbc.queryForList("""
-				SELECT b.reference, b.customer_name, b.customer_email, b.trip_date, b.start_time, b.option_name,
-				       b.total, b.amount_paid, p.name AS product
-				FROM bookings b JOIN products p ON p.id = b.product_id WHERE b.id = ?""", bookingId);
-		if (found.isEmpty() || found.get(0).get("customer_email") == null) {
-			return;
-		}
-		Map<String, Object> b = found.get(0);
-		String reference = (String) b.get("reference");
-		String when = b.get("trip_date") + ((b.get("start_time") != null) ? " " + b.get("start_time") : "");
-		BigDecimal left = ((BigDecimal) b.get("total")).subtract((BigDecimal) b.get("amount_paid"));
-		String text = """
-				Hello %s,
-
-				Your booking %s is confirmed: %s (%s), %s.
-				Paid online: %s EUR. Left to pay on the day: %s EUR.
-
-				Thank you,
-				Atlas Wings
-				""".formatted(b.get("customer_name"), reference, b.get("product"), b.get("option_name"), when,
-				((BigDecimal) b.get("amount_paid")).toPlainString(), left.max(BigDecimal.ZERO).toPlainString());
-		String html = """
-				<p>Hello %s,</p>
-				<p>Your booking <b>%s</b> is confirmed: %s (%s), %s.</p>
-				<p>Paid online: %s EUR. Left to pay on the day: %s EUR.</p>
-				<p>Thank you,<br>Atlas Wings</p>
-				""".formatted(HtmlUtils.htmlEscape(String.valueOf(b.get("customer_name"))), reference,
-				HtmlUtils.htmlEscape(String.valueOf(b.get("product"))),
-				HtmlUtils.htmlEscape(String.valueOf(b.get("option_name"))), when,
-				((BigDecimal) b.get("amount_paid")).toPlainString(), left.max(BigDecimal.ZERO).toPlainString());
-		MailMessage message = new MailMessage((String) b.get("customer_email"),
-				"Your Atlas Wings booking " + reference + " is confirmed", html, text);
-		afterCommit(() -> {
-			try {
-				this.mail.send(message);
-			}
-			catch (RuntimeException ex) {
-				logger.warn("Online payment: the confirmation email for {} was not sent", reference);
-			}
-		});
 	}
 
 	private static List<UUID> ids(Object array) {

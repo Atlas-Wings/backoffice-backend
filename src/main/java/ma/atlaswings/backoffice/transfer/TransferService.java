@@ -89,10 +89,14 @@ public class TransferService {
 
 	private final ma.atlaswings.backoffice.payment.OnlinePaymentService payments;
 
+	private final ma.atlaswings.backoffice.booking.BookingEmails bookingEmails;
+
 	public TransferService(JdbcTemplate jdbc, TransferSettingsService settings, TransferRouter router,
 			TransferCatalog catalog, AuditLog auditLog, JsonMapper json, Clock clock,
 			@Value("${app.time-zone}") String timeZone, FormSettingsService formSettings,
-			ma.atlaswings.backoffice.payment.OnlinePaymentService payments) {
+			ma.atlaswings.backoffice.payment.OnlinePaymentService payments,
+			ma.atlaswings.backoffice.booking.BookingEmails bookingEmails) {
+		this.bookingEmails = bookingEmails;
 		this.formSettings = formSettings;
 		this.payments = payments;
 		this.jdbc = jdbc;
@@ -311,6 +315,8 @@ public class TransferService {
 					channelId, details, contact, note, rule, deposits[1]);
 		}
 		if (choice == null) {
+			// Batch 15: "New booking" to the staff (the outbound leg; a "Pay" booking tells them when it is paid).
+			this.bookingEmails.staff(outboundId);
 			return new TransferResponse.Created(outboundReference, returnReference);
 		}
 		List<UUID> ids = (returnId != null) ? List.of(outboundId, returnId) : List.of(outboundId);

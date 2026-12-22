@@ -98,10 +98,13 @@ public class PublicFormService {
 
 	private final RequestClaims claims;
 
+	private final ma.atlaswings.backoffice.booking.BookingEmails bookingEmails;
+
 	public PublicFormService(JdbcTemplate jdbc, ProductCalendarService calendar, FormSettingsService formSettings,
 			BookingService bookings, ProductImageService images, Clock clock,
 			@Value("${app.time-zone}") String timeZone, ma.atlaswings.backoffice.payment.OnlinePaymentService payments,
-			RequestClaims claims) {
+			RequestClaims claims, ma.atlaswings.backoffice.booking.BookingEmails bookingEmails) {
+		this.bookingEmails = bookingEmails;
 		this.payments = payments;
 		this.claims = claims;
 		this.jdbc = jdbc;
@@ -503,6 +506,9 @@ public class PublicFormService {
 		FormOutcome outcome = this.bookings.createFromForm(booking, details);
 		if (outcome.reference() != null) {
 			if (choice == null) {
+				// Batch 15: "New booking" to the staff (a "Pay" booking tells them when it is paid).
+				this.bookingEmails.staff(this.jdbc.queryForObject("SELECT id FROM bookings WHERE reference = ?",
+						UUID.class, outcome.reference()));
 				return new PublicFormResponse.Created(outcome.reference());
 			}
 			Map<String, Object> saved = this.jdbc.queryForMap("SELECT id, total FROM bookings WHERE reference = ?",

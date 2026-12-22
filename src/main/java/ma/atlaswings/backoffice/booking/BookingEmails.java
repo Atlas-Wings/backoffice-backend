@@ -1,0 +1,367 @@
+package ma.atlaswings.backoffice.booking;
+
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.time.LocalTime;
+import java.time.ZoneId;
+import java.time.ZonedDateTime;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.UUID;
+
+import ma.atlaswings.backoffice.booking.BookingPricing.ExtraLine;
+import ma.atlaswings.backoffice.booking.BookingPricing.PeopleLine;
+import ma.atlaswings.backoffice.configuration.FormSettingsService;
+import ma.atlaswings.backoffice.mail.MailMessage;
+import ma.atlaswings.backoffice.mail.MailSender;
+import ma.atlaswings.backoffice.product.ProductCatalog;
+import ma.atlaswings.backoffice.product.ProductImageService;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Component;
+import org.springframework.transaction.event.TransactionPhase;
+import org.springframework.transaction.event.TransactionalEventListener;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
+/**
+ * The booking emails that look like the form's receipt (design/batch-15/receipt-emails-contract.md): "Booking
+ * confirmed" to the customer and "New booking" to every active OWNER and MANAGER. Asked with {@link #customer} /
+ * {@link #staff}; sent after the commit (a mail error is logged, never undoes the booking).
+ */
+@Component
+public class BookingEmails {
+
+	private static final Logger logger = LoggerFactory.getLogger(BookingEmails.class);
+
+	private static final JsonMapper JSON = JsonMapper.builder().build();
+
+	private static final DateTimeFormatter UNTIL = DateTimeFormatter.ofPattern("EEE d MMM, HH:mm", Locale.UK);
+
+	/** What to send, published by the booking code and handled after its commit. */
+	public record Requested(UUID bookingId, boolean customer, boolean staff) {
+	}
+
+	private final ApplicationEventPublisher events;
+
+	private final ObjectProvider<BookingService> bookings;
+
+	private final JdbcTemplate jdbc;
+
+	private final MailSender mail;
+
+	private final FormSettingsService formSettings;
+
+	private final ProductImageService images;
+
+	private final String formBaseUrl;
+
+	private final String backOfficeUrl;
+
+	private final ZoneId zone;
+
+	public BookingEmails(ApplicationEventPublisher events, ObjectProvider<BookingService> bookings, JdbcTemplate jdbc,
+			MailSender mail, FormSettingsService formSettings, ProductImageService images,
+			@Value("${app.public-form.base-url:https://book.atlaswings.ma}") String formBaseUrl,
+			@Value("${app.base-url}") String backOfficeUrl, @Value("${app.time-zone}") String timeZone) {
+		this.events = events;
+		this.bookings = bookings;
+		this.jdbc = jdbc;
+		this.mail = mail;
+		this.formSettings = formSettings;
+		this.images = images;
+		this.formBaseUrl = strip(formBaseUrl);
+		this.backOfficeUrl = strip(backOfficeUrl);
+		this.zone = ZoneId.of(timeZone);
+	}
+
+	/** "Booking confirmed" to the customer (if the booking has an email), after the commit. */
+	public void customer(UUID bookingId) {
+		this.events.publishEvent(new Requested(bookingId, true, false));
+	}
+
+	/** "New booking" to the staff, after the commit. */
+	public void staff(UUID bookingId) {
+		this.events.publishEvent(new Requested(bookingId, false, true));
+	}
+
+	/** Both. */
+	public void customerAndStaff(UUID bookingId) {
+		this.events.publishEvent(new Requested(bookingId, true, true));
+	}
+
+	@TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT, fallbackExecution = true)
+	void send(Requested request) {
+		try {
+			BookingResponse.Booking b = this.bookings.getObject().forEmail(request.bookingId());
+			if (request.customer() && b.customer() != null && b.customer().email() != null
+					&& !b.customer().email().isBlank()) {
+				ReceiptEmail.Receipt r = receipt(b, false);
+				sendOne(b.customer().email(), "Your booking " + b.reference() + " is confirmed", r);
+			}
+			if (request.staff()) {
+				ReceiptEmail.Receipt r = receipt(b, true);
+				String subject = "New booking " + b.reference() + ": " + b.product().name() + ", "
+						+ b.tripDate().format(DateTimeFormatter.ofPattern("EEE d MMM", Locale.UK));
+				for (String to : staffEmails()) {
+					sendOne(to, subject, r);
+				}
+			}
+		}
+		catch (RuntimeException ex) {
+			logger.warn("Booking emails: not sent for booking {} ({})", request.bookingId(), ex.getClass().getSimpleName());
+		}
+	}
+
+	private void sendOne(String to, String subject, ReceiptEmail.Receipt r) {
+		try {
+			this.mail.send(new MailMessage(to, subject, ReceiptEmail.html(r), ReceiptEmail.text(r)));
+		}
+		catch (RuntimeException ex) {
+			logger.warn("Booking emails: an email was not sent ({})", ex.getClass().getSimpleName());
+		}
+	}
+
+	/** Every active OWNER and MANAGER. */
+	List<String> staffEmails() {
+		return this.jdbc.queryForList("""
+				SELECT email FROM users WHERE role IN ('OWNER', 'MANAGER') AND enabled AND activated_at IS NOT NULL
+				  AND password_hash IS NOT NULL ORDER BY role DESC, email""", String.class);
+	}
+
+	// ---------------------------------------------------------------- the receipt
+
+	/** The receipt of a booking (also used to render the email previews). */
+	public ReceiptEmail.Receipt receipt(BookingResponse.Booking b, boolean forStaff) {
+		Map<String, Object> brand = (b.brand() != null) ? brand(b.brand().id()) : null;
+		String brandName = (brand != null) ? (String) brand.get("name") : "Atlas Wings";
+		String site = formSite(b.product().id());
+		String logo = (brand != null && Boolean.TRUE.equals(brand.get("has_logo")))
+				? site + "/api/public/brands/" + brand.get("public_id") + "/logo" : null;
+		UUID imageId = this.images.mainImageId(b.product().id());
+		String image = (imageId != null && brand != null) ? site + "/api/public/products/" + b.product().id()
+				+ "/image?brand=" + brand.get("public_id") + "&v=" + imageId.toString().substring(0, 8) : null;
+		Map<String, Object> product = product(b.product().id());
+		BookingResponse.Price price = b.price();
+		List<ReceiptEmail.Line> lines = lines(b);
+		BigDecimal oldTotal = oldTotal(price);
+		String help = this.formSettings.current().help().whatsappNumber();
+		String helpDigits = (help != null) ? help.replaceAll("[^0-9]", "") : null;
+		ReceiptEmail.Staff staff = !forStaff ? null
+				: new ReceiptEmail.Staff(b.customer().fullName(), b.customer().phone(), b.customer().email(),
+						"FORM".equals(b.source()) ? "Booked on the website form" : null,
+						(this.backOfficeUrl != null) ? this.backOfficeUrl + "/bookings?booking=" + b.id() : null);
+		String heading = forStaff ? "New booking " + b.reference()
+				: ("CONFIRMED".equals(b.status()) || "ASSIGNED".equals(b.status())) ? "Your booking is confirmed"
+						: "Your booking";
+		String intro = forStaff ? (paid(price) ? "Paid online on the booking form." : "A booking request from the form.")
+				: "Thank you, " + firstName(b.customer().fullName()) + ". Here is your booking.";
+		return new ReceiptEmail.Receipt(heading, intro, brandName, (brand != null) ? (String) brand.get("website_url") : null,
+				logo, b.product().name(), image, b.reference(), b.tripDate(), b.optionName(), timeText(b, product),
+				peopleText(b), pickupText(b), dropoffText(b), freeUntil(b, product), lines, price.total(), oldTotal,
+				price.amountPaid(), price.leftToPay(), (helpDigits != null && !helpDigits.isEmpty()) ? helpDigits : null,
+				staff);
+	}
+
+	private static boolean paid(BookingResponse.Price price) {
+		return price.amountPaid() != null && price.amountPaid().signum() > 0;
+	}
+
+	private static String firstName(String name) {
+		if (name == null || name.isBlank()) {
+			return "for your booking";
+		}
+		return name.strip().split("\\s+")[0];
+	}
+
+	/** Tickets ("Travelers × 4" with "€90 each"), pickup, drop-off, guide, add-ons. */
+	static List<ReceiptEmail.Line> lines(BookingResponse.Booking b) {
+		BookingResponse.Price price = b.price();
+		List<ReceiptEmail.Line> lines = new ArrayList<>();
+		for (PeopleLine p : price.people()) {
+			boolean wholeVehicle = ProductCatalog.TRAVELER.equals(p.code()) && p.label().contains("(")
+					&& !p.label().startsWith("Seats") && p.unitPrice().compareTo(p.amount()) == 0;
+			if (wholeVehicle) {
+				lines.add(new ReceiptEmail.Line(p.label(), p.count() + " " + plural(p.count(), "traveler"), p.amount()));
+			}
+			else if (ProductCatalog.TRAVELER.equals(p.code()) && !p.label().contains("(")) {
+				lines.add(new ReceiptEmail.Line("Travelers × " + p.count(), ReceiptEmail.money(p.unitPrice()) + " each",
+						p.amount()));
+			}
+			else {
+				lines.add(new ReceiptEmail.Line(p.label(), p.count() + " × " + ReceiptEmail.money(p.unitPrice()),
+						p.amount()));
+			}
+		}
+		if (price.pickupPrice() != null) {
+			String where = (b.pickupZone() != null && b.pickupZone().zone() != null && b.pickupZone().placeId() != null)
+					? b.pickupZone().zone()
+					: (b.pickupZone() != null && b.pickupZone().ringKm() != null)
+							? "up to " + b.pickupZone().ringKm().stripTrailingZeros().toPlainString() + " km" : null;
+			lines.add(new ReceiptEmail.Line("Pickup", where, price.pickupPrice()));
+		}
+		if (price.dropoffPrice() != null) {
+			String where = (b.dropoffZone() != null && b.dropoffZone().ringKm() != null)
+					? "up to " + b.dropoffZone().ringKm().stripTrailingZeros().toPlainString() + " km" : null;
+			lines.add(new ReceiptEmail.Line("Drop-off", where, price.dropoffPrice()));
+		}
+		if (price.guidePrice() != null) {
+			String type = (b.guide() != null && b.guide().type() != null) ? b.guide().type() : null;
+			lines.add(new ReceiptEmail.Line("Guide", type, price.guidePrice()));
+		}
+		for (ExtraLine extra : price.extras()) {
+			if ("included".equals(extra.pricing())) {
+				continue;
+			}
+			lines.add(new ReceiptEmail.Line(extra.name(), (extra.quantity() > 1) ? "× " + extra.quantity() : null,
+					extra.amount()));
+		}
+		return lines;
+	}
+
+	/** The total at the product prices, when the day price made it lower; else null. */
+	static BigDecimal oldTotal(BookingResponse.Price price) {
+		BigDecimal off = BigDecimal.ZERO;
+		for (PeopleLine p : price.people()) {
+			BigDecimal count = (p.unitPrice().compareTo(p.amount()) == 0 && p.count() > 1) ? BigDecimal.ONE
+					: BigDecimal.valueOf(p.count());
+			off = off.add(p.basePrice().subtract(p.unitPrice()).multiply(count));
+		}
+		return (off.signum() > 0) ? price.total().add(off).setScale(2, RoundingMode.HALF_UP) : null;
+	}
+
+	/** "2 travelers", "1 adult, 2 children", "4 travelers · Van". */
+	static String peopleText(BookingResponse.Booking b) {
+		List<String> parts = new ArrayList<>();
+		for (BookingResponse.PeopleCount p : b.people()) {
+			if (p.count() > 0) {
+				parts.add(p.count() + " " + plural(p.count(), p.label().toLowerCase(Locale.ROOT)));
+			}
+		}
+		String text = String.join(", ", parts);
+		if (b.vehicleClass() != null && b.vehicleClass().name() != null) {
+			text = text + " · " + b.vehicleClass().name();
+		}
+		return text.isEmpty() ? null : text;
+	}
+
+	static String plural(int count, String word) {
+		if (count == 1) {
+			return word;
+		}
+		return switch (word) {
+			case "child" -> "children";
+			case "person" -> "people";
+			default -> word.endsWith("s") ? word : word + "s";
+		};
+	}
+
+	private static String pickupText(BookingResponse.Booking b) {
+		if (b.pickupAddress() != null && !b.pickupAddress().isBlank()) {
+			return "Pickup: " + b.pickupAddress().strip();
+		}
+		if (b.pickupZone() != null && b.pickupZone().zone() != null) {
+			return "Pickup: " + b.pickupZone().zone();
+		}
+		return null;
+	}
+
+	private static String dropoffText(BookingResponse.Booking b) {
+		if (b.dropoffZone() != null) {
+			return "Drop-off: " + ((b.dropoffZone().zone() != null) ? b.dropoffZone().zone() : "pin on the map");
+		}
+		if (b.dropoff() != null && b.dropoff().address() != null) {
+			return "Drop-off: " + b.dropoff().address();
+		}
+		return null;
+	}
+
+	/** The start time, else the option's open hours ("Open 09:00–18:00"). */
+	private static String timeText(BookingResponse.Booking b, Map<String, Object> product) {
+		if (b.startTime() != null && !b.startTime().isBlank()) {
+			return b.startTime();
+		}
+		JsonNode options = (product != null && product.get("options") != null)
+				? JSON.readTree(product.get("options").toString()) : null;
+		if (options != null) {
+			for (JsonNode option : options) {
+				if (String.valueOf(b.optionId()).equals(option.path("id").asString(""))
+						&& "open".equals(option.path("schedule").path("mode").asString(""))) {
+					List<String> windows = new ArrayList<>();
+					for (JsonNode w : option.path("schedule").path("windows")) {
+						windows.add(w.path("from").asString("") + "–" + w.path("to").asString(""));
+					}
+					return windows.isEmpty() ? null : "Open " + String.join(", ", windows);
+				}
+			}
+		}
+		return null;
+	}
+
+	/** Free cancellation until the trip start minus 24/48/72 h, in the business time zone. */
+	private String freeUntil(BookingResponse.Booking b, Map<String, Object> product) {
+		Object hours = (product != null) ? product.get("free_cancellation_hours") : null;
+		if (!(hours instanceof Number h) || b.tripDate() == null) {
+			return null;
+		}
+		LocalTime start = LocalTime.MIDNIGHT;
+		try {
+			if (b.startTime() != null && !b.startTime().isBlank()) {
+				start = LocalTime.parse(b.startTime().strip());
+			}
+		}
+		catch (RuntimeException ex) {
+			start = LocalTime.MIDNIGHT;
+		}
+		ZonedDateTime until = ZonedDateTime.of(b.tripDate(), start, this.zone).minusHours(h.longValue());
+		return until.format(UNTIL);
+	}
+
+	private Map<String, Object> brand(UUID id) {
+		List<Map<String, Object>> rows = this.jdbc.queryForList("""
+				SELECT b.public_id, b.name, b.website_url,
+				       EXISTS (SELECT 1 FROM brand_logos l WHERE l.brand_id = b.id) AS has_logo
+				FROM brands b WHERE b.id = ?""", id);
+		return rows.isEmpty() ? null : rows.get(0);
+	}
+
+	private Map<String, Object> product(UUID id) {
+		List<Map<String, Object>> rows = this.jdbc.queryForList(
+				"SELECT options::text AS options, free_cancellation_hours FROM products WHERE id = ?", id);
+		return rows.isEmpty() ? null : rows.get(0);
+	}
+
+	/** The product's booking form site (its category's form URL), else app.public-form.base-url. No trailing /. */
+	private String formSite(UUID productId) {
+		List<String> urls = this.jdbc.queryForList("""
+				WITH RECURSIVE path AS (SELECT c.id, c.parent_id, c.booking_form_key, 0 AS depth
+				                        FROM categories c JOIN products p ON p.category_id = c.id WHERE p.id = ?
+				  UNION ALL SELECT c.id, c.parent_id, c.booking_form_key, path.depth + 1
+				  FROM categories c JOIN path ON c.id = path.parent_id WHERE path.depth < 20)
+				SELECT f.url FROM path JOIN booking_forms f ON f.key = path.booking_form_key
+				WHERE f.url IS NOT NULL AND f.url LIKE 'https://%' ORDER BY path.depth LIMIT 1""", String.class,
+				productId);
+		String url = urls.isEmpty() ? this.formBaseUrl : strip(urls.get(0));
+		return (url != null) ? url : "https://book.atlaswings.ma";
+	}
+
+	private static String strip(String url) {
+		if (url == null || url.isBlank()) {
+			return null;
+		}
+		String u = url.strip();
+		while (u.endsWith("/")) {
+			u = u.substring(0, u.length() - 1);
+		}
+		return u;
+	}
+
+}
