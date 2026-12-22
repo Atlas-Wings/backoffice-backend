@@ -35,13 +35,19 @@ public final class PublicFormResponse {
 			FormSettings.Help help, List<String> messagingApps, OnlinePayment payment) {
 	}
 
+	/** @param holdMinutes batch 16: the spot hold on the last step, which is also the time to pay */
 	public record OnlinePayment(boolean available, int timeToPayMinutes,
 			@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) String publishableKey,
-			@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) String mode) {
+			@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) String mode,
+			int holdMinutes) {
 
 		/** Without the card fields' key (batch 14 adds publishableKey and mode when available). */
 		public OnlinePayment(boolean available, int timeToPayMinutes) {
-			this(available, timeToPayMinutes, null, null);
+			this(available, timeToPayMinutes, null, null, 15);
+		}
+
+		public OnlinePayment(boolean available, int timeToPayMinutes, String publishableKey, String mode) {
+			this(available, timeToPayMinutes, publishableKey, mode, 15);
 		}
 
 	}

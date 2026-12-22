@@ -434,6 +434,12 @@ public class BookingService {
 	 */
 	@Transactional
 	public FormOutcome createFromForm(BookingInput in, Map<String, Object> formDetails) {
+		// Batch 16: the same lock as the spot holds (SpotHolds.lockDay): a hold and a booking for the last spots wait
+		// for each other.
+		if (in.productId() != null && in.optionId() != null && in.tripDate() != null) {
+			this.jdbc.queryForList("SELECT pg_advisory_xact_lock(hashtextextended(?, 0))", Object.class,
+					"spots:" + in.productId() + ":" + in.optionId() + ":" + in.tripDate());
+		}
 		BookingInput request = new BookingInput(in.productId(), in.optionId(), in.tripDate(), in.startTime(),
 				in.people(), in.extras(), in.pickupAddress(), in.flight(), in.customer(), in.brandId(), in.channelId(),
 				"NEW", null, in.pickup(), in.guide(), in.vehicleClassId(), in.dropoff());
@@ -1045,7 +1051,11 @@ public class BookingService {
 				SELECT coalesce(sum(seats), 0) FROM bookings WHERE product_id = ? AND option_id = ? AND trip_date = ?
 				AND status <> 'CANCELLED' AND id <> ?""", Long.class, d.productId, option.id(), Date.valueOf(date),
 				(existing != null) ? existing.id() : new UUID(0, 0));
-		d.taken = (taken != null) ? taken.intValue() : 0;
+		// Batch 16: the ACTIVE spot holds take their seats too (not the customer's own hold, see HoldScope).
+		Long held = this.jdbc.queryForObject(ma.atlaswings.backoffice.product.HoldScope.SEATS_ONE_DAY, Long.class,
+				d.productId, option.id(), Date.valueOf(date), java.sql.Timestamp.from(this.clock.instant()),
+				ma.atlaswings.backoffice.product.HoldScope.mine());
+		d.taken = ((taken != null) ? taken.intValue() : 0) + ((held != null) ? held.intValue() : 0);
 		boolean seatsMatter = existing == null || dateChanged || !existing.optionId().equals(option.id())
 				|| d.seats > existing.seats();
 		// Unlimited (null limit, Update 3): no daily seat check.

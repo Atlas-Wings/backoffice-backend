@@ -48,10 +48,16 @@ public class PublicFormController {
 
 	private final AttemptLimiter sends;
 
+	/** Spot holds made per IP per 10 minutes (batch 16: a new hold on every change of the trip). */
+	static final int HOLDS = 60;
+
+	private final AttemptLimiter holds;
+
 	public PublicFormController(PublicFormService service, Clock clock) {
 		this.service = service;
 		this.reads = new AttemptLimiter(READS, Duration.ofMinutes(10), clock);
 		this.sends = new AttemptLimiter(SENDS, Duration.ofHours(1), clock);
+		this.holds = new AttemptLimiter(HOLDS, Duration.ofMinutes(10), clock);
 	}
 
 	@Operation(summary = "The booking form: brand, form settings and the product",
@@ -84,13 +90,56 @@ public class PublicFormController {
 
 	@Operation(summary = "Open, closed or full days of one month, with the day prices",
 			description = "month YYYY-MM (left out = this month), from this month to the last bookable one. brand "
-					+ "optional: its stops close days too. 400 invalid_month; the brand and product errors of /form.")
+					+ "optional: its stops close days too. holdToken (batch 16): the customer's own spot hold is left "
+					+ "out of the seats taken. 400 invalid_month; the brand and product errors of /form.")
 	@GetMapping("/availability")
 	public PublicFormResponse.Availability availability(@RequestParam(required = false) String product,
 			@RequestParam(required = false) String month, @RequestParam(required = false) String brand,
-			HttpServletRequest request) {
+			@RequestParam(required = false) String holdToken, HttpServletRequest request) {
 		limit(this.reads, request);
-		return this.service.availability(product, month, brand);
+		return this.service.availability(product, month, brand, holdToken);
+	}
+
+	@Operation(summary = "Hold the spots of a trip (batch 16)",
+			description = "{productId, optionId, date, time, tickets, replaceToken?} → 201 {token, expiresAt, serverNow, "
+					+ "holdMinutes, seatsLeft}. replaceToken (the previous hold) is released first. 409 not_enough "
+					+ "{seatsLeft} / full, 429 too_many_holds (2 active per visitor) or too_many_requests, 400 "
+					+ "invalid_request {reasons}, the brand and product errors of /form.")
+	@PostMapping("/holds")
+	public ResponseEntity<PublicFormService.HoldCreated> hold(@RequestParam(required = false) String brand,
+			@RequestBody(required = false) PublicFormService.HoldRequest body, HttpServletRequest request) {
+		limit(this.holds, request);
+		return ResponseEntity.status(HttpStatus.CREATED).body(this.service.hold(brand, body, visitor(request)));
+	}
+
+	@Operation(summary = "A spot hold's status", description = "{status ACTIVE | RELEASED | EXPIRED | CONVERTED, "
+			+ "expiresAt, serverNow}. 404 hold_not_found.")
+	@GetMapping("/holds/{token}")
+	public PublicFormService.HoldStatus holdStatus(@PathVariable String token, HttpServletRequest request) {
+		limit(this.reads, request);
+		return this.service.holdStatus(token);
+	}
+
+	@Operation(summary = "Release a spot hold", description = "POST, so navigator.sendBeacon works on page leave. 204, "
+			+ "also for an unknown or ended hold.")
+	@PostMapping("/holds/{token}/release")
+	public ResponseEntity<Void> releaseHold(@PathVariable String token, HttpServletRequest request) {
+		limit(this.reads, request);
+		this.service.releaseHold(token);
+		return ResponseEntity.noContent().build();
+	}
+
+	/** sha-256 of the IP and the browser: who holds what (at most 2 active holds each). */
+	static String visitor(HttpServletRequest request) {
+		String ua = request.getHeader("User-Agent");
+		String text = ClientIp.of(request).client() + "|" + ((ua != null) ? ua : "");
+		try {
+			return java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
+				.digest(text.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+		}
+		catch (java.security.NoSuchAlgorithmException ex) {
+			throw new IllegalStateException(ex);
+		}
 	}
 
 	@Operation(summary = "Send a booking request (a NEW booking)",
@@ -122,6 +171,7 @@ public class PublicFormController {
 	public void clearLimits() {
 		this.reads.clear();
 		this.sends.clear();
+		this.holds.clear();
 	}
 
 	private static void limit(AttemptLimiter limiter, HttpServletRequest request) {

@@ -169,7 +169,7 @@ public class BookingEmails {
 	}
 
 	/** Every active OWNER and MANAGER. */
-	List<String> staffEmails() {
+	public List<String> staffEmails() {
 		return this.jdbc.queryForList("""
 				SELECT email FROM users WHERE role IN ('OWNER', 'MANAGER') AND enabled AND activated_at IS NOT NULL
 				  AND password_hash IS NOT NULL ORDER BY role DESC, email""", String.class);

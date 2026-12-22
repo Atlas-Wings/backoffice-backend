@@ -58,7 +58,8 @@ public class FormSettingsService {
 	public static final FormSettings DEFAULTS = new FormSettings(CURRENT_VERSION,
 			new FormSettings.Dates(24, 6, "08:00", "20:00", 15), new FormSettings.Tickets(15, true),
 			new FormSettings.Contact(List.of("en", "fr", "ar", "es"), true), new FormSettings.Help(null),
-			new FormSettings.PaymentSettings(false, ma.atlaswings.backoffice.product.PaymentRules.NONE, 30));
+			new FormSettings.PaymentSettings(false, ma.atlaswings.backoffice.product.PaymentRules.NONE, 30,
+					FormSettings.PaymentSettings.HOLD_DEFAULT));
 
 	private final JdbcTemplate jdbc;
 
@@ -153,9 +154,13 @@ public class FormSettingsService {
 				reasons.add("payment: required object");
 			}
 			else {
-				keys(paymentNode, "payment.", Set.of("onlineEnabled", "defaultRule", "timeToPayMinutes"), reasons);
+				keys(paymentNode, "payment.", Set.of("onlineEnabled", "defaultRule", "timeToPayMinutes", "holdMinutes"),
+						reasons);
 				boolean enabled = bool(paymentNode, "payment.onlineEnabled", reasons);
 				int minutes = integer(paymentNode, "payment.timeToPayMinutes", 30, 1440, reasons);
+				// Batch 16: the booking form's spot hold (= its time to pay); left out = kept.
+				int hold = paymentNode.has("holdMinutes")
+						? integer(paymentNode, "payment.holdMinutes", 5, 60, reasons) : payment.holdMinutes();
 				ma.atlaswings.backoffice.product.ProductRequest.Payment rule = null;
 				JsonNode ruleNode = paymentNode.get("defaultRule");
 				if (ruleNode == null || !ruleNode.isObject()) {
@@ -166,7 +171,7 @@ public class FormSettingsService {
 							this.json.treeToValue(ruleNode, ma.atlaswings.backoffice.product.ProductRequest.Payment.class),
 							"payment.defaultRule", false, reasons);
 				}
-				payment = new FormSettings.PaymentSettings(enabled, rule, minutes);
+				payment = new FormSettings.PaymentSettings(enabled, rule, minutes, hold);
 			}
 		}
 
@@ -259,7 +264,7 @@ public class FormSettingsService {
 					"payment.defaultRule", false, new ArrayList<>());
 		}
 		return new FormSettings.PaymentSettings(node.path("onlineEnabled").asBoolean(false), rule,
-				node.path("timeToPayMinutes").asInt(d.timeToPayMinutes()));
+				node.path("timeToPayMinutes").asInt(d.timeToPayMinutes()), node.path("holdMinutes").asInt(d.holdMinutes()));
 	}
 
 	// ---- parsing helpers ----
@@ -369,10 +374,19 @@ public class FormSettingsService {
 		 * Online payment (batch 11).
 		 * @param onlineEnabled the owner's switch (Stripe must also be set on the server)
 		 * @param defaultRule the rule of products set to "default" (none, fixed or percent)
-		 * @param timeToPayMinutes 30..1440: an unpaid booking is cancelled after it
+		 * @param timeToPayMinutes 30..1440: an unpaid booking is cancelled after it (batch 16: the transfer form only)
+		 * @param holdMinutes 5..60, default 15 (batch 16): the booking form's spot hold, which is also its time to pay
 		 */
 		public record PaymentSettings(boolean onlineEnabled, ma.atlaswings.backoffice.product.ProductRequest.Payment defaultRule,
-				int timeToPayMinutes) {
+				int timeToPayMinutes, int holdMinutes) {
+
+			public static final int HOLD_DEFAULT = 15;
+
+			public PaymentSettings(boolean onlineEnabled, ma.atlaswings.backoffice.product.ProductRequest.Payment defaultRule,
+					int timeToPayMinutes) {
+				this(onlineEnabled, defaultRule, timeToPayMinutes, HOLD_DEFAULT);
+			}
+
 		}
 
 		/**

@@ -189,6 +189,14 @@ public class CalendarService {
 			taken.put(key(rs.getObject("option_id", UUID.class), rs.getDate("trip_date").toLocalDate()),
 					rs.getInt("s"));
 		}, Date.valueOf(from), Date.valueOf(to));
+		// Batch 16: the customers' ACTIVE spot holds take seats too.
+		this.jdbc.query("""
+				SELECT option_id, trip_date, sum(seats) AS s FROM booking_holds
+				WHERE trip_date BETWEEN ? AND ? AND status = 'ACTIVE' AND expires_at > now() GROUP BY option_id, trip_date""",
+				(rs) -> {
+					taken.merge(key(rs.getObject("option_id", UUID.class), rs.getDate("trip_date").toLocalDate()),
+							rs.getInt("s"), Integer::sum);
+				}, Date.valueOf(from), Date.valueOf(to));
 
 		// The rules, and the scope the filters stand for.
 		List<CalendarRules.Rule> all = this.rules.load(from, to);

@@ -35,6 +35,11 @@ public class FakePaymentGateway implements PaymentGateway {
 
 	public final List<String> cancelledIntents = new CopyOnWriteArrayList<>();
 
+	/** Batch 16: what intentStatus answers per PaymentIntent (left out: requires_payment_method). */
+	public final java.util.Map<String, String> intentStatuses = new java.util.concurrent.ConcurrentHashMap<>();
+
+	public final List<String> refunds = new CopyOnWriteArrayList<>();
+
 	public record CreatedIntent(String id, String clientSecret, BigDecimal amount, String customerEmail,
 			Map<String, String> metadata) {
 	}
@@ -51,6 +56,8 @@ public class FakePaymentGateway implements PaymentGateway {
 		this.publishableKey = "pk_test_fake_for_tests_only";
 		this.intents.clear();
 		this.cancelledIntents.clear();
+		this.intentStatuses.clear();
+		this.refunds.clear();
 	}
 
 	@Override
@@ -73,6 +80,17 @@ public class FakePaymentGateway implements PaymentGateway {
 		String secret = id + "_secret_fake" + UUID.randomUUID().toString().replace("-", "").substring(0, 12);
 		this.intents.add(new CreatedIntent(id, secret, amount, customerEmail, Map.copyOf(metadata)));
 		return new Intent(id, secret);
+	}
+
+	@Override
+	public String intentStatus(String intentId) {
+		return this.intentStatuses.getOrDefault(intentId, "requires_payment_method");
+	}
+
+	@Override
+	public boolean refund(String intentId) {
+		this.refunds.add(intentId);
+		return true;
 	}
 
 	@Override

@@ -45,6 +45,15 @@ public interface PaymentGateway {
 	/** Cancels a PaymentIntent not paid yet (best effort). */
 	void cancelIntent(String intentId);
 
+	/** Batch 16: the PaymentIntent's status at Stripe (processing, requires_action, succeeded, …); null = unknown. */
+	String intentStatus(String intentId);
+
+	/**
+	 * Batch 16: refunds a PaymentIntent in full (paid after its booking could not be kept).
+	 * @return false when Stripe refused or did not answer (staff must refund it in Stripe)
+	 */
+	boolean refund(String intentId);
+
 	/**
 	 * Checks a webhook's signature. @return the payload to read
 	 * @throws PaymentException invalid signature

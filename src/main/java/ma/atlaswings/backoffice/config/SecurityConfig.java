@@ -90,12 +90,12 @@ public class SecurityConfig {
 						"/api/public/availability", "/api/public/products/*/image", "/api/public/favicon",
 						"/api/public/workspace", "/api/public/legal", "/api/public/legal/*",
 						"/api/public/vehicle-classes/*/images/*", "/api/public/transfer/settings",
-						"/api/public/payments/status", "/api/public/keys")
+						"/api/public/payments/status", "/api/public/keys", "/api/public/holds/*")
 				.permitAll()
 				// The public transfer form (TransferPublicController: limited per IP).
 				.requestMatchers(HttpMethod.POST, "/api/public/requests", "/api/public/transfer/quote",
 						"/api/public/transfer/requests", "/api/public/payments/cancel",
-						"/api/public/payments/stripe/webhook")
+						"/api/public/payments/stripe/webhook", "/api/public/holds", "/api/public/holds/*/release")
 				.permitAll();
 			if (openApiDocs) {
 				requests.requestMatchers(HttpMethod.GET, API_DOCS_PATHS).permitAll();

@@ -103,6 +103,28 @@ public class StripeGateway implements PaymentGateway {
 	}
 
 	@Override
+	public String intentStatus(String intentId) {
+		try {
+			return PaymentIntent.retrieve(intentId, options()).getStatus();
+		}
+		catch (StripeException ex) {
+			return null;
+		}
+	}
+
+	@Override
+	public boolean refund(String intentId) {
+		try {
+			com.stripe.model.Refund.create(com.stripe.param.RefundCreateParams.builder().setPaymentIntent(intentId).build(),
+					options());
+			return true;
+		}
+		catch (StripeException ex) {
+			return false;
+		}
+	}
+
+	@Override
 	public void cancelIntent(String intentId) {
 		try {
 			PaymentIntent.retrieve(intentId, options()).cancel(options());

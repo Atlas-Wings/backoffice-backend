@@ -100,10 +100,17 @@ public class PublicFormService {
 
 	private final ma.atlaswings.backoffice.booking.BookingEmails bookingEmails;
 
+	private final SpotHolds holds;
+
+	private final org.springframework.transaction.support.TransactionTemplate transactions;
+
 	public PublicFormService(JdbcTemplate jdbc, ProductCalendarService calendar, FormSettingsService formSettings,
 			BookingService bookings, ProductImageService images, Clock clock,
 			@Value("${app.time-zone}") String timeZone, ma.atlaswings.backoffice.payment.OnlinePaymentService payments,
-			RequestClaims claims, ma.atlaswings.backoffice.booking.BookingEmails bookingEmails) {
+			RequestClaims claims, ma.atlaswings.backoffice.booking.BookingEmails bookingEmails, SpotHolds holds,
+			org.springframework.transaction.PlatformTransactionManager transactions) {
+		this.holds = holds;
+		this.transactions = new org.springframework.transaction.support.TransactionTemplate(transactions);
 		this.bookingEmails = bookingEmails;
 		this.payments = payments;
 		this.claims = claims;
@@ -122,7 +129,8 @@ public class PublicFormService {
 	private PublicFormResponse.OnlinePayment onlinePayment(FormSettings settings) {
 		boolean available = this.formSettings.bookingFormPaymentAvailable(settings);
 		return new PublicFormResponse.OnlinePayment(available, settings.payment().timeToPayMinutes(),
-				available ? this.formSettings.publishableKey() : null, available ? this.formSettings.paymentMode() : null);
+				available ? this.formSettings.publishableKey() : null, available ? this.formSettings.paymentMode() : null,
+				settings.payment().holdMinutes());
 	}
 
 	/**
@@ -177,6 +185,12 @@ public class PublicFormService {
 	 * @throws PublicFormException 400 invalid_month, and the brand and product errors of {@link #form}
 	 */
 	@Transactional(readOnly = true)
+	/** Batch 16: the same, with the caller's own spot hold left out of the seat counts. */
+	public Availability availability(String productParam, String month, String brandParam, String holdToken) {
+		return ma.atlaswings.backoffice.product.HoldScope.excluding(holdToken,
+				() -> availability(productParam, month, brandParam));
+	}
+
 	public Availability availability(String productParam, String month, String brandParam) {
 		BrandRow brand = (blank(brandParam)) ? null : brand(brandParam);
 		Found found = product(productParam, brand);
@@ -308,7 +322,7 @@ public class PublicFormService {
 		}
 		PublicFormResponse.Created answer = null;
 		try {
-			answer = book(in);
+			answer = ma.atlaswings.backoffice.product.HoldScope.excluding(in.holdToken(), () -> book(in));
 			this.claims.done(claim, answer);
 			return new Sent(answer, false);
 		}
@@ -319,24 +333,117 @@ public class PublicFormService {
 		}
 	}
 
-	private PublicFormResponse.Created book(PublicRequest in) {
-		BrandRow brand = brand(in.brandId());
-		Found found = product(in.productRef(), brand);
+	// ---------------------------------------------------------------- spot holds (batch 16)
+
+	/**
+	 * The time to pay after the Pay click at least. Owner (2026-12-22): none, the pay deadline is the hold's end
+	 * (a card declined at the end: "Hold again"); a PaymentIntent still processing gets 5 more minutes (the job).
+	 */
+	static final java.time.Duration PAY_FLOOR = java.time.Duration.ZERO;
+
+	private static java.time.Instant max(java.time.Instant a, java.time.Instant b) {
+		return a.isAfter(b) ? a : b;
+	}
+
+	/** What POST /holds asks. */
+	public record HoldRequest(String productId, String optionId, String date, String time,
+			Map<String, Object> tickets, String replaceToken) {
+	}
+
+	/** 201: the new hold; seatsLeft after it (null = no daily limit). */
+	public record HoldCreated(String token, java.time.Instant expiresAt, java.time.Instant serverNow, int holdMinutes,
+			Integer seatsLeft) {
+	}
+
+	/** GET /holds/{token}. */
+	public record HoldStatus(String status, java.time.Instant expiresAt, java.time.Instant serverNow) {
+	}
+
+	/**
+	 * Holds the spots of a trip for holdMinutes (design/batch-16/spot-hold-contract.md). replaceToken (the
+	 * customer's previous hold) is released in the same transaction, so its seats count for this one.
+	 * @param visitor sha-256 of the IP and the browser
+	 * @throws PublicFormException 400 invalid_request {reasons}, 409 not_enough {seatsLeft} / full, 429
+	 * too_many_holds, and the brand and product errors of /form
+	 */
+	public HoldCreated hold(String brandParam, HoldRequest in, String visitor) {
+		if (in == null) {
+			throw PublicFormException.invalid(Map.of("body", "required"));
+		}
+		BrandRow brand = brand(brandParam);
+		Found found = product(in.productId(), brand);
 		ProductRequest product = found.product();
 		FormSettings settings = this.formSettings.current();
 		Map<String, String> reasons = new LinkedHashMap<>();
-
-		// Option, date and time.
 		Option option = option(product, in.optionId(), reasons);
+		When when = when(option, in.date(), in.time(), settings, reasons);
+		Map<String, Integer> people = new LinkedHashMap<>();
+		int counted = tickets(product, option, in.tickets(), settings, people, reasons);
+		if (!reasons.isEmpty()) {
+			throw PublicFormException.invalid(reasons);
+		}
+		java.time.Instant now = this.clock.instant();
+		java.time.Instant expiresAt = now.plusSeconds(settings.payment().holdMinutes() * 60L)
+			.truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
+		return this.transactions.execute((tx) -> {
+			this.holds.lockDay(found.id(), option.id(), when.date());
+			if (!blank(in.replaceToken())) {
+				this.holds.release(in.replaceToken());
+			}
+			if (this.holds.activeFor(visitor) >= SpotHolds.MAX_PER_VISITOR) {
+				throw new PublicFormException(HttpStatus.TOO_MANY_REQUESTS, "too_many_holds",
+						"You are already holding spots. Finish or release them first.");
+			}
+			FormDay day = this.calendar.formDays(found.id(), product, option, brand.id(), when.date(), when.date())
+				.get(0);
+			if (!day.open()) {
+				throw PublicFormException.invalid(Map.of("date", "closed"));
+			}
+			Integer left = day.seatsLeft();
+			if (left != null && left < counted) {
+				throw (left == 0) ? new PublicFormException(HttpStatus.CONFLICT, "full", "This time is full")
+						.with("seatsLeft", 0)
+						: new PublicFormException(HttpStatus.CONFLICT, "not_enough", "Only " + left + " spots left")
+							.with("seatsLeft", left);
+			}
+			String token = this.holds.create(brand.id(), found.id(), option.id(), when.date(), when.time(), people,
+					counted, visitor, expiresAt);
+			return new HoldCreated(token, expiresAt, now, settings.payment().holdMinutes(),
+					(left != null) ? left - counted : null);
+		});
+	}
+
+	/** @throws PublicFormException 404 hold_not_found */
+	public HoldStatus holdStatus(String token) {
+		SpotHolds.Hold hold = this.holds.find(token);
+		if (hold == null) {
+			throw new PublicFormException(HttpStatus.NOT_FOUND, "hold_not_found", "No such hold");
+		}
+		java.time.Instant now = this.clock.instant();
+		return new HoldStatus(hold.statusAt(now), hold.expiresAt(), now);
+	}
+
+	/** The customer leaves or changes their choice: the spots are free at once (unknown token: nothing). */
+	public void releaseHold(String token) {
+		this.holds.release(token);
+	}
+
+	/** A checked date and start time (null = open hours or an error in reasons). */
+	private record When(LocalDate date, String time) {
+	}
+
+	/** The date and the start time of a request or a hold: reasons date / time as the booking form shows them. */
+	private When when(Option option, String dateText, String timeText, FormSettings settings,
+			Map<String, String> reasons) {
 		ZonedDateTime now = ZonedDateTime.now(this.clock.withZone(this.zone));
 		LocalDate today = now.toLocalDate();
 		LocalDate date = null;
-		if (blank(in.date())) {
+		if (blank(dateText)) {
 			reasons.put("date", "required");
 		}
 		else {
 			try {
-				date = DATE.matcher(in.date().strip()).matches() ? LocalDate.parse(in.date().strip()) : null;
+				date = DATE.matcher(dateText.strip()).matches() ? LocalDate.parse(dateText.strip()) : null;
 			}
 			catch (DateTimeParseException ex) {
 				date = null;
@@ -351,7 +458,7 @@ public class PublicFormService {
 				reasons.put("date", "too_far");
 			}
 		}
-		String time = blank(in.time()) ? null : in.time().strip();
+		String time = blank(timeText) ? null : timeText.strip();
 		boolean open = OptionDefaults.open(option);
 		if (open) {
 			// Open hours (batch 6): no start time; the notice counts to the end of the last window.
@@ -379,11 +486,42 @@ public class PublicFormService {
 					.isBefore(now.plusHours(settings.dates().minNoticeHours()))) {
 			reasons.put("date", "too_soon");
 		}
+		return new When(date, time);
+	}
+
+	private PublicFormResponse.Created book(PublicRequest in) {
+		BrandRow brand = brand(in.brandId());
+		Found found = product(in.productRef(), brand);
+		ProductRequest product = found.product();
+		FormSettings settings = this.formSettings.current();
+		Map<String, String> reasons = new LinkedHashMap<>();
+
+		// Option, date and time.
+		Option option = option(product, in.optionId(), reasons);
+		When when = when(option, in.date(), in.time(), settings, reasons);
+		LocalDate date = when.date();
+		String time = when.time();
 
 		// Tickets.
 		Map<String, Integer> people = new LinkedHashMap<>();
 		int counted = tickets(product, option, in.tickets(), settings, people, reasons);
 		UUID vehicleClassId = vehicle(product, option, in.vehicleClassId(), people, reasons);
+
+		// Batch 16: the spot hold must still be ACTIVE and be for this trip (its spots are the customer's).
+		SpotHolds.Hold hold = null;
+		if (!blank(in.holdToken())) {
+			hold = this.holds.find(in.holdToken());
+			if (hold == null || !hold.activeAt(this.clock.instant())) {
+				throw new PublicFormException(HttpStatus.CONFLICT, "hold_expired",
+						"Your time to book ran out. Hold your spot again.");
+			}
+			if (reasons.isEmpty() && (!hold.productId().equals(found.id()) || option == null
+					|| !hold.optionId().equals(option.id()) || !hold.date().equals(date)
+					|| !java.util.Objects.equals(hold.time(), time) || !hold.tickets().equals(people))) {
+				throw new PublicFormException(HttpStatus.CONFLICT, "hold_mismatch",
+						"Your choices changed after the spot was held. Hold your spot again.");
+			}
+		}
 
 		// Contact.
 		String fullName = blank(in.fullName()) ? null : in.fullName().strip().replaceAll("\\s+", " ");
@@ -504,6 +642,10 @@ public class PublicFormService {
 				null, new BookingInput.Customer(fullName, phone, email), brand.id(), channel(tracking), "NEW", null,
 				pickupPoint, Boolean.TRUE.equals(in.guide()), vehicleClassId, dropoffPoint);
 		FormOutcome outcome = this.bookings.createFromForm(booking, details);
+		if (outcome.reference() != null && hold != null) {
+			this.holds.convert(hold.token(), this.jdbc.queryForObject("SELECT id FROM bookings WHERE reference = ?",
+					UUID.class, outcome.reference()));
+		}
 		if (outcome.reference() != null) {
 			if (choice == null) {
 				// Batch 15: "New booking" to the staff (a "Pay" booking tells them when it is paid).
@@ -514,10 +656,13 @@ public class PublicFormService {
 			Map<String, Object> saved = this.jdbc.queryForMap("SELECT id, total FROM bookings WHERE reference = ?",
 					outcome.reference());
 			// Batch 14: paid on the form's own page (a PaymentIntent the form confirms), no Checkout redirect.
+			// Batch 16: the time to pay is the hold's (no new clock; PAY_FLOOR is 0); without a hold (an older form),
+			// the hold time from now.
+			java.time.Instant deadline = (hold != null) ? max(hold.expiresAt(), this.clock.instant().plus(PAY_FLOOR))
+					: this.clock.instant().plusSeconds(settings.payment().holdMinutes() * 60L);
 			ma.atlaswings.backoffice.payment.OnlinePaymentService.Start start = this.payments.startIntent(
 					List.of((UUID) saved.get("id")), outcome.reference(), choice, rule, (java.math.BigDecimal) saved.get("total"),
-					email, product.name() + " - " + option.name() + " (" + outcome.reference() + ")",
-					settings.payment().timeToPayMinutes());
+					email, product.name() + " - " + option.name() + " (" + outcome.reference() + ")", deadline);
 			return new PublicFormResponse.Created(outcome.reference(), start);
 		}
 		throw rejected(outcome);

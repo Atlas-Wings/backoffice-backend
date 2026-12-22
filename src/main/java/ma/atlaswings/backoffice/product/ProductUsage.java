@@ -23,7 +23,10 @@ public class ProductUsage {
 
 	private final String zone;
 
-	public ProductUsage(JdbcTemplate jdbc, @Value("${app.time-zone}") String timeZone) {
+	private final java.time.Clock clock;
+
+	public ProductUsage(JdbcTemplate jdbc, @Value("${app.time-zone}") String timeZone, java.time.Clock clock) {
+		this.clock = clock;
 		this.jdbc = jdbc;
 		this.zone = ZoneId.of(timeZone).getId();
 	}
@@ -62,6 +65,17 @@ public class ProductUsage {
 				GROUP BY trip_date""", (rs) -> {
 			taken.put(rs.getDate("trip_date").toLocalDate(), new Taken(rs.getInt("n"), rs.getInt("s")));
 		}, productId, optionId, Date.valueOf(from), Date.valueOf(to));
+		// Batch 16: the ACTIVE spot holds take their seats too (not the caller's own, see HoldScope).
+		this.jdbc.query("""
+				SELECT trip_date, sum(seats) AS s FROM booking_holds
+				WHERE product_id = ? AND option_id = ? AND trip_date BETWEEN ? AND ? AND status = 'ACTIVE'
+				  AND expires_at > ? AND token <> ?
+				GROUP BY trip_date""", (rs) -> {
+			LocalDate day = rs.getDate("trip_date").toLocalDate();
+			Taken t = taken.getOrDefault(day, new Taken(0, 0));
+			taken.put(day, new Taken(t.reservations(), t.seats() + rs.getInt("s")));
+		}, productId, optionId, Date.valueOf(from), Date.valueOf(to),
+				java.sql.Timestamp.from(this.clock.instant()), HoldScope.mine());
 		return taken;
 	}
 

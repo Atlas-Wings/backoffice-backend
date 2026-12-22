@@ -19,12 +19,24 @@ import java.util.Map;
  * @param guide true = add the option's guide (only when it is not included; its price per booking)
  * @param website the honeypot: people never fill it
  * @param startedAt ISO 8601: when the form was ready
+ * @param holdToken batch 16: the spot hold of the last step (POST /api/public/holds); its spots are the customer's
  */
 public record PublicRequest(String productRef, String productName, String brandId, Map<String, Object> channel,
 		String optionId, String date, String time, Map<String, Object> tickets, List<Extra> extras,
 		String pickupAddress, String fullName, Phone phone, String email, Messaging messaging, String language,
 		Map<String, Object> browser, String website, String startedAt, Pickup pickup, Boolean guide,
-		String vehicleClassId, String payment, Pickup dropoff) {
+		String vehicleClassId, String payment, Pickup dropoff, String holdToken) {
+
+	/** Without a spot hold (batch 16). */
+	public PublicRequest(String productRef, String productName, String brandId, Map<String, Object> channel,
+			String optionId, String date, String time, Map<String, Object> tickets, List<Extra> extras,
+			String pickupAddress, String fullName, Phone phone, String email, Messaging messaging, String language,
+			Map<String, Object> browser, String website, String startedAt, Pickup pickup, Boolean guide,
+			String vehicleClassId, String payment, Pickup dropoff) {
+		this(productRef, productName, brandId, channel, optionId, date, time, tickets, extras, pickupAddress, fullName,
+				phone, email, messaging, language, browser, website, startedAt, pickup, guide, vehicleClassId, payment,
+				dropoff, null);
+	}
 
 	/** Without a drop-off point (batch 13: {lat, lng, address?} for an option with drop-off mode radius). */
 	public PublicRequest(String productRef, String productName, String brandId, Map<String, Object> channel,

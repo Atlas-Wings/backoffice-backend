@@ -228,12 +228,12 @@ class OnlinePaymentIntegrationTests extends IntegrationTestBase {
 		// All seats are free again.
 		assertThat(this.jdbc.queryForObject("SELECT coalesce(sum(seats), 0) FROM bookings WHERE status <> 'CANCELLED'",
 				Integer.class)).isZero();
-		// Paid anyway just after (the cancel came too late): it stays cancelled, with a "refund it" warning.
+		// Paid anyway just after (the cancel came too late), the seats still free: confirmed again (batch 16).
 		assertThat(webhook(succeeded("evt_late", secondIntent, 1000)).statusCode()).isEqualTo(200);
-		assertThat(status(second)).isEqualTo("CANCELLED");
-		assertThat(this.jdbc.queryForObject("""
-				SELECT count(*) FROM audit_log WHERE new_value::text LIKE '%refund it in Stripe%'
-				  AND target_id = (SELECT id::text FROM bookings WHERE reference = ?)""", Integer.class, second)).isEqualTo(1);
+		assertThat(status(second)).isEqualTo("CONFIRMED");
+		assertThat(this.jdbc.queryForObject("SELECT cancel_reason FROM bookings WHERE reference = ?", String.class, second))
+			.isNull();
+		assertThat(this.paymentGateway.refunds).isEmpty();
 	}
 
 	@Test

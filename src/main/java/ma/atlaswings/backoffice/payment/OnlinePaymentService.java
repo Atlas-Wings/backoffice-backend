@@ -65,8 +65,12 @@ public class OnlinePaymentService {
 
 	private final ma.atlaswings.backoffice.booking.BookingEmails bookingEmails;
 
+	private final org.springframework.beans.factory.ObjectProvider<ma.atlaswings.backoffice.product.ProductCalendarService> calendar;
+
 	public OnlinePaymentService(JdbcTemplate jdbc, PaymentGateway gateway, AuditLog auditLog, MailSender mail,
-			Clock clock, ma.atlaswings.backoffice.booking.BookingEmails bookingEmails) {
+			Clock clock, ma.atlaswings.backoffice.booking.BookingEmails bookingEmails,
+			org.springframework.beans.factory.ObjectProvider<ma.atlaswings.backoffice.product.ProductCalendarService> calendar) {
+		this.calendar = calendar;
 		this.bookingEmails = bookingEmails;
 		this.jdbc = jdbc;
 		this.gateway = gateway;
@@ -173,15 +177,14 @@ public class OnlinePaymentService {
 	 */
 	@Transactional(noRollbackFor = PublicFormException.class)
 	public Start startIntent(List<UUID> bookingIds, String reference, String choice, ProductRequest.Payment effective,
-			BigDecimal total, String customerEmail, String description, int minutes) {
+			BigDecimal total, String customerEmail, String description, Instant deadline) {
 		BigDecimal amount = "full".equals(choice) ? total.setScale(2, RoundingMode.HALF_UP)
 				: PaymentRules.deposit(effective, total);
 		if (amount == null || amount.signum() <= 0) {
 			return null;
 		}
 		Instant now = this.clock.instant();
-		Instant expiresAt = now.plusSeconds(Math.max(30, minutes) * 60L)
-			.truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
+		Instant expiresAt = deadline.truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
 		for (UUID id : bookingIds) {
 			this.jdbc.update("UPDATE bookings SET status = 'AWAITING_PAYMENT' WHERE id = ? AND status = 'NEW'", id);
 		}
@@ -361,6 +364,7 @@ public class OnlinePaymentService {
 		BigDecimal[] shares = shares(rows, left);
 		boolean formBooking = false;
 		boolean cancelled = false;
+		boolean revived = false;
 		for (int i = 0; i < ids.size(); i++) {
 			UUID id = ids.get(i);
 			Map<String, Object> b = rows.get(i);
@@ -375,7 +379,6 @@ public class OnlinePaymentService {
 			}
 			String status = (String) b.get("status");
 			formBooking |= "AWAITING_PAYMENT".equals(status);
-			cancelled |= "CANCELLED".equals(status);
 			BigDecimal deposit = (BigDecimal) b.get("deposit_due");
 			// A form booking awaiting payment, or a NEW booking paid by link up to its deposit: confirmed.
 			if ("AWAITING_PAYMENT".equals(status)
@@ -385,7 +388,18 @@ public class OnlinePaymentService {
 				this.auditLog.record(AuditAction.BOOKING_CONFIRMED, null, TARGET, id, Map.of("status", status),
 						Map.of("status", "CONFIRMED", "reason", "paid online"));
 			}
+			else if ("CANCELLED".equals(status) && !isSession && intent != null
+					&& LATE_REASONS.contains(String.valueOf(b.get("cancel_reason")))) {
+				// Batch 16: paid just after the time to pay ran out (the cancel came too late).
+				if (lateSuccess(id, b, intent)) {
+					revived = true;
+				}
+				else {
+					cancelled = true;
+				}
+			}
 			else if ("CANCELLED".equals(status)) {
+				cancelled = true;
 				logger.warn("Online payment: booking {} was paid after it was cancelled (refund it in Stripe)",
 						b.get("reference"));
 				this.auditLog.record(AuditAction.BOOKING_PAYMENT_CHANGED, null, TARGET, id, null,
@@ -395,7 +409,7 @@ public class OnlinePaymentService {
 		// Batch 15: the receipt to the customer (as before, on every payment), and "New booking" to the staff
 		// when a form booking got paid (not for a payment that came after the cancel: refund it).
 		if (!ids.isEmpty() && !cancelled) {
-			if (formBooking) {
+			if (formBooking || revived) {
 				this.bookingEmails.customerAndStaff(ids.get(0));
 			}
 			else {
@@ -457,17 +471,108 @@ public class OnlinePaymentService {
 		return "refunded";
 	}
 
-	/** Every minute: open sessions past their time to pay = expired (if the webhook is late). */
-	@Scheduled(fixedDelay = 60_000, initialDelay = 60_000)
+	/** Batch 16: a PaymentIntent still being paid at the deadline (3-D Secure open, processing) gets this long more. */
+	static final java.time.Duration GRACE = java.time.Duration.ofMinutes(5);
+
+	/** The Stripe statuses that wait for the grace (a "succeeded" one: its webhook is on the way). */
+	private static final java.util.Set<String> STILL_PAYING = java.util.Set.of("processing", "requires_action",
+			"succeeded");
+
+	/** Why a booking was cancelled for its time to pay (a late payment may bring it back, batch 16). */
+	private static final java.util.Set<String> LATE_REASONS = java.util.Set.of("payment_expired", "payment_cancelled");
+
+	/**
+	 * Every 30 s (batch 16; was 1 min): open sessions and PaymentIntents past their time to pay = expired, the
+	 * bookings cancelled, the PaymentIntent cancelled at Stripe (the card can't be charged any more). A
+	 * PaymentIntent still processing or in 3-D Secure waits up to GRACE more.
+	 */
+	@Scheduled(fixedDelay = 30_000, initialDelay = 30_000)
 	@Transactional
 	public void expireOverdue() {
+		Instant now = this.clock.instant();
 		List<Map<String, Object>> overdue = this.jdbc.queryForList(
-				"SELECT kind, stripe_session_id FROM payment_checkouts WHERE status = 'open' AND expires_at < ?",
-				Timestamp.from(this.clock.instant()));
+				"SELECT kind, stripe_session_id, expires_at FROM payment_checkouts WHERE status = 'open' AND expires_at < ?",
+				Timestamp.from(now));
 		for (Map<String, Object> row : overdue) {
 			String session = (String) row.get("stripe_session_id");
+			String kind = (String) row.get("kind");
+			Instant deadline = ((Timestamp) row.get("expires_at")).toInstant();
+			if ("intent".equals(kind) && now.isBefore(deadline.plus(GRACE))
+					&& STILL_PAYING.contains(String.valueOf(this.gateway.intentStatus(session)))) {
+				continue;
+			}
 			expired(session, "payment_expired");
-			endAtStripe((String) row.get("kind"), session);
+			endAtStripe(kind, session);
+		}
+	}
+
+	/**
+	 * A booking cancelled because its time to pay ran out, then paid (batch 16): seats still free → CONFIRMED again
+	 * (true: the normal emails follow); else a full refund, an email to the customer and a notice to the staff.
+	 */
+	private boolean lateSuccess(UUID id, Map<String, Object> b, String intent) {
+		UUID productId = (UUID) b.get("product_id");
+		UUID optionId = (UUID) b.get("option_id");
+		java.time.LocalDate date = ((java.sql.Date) b.get("trip_date")).toLocalDate();
+		int seats = ((Number) b.get("seats")).intValue();
+		this.jdbc.queryForList("SELECT pg_advisory_xact_lock(hashtextextended(?, 0))", Object.class,
+				"spots:" + productId + ":" + optionId + ":" + date);
+		Integer limit = this.calendar.getObject().productDay(productId, optionId, date, (UUID) b.get("brand_id"))
+			.seatsLimit();
+		Long booked = this.jdbc.queryForObject("""
+				SELECT coalesce(sum(seats), 0) FROM bookings WHERE product_id = ? AND option_id = ? AND trip_date = ?
+				  AND status <> 'CANCELLED'""", Long.class, productId, optionId, java.sql.Date.valueOf(date));
+		Long held = this.jdbc.queryForObject(ma.atlaswings.backoffice.product.HoldScope.SEATS_ONE_DAY, Long.class,
+				productId, optionId, java.sql.Date.valueOf(date), Timestamp.from(this.clock.instant()), "");
+		long taken = ((booked != null) ? booked : 0) + ((held != null) ? held : 0);
+		String reference = (String) b.get("reference");
+		if (limit == null || taken + seats <= limit) {
+			this.jdbc.update("""
+					UPDATE bookings SET status = 'CONFIRMED', cancel_reason = NULL, cancel_note = NULL, cancelled_at = NULL,
+					       cancelled_by = NULL, updated_at = ? WHERE id = ?""", Timestamp.from(this.clock.instant()), id);
+			this.auditLog.record(AuditAction.BOOKING_CONFIRMED, null, TARGET, id, Map.of("status", "CANCELLED"),
+					Map.of("status", "CONFIRMED", "reason", "paid just after the time to pay; the seats were still free"));
+			logger.info("Online payment: booking {} was paid late and its seats were free: confirmed", reference);
+			return true;
+		}
+		this.auditLog.record(AuditAction.BOOKING_PAYMENT_CHANGED, null, TARGET, id, null,
+				Map.of("warning", "paid after the time to pay, the seats were taken: refunded in full automatically"));
+		logger.warn("Online payment: booking {} was paid late and its seats were taken: refunding it", reference);
+		String email = (String) b.get("customer_email");
+		afterCommit(() -> {
+			boolean refunded = this.gateway.refund(intent);
+			if (!refunded) {
+				logger.error("Online payment: the automatic refund of booking {} failed: refund it in Stripe", reference);
+			}
+			lateMails(reference, email, refunded);
+		});
+		return false;
+	}
+
+	/** The customer: "we could not keep your spot, full refund"; the staff: what happened. */
+	private void lateMails(String reference, String email, boolean refunded) {
+		try {
+			if (email != null && !email.isBlank()) {
+				String text = """
+						Hello,
+
+						Your payment for booking %s arrived just after the time to pay ended, and the spots were 						taken in the meantime. We could not keep your booking, so we refunded your payment in full. 						The refund can take 5 to 10 days to show on your card.
+
+						We are sorry. You can book again on our website.
+						""".formatted(reference);
+				this.mail.send(new MailMessage(email, "We could not keep your booking " + reference,
+						"<p>" + HtmlUtils.htmlEscape(text).replace("\n\n", "</p><p>") + "</p>", text));
+			}
+			String note = "Booking " + reference + " was paid after its time to pay ended and its seats were taken. "
+					+ (refunded ? "The payment was refunded in full automatically."
+							: "The automatic refund FAILED: refund it in Stripe now.");
+			for (String to : this.bookingEmails.staffEmails()) {
+				this.mail.send(new MailMessage(to, "Late payment " + (refunded ? "refunded" : "to refund") + ": " + reference,
+						"<p>" + HtmlUtils.htmlEscape(note) + "</p>", note));
+			}
+		}
+		catch (RuntimeException ex) {
+			logger.warn("Online payment: a late-payment email was not sent ({})", ex.getClass().getSimpleName());
 		}
 	}
 
@@ -717,7 +822,8 @@ public class OnlinePaymentService {
 
 	private Map<String, Object> booking(UUID id) {
 		List<Map<String, Object>> found = this.jdbc.queryForList("""
-				SELECT reference, status, total, deposit_due, amount_paid, payment_status FROM bookings
+				SELECT reference, status, total, deposit_due, amount_paid, payment_status, cancel_reason, product_id,
+				       option_id, trip_date, seats, brand_id, customer_email FROM bookings
 				WHERE id = ? FOR UPDATE""", id);
 		return found.isEmpty() ? null : found.get(0);
 	}
