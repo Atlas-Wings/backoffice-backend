@@ -20,12 +20,24 @@ import java.util.Map;
  * @param website the honeypot: people never fill it
  * @param startedAt ISO 8601: when the form was ready
  * @param holdToken batch 16: the spot hold of the last step (POST /api/public/holds); its spots are the customer's
+ * @param note batch 16: the customer's note (step 3), optional, at most 500 characters; kept in formDetails.note
  */
 public record PublicRequest(String productRef, String productName, String brandId, Map<String, Object> channel,
 		String optionId, String date, String time, Map<String, Object> tickets, List<Extra> extras,
 		String pickupAddress, String fullName, Phone phone, String email, Messaging messaging, String language,
 		Map<String, Object> browser, String website, String startedAt, Pickup pickup, Boolean guide,
-		String vehicleClassId, String payment, Pickup dropoff, String holdToken) {
+		String vehicleClassId, String payment, Pickup dropoff, String holdToken, String note) {
+
+	/** Without a note (batch 16). */
+	public PublicRequest(String productRef, String productName, String brandId, Map<String, Object> channel,
+			String optionId, String date, String time, Map<String, Object> tickets, List<Extra> extras,
+			String pickupAddress, String fullName, Phone phone, String email, Messaging messaging, String language,
+			Map<String, Object> browser, String website, String startedAt, Pickup pickup, Boolean guide,
+			String vehicleClassId, String payment, Pickup dropoff, String holdToken) {
+		this(productRef, productName, brandId, channel, optionId, date, time, tickets, extras, pickupAddress, fullName,
+				phone, email, messaging, language, browser, website, startedAt, pickup, guide, vehicleClassId, payment,
+				dropoff, holdToken, null);
+	}
 
 	/** Without a spot hold (batch 16). */
 	public PublicRequest(String productRef, String productName, String brandId, Map<String, Object> channel,

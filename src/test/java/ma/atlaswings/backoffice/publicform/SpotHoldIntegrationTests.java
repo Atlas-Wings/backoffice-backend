@@ -301,6 +301,30 @@ class SpotHoldIntegrationTests extends IntegrationTestBase {
 			.contains("Late payment refunded: " + reference);
 	}
 
+	@Test
+	void theCustomerCanLeaveANote() throws Exception {
+		Client alice = visitor("10.0.8.1");
+		HttpResponse<String> sent = alice.post("/api/public/requests", request(1, null)
+			.replace("\"website\"", "\"note\":\"   We arrive with a baby stroller.  \",\"website\""));
+		assertThat(sent.statusCode()).as(sent.body()).isEqualTo(201);
+		String id = this.jdbc.queryForObject("SELECT id::text FROM bookings WHERE reference = ?", String.class,
+				JSON.readTree(sent.body()).get("reference").asString());
+		JsonNode booking = ok(loggedIn("owner@example.com").get("/api/bookings/" + id));
+		assertThat(booking.get("formDetails").get("note").asString()).isEqualTo("We arrive with a baby stroller.");
+		assertThat(booking.get("cardText").asString()).contains("Customer note: We arrive with a baby stroller.");
+		// Blank = no note.
+		HttpResponse<String> blank = visitor("10.0.8.2").post("/api/public/requests", request(1, null)
+			.replace("emma@example.com", "paul@example.com").replace("\"website\"", "\"note\":\"   \",\"website\""));
+		assertThat(blank.statusCode()).as(blank.body()).isEqualTo(201);
+		assertThat(this.jdbc.queryForObject("SELECT form_details ->> 'note' FROM bookings WHERE reference = ?",
+				String.class, JSON.readTree(blank.body()).get("reference").asString())).isNull();
+		// Over 500 characters.
+		HttpResponse<String> tooLong = visitor("10.0.8.3").post("/api/public/requests", request(1, null)
+			.replace("\"website\"", "\"note\":\"" + "x".repeat(501) + "\",\"website\""));
+		assertThat(tooLong.statusCode()).isEqualTo(400);
+		assertThat(JSON.readTree(tooLong.body()).get("reasons").get("note").asString()).isEqualTo("too_long");
+	}
+
 	// ---------------------------------------------------------------- helpers
 
 	@Autowired

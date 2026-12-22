@@ -1635,6 +1635,9 @@ public class BookingService {
 		else {
 			card.append("Cancelled");
 		}
+		if (s.formDetails() != null && s.formDetails().hasNonNull("note")) {
+			card.append('\n').append("Customer note: ").append(s.formDetails().path("note").asString());
+		}
 		if (s.internalNote() != null) {
 			card.append('\n').append("Note: ").append(s.internalNote());
 		}

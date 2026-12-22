@@ -577,6 +577,11 @@ public class PublicFormService {
 		if (pickup != null && pickup.length() > 200) {
 			reasons.put("pickupAddress", "too_long");
 		}
+		// Batch 16: the customer's note (step 3): trimmed, at most 500 characters, none when empty.
+		String note = blank(in.note()) ? null : in.note().strip();
+		if (note != null && note.length() > 500) {
+			reasons.put("note", "too_long");
+		}
 		List<BookingInput.ExtraChoice> extras = extras(in.extras(), reasons);
 		if (option != null) {
 			extras = withRequired(extras, product, option);
@@ -627,6 +632,9 @@ public class PublicFormService {
 			details.put("messaging", (handle != null) ? Map.of("app", app, "handle", handle) : Map.of("app", app));
 		}
 		details.put("language", language);
+		if (note != null) {
+			details.put("note", note);
+		}
 		if (!blank(in.productName())) {
 			details.put("productName", cut(in.productName().strip().replaceAll("\\s+", " "), 120));
 		}
