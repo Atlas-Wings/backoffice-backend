@@ -14,14 +14,14 @@ class PreferencesIntegrationTests extends IntegrationTestBase {
 			{"version":4,"theme":"system","template":"atlas","accent":"auto","shape":"rounded","sidebar":"inset",\
 			"font":"geist","textSize":"md","iconSet":"iconsax","iconStyle":"bulk","density":"comfortable",\
 			"reduceMotion":false,"activeMarker":false,"menuOpenOnHover":false,"stickyHeaders":true,"showTooltips":true,\
-			"showNavCounts":true,"subMenuOpenOnHover":false,"productTabs":false,\
+			"showNavCounts":true,"subMenuOpenOnHover":false,"productTabs":false,"optionsAccordion":true,\
 			"navCountModules":{"bookings":true,"action-log":true},"customAccents":[]}""";
 
 	private static final String CUSTOM = """
 			{"version":4,"theme":"dark","template":"ocean-breeze","accent":"#b4461f","shape":"pill","sidebar":"lined",\
 			"font":"dm-sans","textSize":"lg","iconSet":"iconsax","iconStyle":"bulk","density":"compact",\
 			"reduceMotion":true,"activeMarker":true,"menuOpenOnHover":true,"stickyHeaders":false,"showTooltips":false,\
-			"showNavCounts":false,"subMenuOpenOnHover":true,"productTabs":true,\
+			"showNavCounts":false,"subMenuOpenOnHover":true,"productTabs":true,"optionsAccordion":false,\
 			"navCountModules":{"bookings":false,"action-log":true},"customAccents":["#b4461f"]}""";
 
 	@Test
@@ -160,7 +160,7 @@ class PreferencesIntegrationTests extends IntegrationTestBase {
 				"font":"geist","textSize":"lg","iconSet":"iconsax","iconStyle":"bulk","density":"compact",\
 				"reduceMotion":true,"activeMarker":false,"menuOpenOnHover":false,"stickyHeaders":true,\
 				"showTooltips":true,"showNavCounts":true,"subMenuOpenOnHover":false,"productTabs":false,\
-				"navCountModules":{"bookings":true,"action-log":true},"customAccents":[]}""");
+				"optionsAccordion":true,"navCountModules":{"bookings":true,"action-log":true},"customAccents":[]}""");
 	}
 
 	@Test
@@ -204,7 +204,7 @@ class PreferencesIntegrationTests extends IntegrationTestBase {
 
 		assertThat(saved.statusCode()).isEqualTo(200);
 		assertThat(saved.body()).endsWith("\"menuOpenOnHover\":false,\"stickyHeaders\":true,\"showTooltips\":true,"
-				+ "\"showNavCounts\":false,\"subMenuOpenOnHover\":true,\"productTabs\":true,"
+				+ "\"showNavCounts\":false,\"subMenuOpenOnHover\":true,\"productTabs\":true,\"optionsAccordion\":false,"
 				+ "\"navCountModules\":{\"bookings\":false,\"action-log\":true},"
 				+ "\"customAccents\":[\"#b4461f\"]}");
 	}
@@ -386,6 +386,26 @@ class PreferencesIntegrationTests extends IntegrationTestBase {
 
 		assertBadRequest(client, CUSTOM.replace("\"showNavCounts\":false", "\"showNavCounts\":\"no\""),
 				"showNavCounts: must be true or false");
+	}
+
+	@Test
+	void optionsAccordionIsOnByDefaultAndOptionalOnSave() throws Exception {
+		user("owner@example.com", Role.OWNER);
+		Client client = loggedIn("owner@example.com");
+		assertThat(client.get("/api/me/preferences").body()).contains("\"optionsAccordion\":true");
+		// Saved off, then a save without it keeps it off.
+		assertThat(client.put("/api/me/preferences", CUSTOM).body()).contains("\"optionsAccordion\":false");
+		HttpResponse<String> saved = client.put("/api/me/preferences",
+				CUSTOM.replace("\"theme\":\"dark\"", "\"theme\":\"light\"").replace(",\"optionsAccordion\":false", ""));
+		assertThat(saved.statusCode()).isEqualTo(200);
+		assertThat(saved.body()).contains("\"theme\":\"light\"").contains("\"optionsAccordion\":false");
+		assertThat(client.get("/api/auth/me").body()).contains("\"optionsAccordion\":false");
+		// Saved on again; a wrong value is refused.
+		assertThat(client.put("/api/me/preferences",
+				CUSTOM.replace("\"optionsAccordion\":false", "\"optionsAccordion\":true")).body())
+			.contains("\"optionsAccordion\":true");
+		assertBadRequest(client, CUSTOM.replace("\"optionsAccordion\":false", "\"optionsAccordion\":1"),
+				"optionsAccordion: must be true or false");
 	}
 
 	@Test

@@ -49,7 +49,7 @@ public class PreferencesController {
 
 	@Operation(summary = "Save my appearance settings (DEPRECATED)", deprecated = true,
 			description = "Full object with an allowed value for every field and version 4 (3 still accepted), "
-					+ "no other keys. iconSet, iconStyle, menuOpenOnHover, subMenuOpenOnHover, productTabs, "
+					+ "no other keys. iconSet, iconStyle, menuOpenOnHover, subMenuOpenOnHover, productTabs, optionsAccordion, "
 					+ "stickyHeaders, "
 					+ "showTooltips and showNavCounts may be left out (a missing switch keeps its saved value).")
 	@ApiResponse(responseCode = "200", description = "Saved; returns the saved settings")
