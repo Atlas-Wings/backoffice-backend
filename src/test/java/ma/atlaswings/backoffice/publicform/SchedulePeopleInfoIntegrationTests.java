@@ -197,7 +197,7 @@ class SchedulePeopleInfoIntegrationTests extends IntegrationTestBase {
 				"options[0].people.types[3].code: already in the list", "options[0].people.types: Adult is required",
 				"options[0].people.types: the ages of Youth and Senior overlap",
 				"options[0].prices: a price for Senior is required", "options[1].prices[0].peopleType: not an enabled people type",
-				"options[1].prices: a price for Traveler is required", "options[2].people.mode: travelers, byType or byVehicle");
+				"options[1].prices: a price for Traveler is required", "options[2].people.mode: travelers, byType, byVehicle or bySeat");
 	}
 
 	@Test

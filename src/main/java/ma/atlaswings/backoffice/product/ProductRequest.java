@@ -236,51 +236,81 @@ public record ProductRequest(String name, UUID categoryId, String overview, Stri
 
 	/**
 	 * Who the option prices (V42).
-	 * @param mode travelers (one price, peopleType "traveler"), byType, or byVehicle (batch 6: a price per vehicle)
+	 * @param mode travelers (one price, peopleType "traveler"), byType, byVehicle (batch 6: a price per whole
+	 * vehicle) or bySeat (batch 13: seat price ranges per vehicle)
 	 * @param types byType: 1 to 5 of adult, senior, youth, child, infant (adult required), ages 0..99, no overlap
-	 * @param vehicles byVehicle: 1 to 10 rows, one per vehicle class, cheapest first
-	 * @param vehicleCharge byVehicle only (batch 10): VEHICLE (default: the price is the whole vehicle) or SEAT (the
-	 * price is one seat: x people); null (left out of the JSON) for the other modes
+	 * @param vehicles byVehicle / bySeat: 1 to 10 rows, one per vehicle class
+	 * @param vehicleCharge input only, before batch 13: "VEHICLE" is ignored, "SEAT" is refused (now bySeat); never
+	 * saved or returned
+	 * @param seatRule bySeat only: ALL_SEATS (the range of the total count prices every seat) or STEPPED (seat by
+	 * seat through the ranges); null otherwise
 	 */
 	public record OptionPeople(String mode, List<OptionPeopleType> types, List<VehicleRow> vehicles,
 			@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
-			String vehicleCharge) {
-
-		public static final String VEHICLE = "VEHICLE";
+			String vehicleCharge,
+			@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+			String seatRule) {
 
 		public static final String SEAT = "SEAT";
 
+		public static final String ALL_SEATS = "ALL_SEATS";
+
+		public static final String STEPPED = "STEPPED";
+
 		public OptionPeople {
 			vehicles = (vehicles != null) ? vehicles : List.of();
-			if ("byVehicle".equals(mode)) {
-				vehicleCharge = (vehicleCharge != null) ? vehicleCharge : VEHICLE;
+			if (!"bySeat".equals(mode)) {
+				seatRule = null;
 			}
-			else {
-				vehicleCharge = null;
-			}
+		}
+
+		public OptionPeople(String mode, List<OptionPeopleType> types, List<VehicleRow> vehicles,
+				String vehicleCharge) {
+			this(mode, types, vehicles, vehicleCharge, null);
 		}
 
 		public OptionPeople(String mode, List<OptionPeopleType> types, List<VehicleRow> vehicles) {
-			this(mode, types, vehicles, null);
+			this(mode, types, vehicles, null, null);
 		}
 
 		public OptionPeople(String mode, List<OptionPeopleType> types) {
-			this(mode, types, null, null);
+			this(mode, types, null, null, null);
 		}
 
-		/** The price of a row is per seat (x people), not for the whole vehicle. */
-		public boolean perSeat() {
-			return SEAT.equals(this.vehicleCharge);
+		/** byVehicle or bySeat: the booking picks a vehicle row. */
+		public boolean withVehicles() {
+			return "byVehicle".equals(this.mode) || "bySeat".equals(this.mode);
 		}
 
 	}
 
 	/**
-	 * One vehicle of a byVehicle option.
-	 * @param maxPeople left out = the class capacity; at most the class capacity
-	 * @param price per vehicle (EUR, 2 decimals)
+	 * One vehicle of a byVehicle or bySeat option.
+	 * @param maxPeople the class capacity (read-only, set by the server)
+	 * @param price byVehicle: the whole vehicle (EUR, 2 decimals); bySeat: its cheapest seat price (set by the server)
+	 * @param seatRanges bySeat only: 1 to 10 ranges from seat 1, no gaps or overlaps, the last within maxPeople
 	 */
-	public record VehicleRow(UUID vehicleClassId, Integer maxPeople, BigDecimal price) {
+	public record VehicleRow(UUID vehicleClassId, Integer maxPeople, BigDecimal price,
+			@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+			List<SeatRange> seatRanges) {
+
+		public VehicleRow(UUID vehicleClassId, Integer maxPeople, BigDecimal price) {
+			this(vehicleClassId, maxPeople, price, null);
+		}
+
+		/** bySeat: the most seats the ranges price (the last "to"); null without ranges. */
+		public Integer lastSeat() {
+			return (this.seatRanges == null || this.seatRanges.isEmpty()) ? null
+					: this.seatRanges.get(this.seatRanges.size() - 1).to();
+		}
+
+	}
+
+	/**
+	 * A bySeat price range (batch 13): seats from..to (whole numbers) at price per seat.
+	 * @param oldPrice null, or higher than price (shown crossed out)
+	 */
+	public record SeatRange(Integer from, Integer to, BigDecimal price, BigDecimal oldPrice) {
 	}
 
 	public record OptionPeopleType(String code, Integer minAge, Integer maxAge) {

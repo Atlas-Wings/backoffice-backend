@@ -45,9 +45,14 @@ public final class OptionDefaults {
 		return option != null && option.schedule() != null && "open".equals(option.schedule().mode());
 	}
 
-	/** byVehicle (batch 6): a price per vehicle. */
+	/** byVehicle (batch 6) or bySeat (batch 13): the booking picks one of the option's vehicles. */
 	public static boolean byVehicle(ProductRequest product, Option option) {
-		return option != null && "byVehicle".equals(people(product, option).mode());
+		return option != null && people(product, option).withVehicles();
+	}
+
+	/** bySeat (batch 13): seat price ranges per vehicle. */
+	public static boolean bySeat(ProductRequest product, Option option) {
+		return option != null && "bySeat".equals(people(product, option).mode());
 	}
 
 	/** The option runs on this day (its schedule's weekdays). */
@@ -91,7 +96,7 @@ public final class OptionDefaults {
 			java.util.Map<String, V> counts, java.util.function.Function<Integer, V> wrap) {
 		if (option == null || counts == null || counts.isEmpty() || counts.containsKey(ProductCatalog.TRAVELER)
 				|| (!"travelers".equals(people(product, option).mode())
-						&& !"byVehicle".equals(people(product, option).mode()))) {
+						&& !people(product, option).withVehicles())) {
 			return counts;
 		}
 		int sum = 0;

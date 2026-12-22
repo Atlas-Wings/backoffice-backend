@@ -983,8 +983,10 @@ public class BookingService {
 				|| (d.vehicle != null && !d.vehicle.vehicleClassId().equals(existing.vehicleClassId()));
 		boolean extrasChanged = existing == null || !sameExtras(existing.extras(), chosen);
 		d.people = !tripChanged ? existing.people()
-				: (d.vehicle != null) ? BookingPricing.vehicle(d.vehicle, d.vehicleName, peopleCount, day::price,
-						OptionDefaults.people(product, option).perSeat())
+				: (d.vehicle != null && OptionDefaults.bySeat(product, option))
+						? BookingPricing.bySeat(d.vehicle, d.vehicleName, peopleCount,
+								OptionDefaults.people(product, option).seatRule(), day::price)
+				: (d.vehicle != null) ? BookingPricing.vehicle(d.vehicle, d.vehicleName, peopleCount, day::price)
 						: BookingPricing.people(option, counts, day::price);
 		d.extras = (tripChanged || extrasChanged) ? BookingPricing.extras(productExtras, chosen, d.people)
 				: existing.extras();
@@ -1138,6 +1140,8 @@ public class BookingService {
 			return;
 		}
 		List<ProductRequest.VehicleRow> rows = OptionDefaults.people(product, option).vehicles();
+		String seatRule = OptionDefaults.bySeat(product, option) ? OptionDefaults.people(product, option).seatRule()
+				: null;
 		UUID wanted = in.vehicleClassId();
 		if (wanted == null && existing != null && existing.optionId().equals(option.id())
 				&& existing.vehicleClassId() != null
@@ -1152,8 +1156,28 @@ public class BookingService {
 				d.reasons.add("vehicleClassId: not a vehicle of this option");
 				return;
 			}
-			if (chosen.maxPeople() != null && chosen.maxPeople() < peopleCount) {
+			if (seatRule != null) {
+				// bySeat (batch 13): the ranges can't price more seats than the card has.
+				Integer last = chosen.lastSeat();
+				if (last == null || last < peopleCount) {
+					d.reasons.add("vehicleClassId: this vehicle has " + ((last != null) ? last : 0) + " seats");
+					return;
+				}
+			}
+			else if (chosen.maxPeople() != null && chosen.maxPeople() < peopleCount) {
 				d.warnings.add("vehicle_too_small");
+			}
+		}
+		else if (seatRule != null) {
+			// bySeat: the card with the lowest total for these seats.
+			chosen = rows.stream()
+				.filter((row) -> BookingPricing.seatTotal(row, peopleCount, seatRule) != null)
+				.min(java.util.Comparator.comparing((ProductRequest.VehicleRow row) -> BookingPricing.seatTotal(row,
+						peopleCount, seatRule)))
+				.orElse(null);
+			if (chosen == null) {
+				d.reasons.add("vehicleClassId: no vehicle fits " + peopleCount + " people");
+				return;
 			}
 		}
 		else {

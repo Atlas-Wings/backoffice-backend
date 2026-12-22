@@ -368,7 +368,7 @@ public class ProductService {
 	 * @throws ApiException 400 invalid_product
 	 */
 	private ProductRequest vehicleRows(ProductRequest product) {
-		if (product.options().stream().noneMatch((o) -> o.people() != null && "byVehicle".equals(o.people().mode()))) {
+		if (product.options().stream().noneMatch((o) -> o.people() != null && o.people().withVehicles())) {
 			return product;
 		}
 		Map<UUID, Integer> capacities = new HashMap<>();
@@ -379,7 +379,7 @@ public class ProductService {
 		List<Option> options = new ArrayList<>();
 		for (int i = 0; i < product.options().size(); i++) {
 			Option option = product.options().get(i);
-			if (option.people() == null || !"byVehicle".equals(option.people().mode())) {
+			if (option.people() == null || !option.people().withVehicles()) {
 				options.add(option);
 				continue;
 			}
@@ -396,10 +396,16 @@ public class ProductService {
 					reasons.add(at + ".vehicleClassId: give this vehicle class a capacity first");
 					continue;
 				}
-				rows.add(new ProductRequest.VehicleRow(row.vehicleClassId(), capacity, row.price()));
+				// bySeat (batch 13): the ranges end within the vehicle's seats.
+				Integer last = row.lastSeat();
+				if (last != null && last > capacity) {
+					reasons.add(at + ".seatRanges: the last range ends after the vehicle's " + capacity + " seats");
+					continue;
+				}
+				rows.add(new ProductRequest.VehicleRow(row.vehicleClassId(), capacity, row.price(), row.seatRanges()));
 			}
-			ProductRequest.OptionPeople people = new ProductRequest.OptionPeople("byVehicle", List.of(), rows,
-					option.people().vehicleCharge());
+			ProductRequest.OptionPeople people = new ProductRequest.OptionPeople(option.people().mode(), List.of(), rows,
+					null, option.people().seatRule());
 			options.add(option.withPeople(people, ProductRules.vehiclePrices(people)));
 		}
 		if (!reasons.isEmpty()) {
@@ -625,7 +631,7 @@ public class ProductService {
 	 */
 	private ProductRequest liveVehicles(ProductRequest product) {
 		if (product.options() == null
-				|| product.options().stream().noneMatch((o) -> o.people() != null && "byVehicle".equals(o.people().mode()))) {
+				|| product.options().stream().noneMatch((o) -> o.people() != null && o.people().withVehicles())) {
 			return product;
 		}
 		Map<UUID, Integer> capacities = new HashMap<>();
@@ -633,15 +639,15 @@ public class ProductService {
 			capacities.put(rs.getObject("id", UUID.class), rs.getObject("capacity", Integer.class));
 		});
 		return product.withOptions(product.options().stream().map((option) -> {
-			if (option.people() == null || !"byVehicle".equals(option.people().mode())) {
+			if (option.people() == null || !option.people().withVehicles()) {
 				return option;
 			}
 			List<ProductRequest.VehicleRow> rows = option.people().vehicles().stream()
 				.map((row) -> new ProductRequest.VehicleRow(row.vehicleClassId(), capacities.get(row.vehicleClassId()),
-						row.price()))
+						row.price(), row.seatRanges()))
 				.toList();
-			return option.withPeople(new ProductRequest.OptionPeople("byVehicle", List.of(), rows,
-					option.people().vehicleCharge()), option.prices());
+			return option.withPeople(new ProductRequest.OptionPeople(option.people().mode(), List.of(), rows, null,
+					option.people().seatRule()), option.prices());
 		}).toList());
 	}
 

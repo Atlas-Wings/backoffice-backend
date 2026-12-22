@@ -214,6 +214,15 @@ public class PublicFormService {
 					for (OptionPrice price : option.prices()) {
 						byType.put(price.peopleType(), day.price(price.price()));
 					}
+					// bySeat (batch 13): each range's seat price that day, keyed "vehicleClassId:from".
+					if (OptionDefaults.bySeat(product, option)) {
+						for (ProductRequest.VehicleRow row : OptionDefaults.people(product, option).vehicles()) {
+							for (ProductRequest.SeatRange range : (row.seatRanges() != null) ? row.seatRanges()
+									: List.<ProductRequest.SeatRange>of()) {
+								byType.put(row.vehicleClassId() + ":" + range.from(), day.price(range.price()));
+							}
+						}
+					}
 					prices.put(option.id(), byType);
 					priced = (priced == null) ? day : priced;
 				}
@@ -633,10 +642,18 @@ public class PublicFormService {
 		}
 		int total = people.values().stream().mapToInt(Integer::intValue).sum();
 		List<ProductRequest.VehicleRow> rows = OptionDefaults.people(product, option).vehicles();
-		List<ProductRequest.VehicleRow> fits = rows.stream()
-			.filter((row) -> row.maxPeople() != null && row.maxPeople() >= total)
-			.sorted(java.util.Comparator.comparing(ProductRequest.VehicleRow::price))
-			.toList();
+		String seatRule = OptionDefaults.bySeat(product, option) ? OptionDefaults.people(product, option).seatRule()
+				: null;
+		// bySeat (batch 13): the cards whose ranges reach these seats, the lowest total first.
+		List<ProductRequest.VehicleRow> fits = (seatRule != null) ? rows.stream()
+			.filter((row) -> ma.atlaswings.backoffice.booking.BookingPricing.seatTotal(row, total, seatRule) != null)
+			.sorted(java.util.Comparator.comparing((ProductRequest.VehicleRow row) -> ma.atlaswings.backoffice.booking
+				.BookingPricing.seatTotal(row, total, seatRule)))
+			.toList()
+				: rows.stream()
+					.filter((row) -> row.maxPeople() != null && row.maxPeople() >= total)
+					.sorted(java.util.Comparator.comparing(ProductRequest.VehicleRow::price))
+					.toList();
 		if (fits.isEmpty()) {
 			reasons.put("tickets", "no_vehicle_fits");
 			return null;
@@ -929,14 +946,17 @@ public class PublicFormService {
 			})
 			.toList();
 		List<PublicFormResponse.Vehicle> vehicles = new ArrayList<>();
-		if ("byVehicle".equals(people.mode()) && people.vehicles() != null) {
+		if (people.withVehicles() && people.vehicles() != null) {
+			boolean bySeat = "bySeat".equals(people.mode());
 			people.vehicles()
 				.stream()
-				.sorted(java.util.Comparator.comparing(ProductRequest.VehicleRow::price))
+				.sorted(java.util.Comparator.comparing(ProductRequest.VehicleRow::price,
+						java.util.Comparator.nullsLast(java.util.Comparator.naturalOrder())))
 				.forEach((row) -> vehicles.add(new PublicFormResponse.Vehicle(row.vehicleClassId(),
-						vehicleNames.get(row.vehicleClassId()), row.maxPeople(), row.price())));
+						vehicleNames.get(row.vehicleClassId()), row.maxPeople(), row.price(),
+						bySeat ? row.seatRanges() : null)));
 		}
-		return new PublicFormResponse.OptionPeople(people.mode(), types, vehicles, people.vehicleCharge());
+		return new PublicFormResponse.OptionPeople(people.mode(), types, vehicles, people.seatRule());
 	}
 
 	/** The option's people per booking (the form's people pickers use it). */

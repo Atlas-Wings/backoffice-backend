@@ -103,17 +103,23 @@ public final class PublicFormResponse {
 	 * Who the option prices (V42). travelers: the form asks "Travelers: N" (tickets {"traveler": N});
 	 * byType: a count per type (tickets {"adult": 2, ...}); byVehicle (batch 6): "Travelers: N"
 	 * (tickets {"traveler": N}) then one vehicle whose maxPeople fits (request vehicleClassId).
-	 * @param vehicles byVehicle: cheapest first; else empty
-	 * @param vehicleCharge byVehicle only (batch 10): VEHICLE (price = the whole vehicle) or SEAT (price per seat,
-	 * x the people); null otherwise
+	 * bySeat (batch 13): "Seats: N" (tickets {"traveler": N}) then one vehicle card whose ranges reach N.
+	 * @param vehicles byVehicle / bySeat: cheapest first; else empty
+	 * @param seatRule bySeat only: ALL_SEATS or STEPPED; null otherwise
 	 */
 	public record OptionPeople(String mode, List<OptionPeopleType> types, List<Vehicle> vehicles,
 			@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
-			String vehicleCharge) {
+			String seatRule) {
 	}
 
-	/** @param price per vehicle (the product price; the day price is in availability, keyed by vehicleClassId) */
-	public record Vehicle(UUID vehicleClassId, String name, Integer maxPeople, java.math.BigDecimal price) {
+	/**
+	 * @param price byVehicle: the whole vehicle; bySeat: its cheapest seat price (the product price; the day price
+	 * is in availability, keyed by vehicleClassId, and "vehicleClassId:from" for each bySeat range)
+	 * @param seatRanges bySeat only: {from, to, price, oldPrice}; null otherwise
+	 */
+	public record Vehicle(UUID vehicleClassId, String name, Integer maxPeople, java.math.BigDecimal price,
+			@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+			List<ma.atlaswings.backoffice.product.ProductRequest.SeatRange> seatRanges) {
 	}
 
 	/** @param countsInSeats false for infants when the form settings say infants don't count */

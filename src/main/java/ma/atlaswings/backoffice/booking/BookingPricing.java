@@ -46,19 +46,62 @@ public final class BookingPricing {
 	}
 
 	/**
-	 * byVehicle (batch 6): one line at the day price. code "traveler", count = the people. Whole vehicle (VEHICLE,
-	 * batch 10 default): "Travelers (Van)", the price counted once. Per seat (SEAT): "Travelers (Van, per seat)",
-	 * the price x the people.
+	 * byVehicle (batch 6): one line at the day price, the whole vehicle. code "traveler", count = the people,
+	 * "Travelers (Van)", the price counted once.
 	 */
 	static List<PeopleLine> vehicle(ma.atlaswings.backoffice.product.ProductRequest.VehicleRow row, String name,
-			int people, UnaryOperator<BigDecimal> dayPrice, boolean perSeat) {
+			int people, UnaryOperator<BigDecimal> dayPrice) {
 		BigDecimal base = ((row.price() != null) ? row.price() : BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP);
 		BigDecimal unit = dayPrice.apply(base).setScale(2, RoundingMode.HALF_UP);
-		if (perSeat) {
-			return List.of(new PeopleLine(ProductCatalog.TRAVELER, "Travelers (" + name + ", per seat)", people, base,
-					unit, unit.multiply(BigDecimal.valueOf(people)).setScale(2, RoundingMode.HALF_UP)));
-		}
 		return List.of(new PeopleLine(ProductCatalog.TRAVELER, "Travelers (" + name + ")", people, base, unit, unit));
+	}
+
+	/**
+	 * bySeat (batch 13): the seats of one vehicle card at the day price of each range, code "traveler".
+	 * ALL_SEATS: the range holding the seat count prices every seat, one line "Seats (Van)". STEPPED: seat by seat,
+	 * one line per range used, "Seats 1–4 (Van)". Null when the card's ranges don't reach this many seats.
+	 */
+	static List<PeopleLine> bySeat(ma.atlaswings.backoffice.product.ProductRequest.VehicleRow row, String name,
+			int seats, String rule, UnaryOperator<BigDecimal> dayPrice) {
+		List<ma.atlaswings.backoffice.product.ProductRequest.SeatRange> ranges = (row.seatRanges() != null)
+				? row.seatRanges() : List.of();
+		Integer last = row.lastSeat();
+		if (seats < 1 || last == null || seats > last) {
+			return null;
+		}
+		List<PeopleLine> lines = new ArrayList<>();
+		if (ma.atlaswings.backoffice.product.ProductRequest.OptionPeople.STEPPED.equals(rule)) {
+			for (ma.atlaswings.backoffice.product.ProductRequest.SeatRange range : ranges) {
+				if (range.from() > seats) {
+					break;
+				}
+				int count = Math.min(range.to(), seats) - range.from() + 1;
+				lines.add(seatLine("Seats " + range.from() + "–" + (range.from() + count - 1) + " (" + name + ")",
+						count, range.price(), dayPrice));
+			}
+			return lines;
+		}
+		for (ma.atlaswings.backoffice.product.ProductRequest.SeatRange range : ranges) {
+			if (seats >= range.from() && seats <= range.to()) {
+				lines.add(seatLine("Seats (" + name + ")", seats, range.price(), dayPrice));
+			}
+		}
+		return lines;
+	}
+
+	private static PeopleLine seatLine(String label, int count, BigDecimal price, UnaryOperator<BigDecimal> dayPrice) {
+		BigDecimal base = money(price);
+		BigDecimal unit = dayPrice.apply(base).setScale(2, RoundingMode.HALF_UP);
+		return new PeopleLine(ProductCatalog.TRAVELER, label, count, base, unit,
+				unit.multiply(BigDecimal.valueOf(count)).setScale(2, RoundingMode.HALF_UP));
+	}
+
+	/** bySeat: the seats' total at the product prices (to pick the cheapest card); null when it doesn't fit. */
+	public static BigDecimal seatTotal(ma.atlaswings.backoffice.product.ProductRequest.VehicleRow row, int seats,
+			String rule) {
+		List<PeopleLine> lines = bySeat(row, "", seats, rule, UnaryOperator.identity());
+		return (lines == null) ? null
+				: lines.stream().map(PeopleLine::amount).reduce(BigDecimal.ZERO.setScale(2), BigDecimal::add);
 	}
 
 	/**
