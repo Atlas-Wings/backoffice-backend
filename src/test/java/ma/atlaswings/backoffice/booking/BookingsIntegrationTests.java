@@ -382,6 +382,59 @@ class BookingsIntegrationTests extends IntegrationTestBase {
 	}
 
 	@Test
+	void doneBookingsAreOnlyInTheArchive() throws Exception {
+		user("owner@example.com", Role.OWNER);
+		Client client = loggedIn("owner@example.com");
+		product(client);
+		String open = created(client.post("/api/bookings", booking(this.today.plusDays(1), "{\"adult\":1}")))
+			.get("id").asString();
+		String fresh = created(client.post("/api/bookings", booking(this.today.plusDays(2), "{\"adult\":1}")
+			.replace("\"people\"", "\"status\":\"NEW\",\"people\""))).get("id").asString();
+		String doneEmma = created(client.post("/api/bookings", booking(this.today.plusDays(3), "{\"adult\":1}")))
+			.get("id").asString();
+		String doneKarim = created(client.post("/api/bookings", booking(this.today.plusDays(9), "{\"adult\":1}")
+			.replace("Emma Laurent", "Karim Benali"))).get("id").asString();
+		this.jdbc.update("UPDATE bookings SET status = 'DONE' WHERE id IN (?::uuid, ?::uuid)", doneEmma, doneKarim);
+
+		// The normal list: never DONE, in the items or the counts (status=DONE = empty).
+		JsonNode all = ok(client.get("/api/bookings?sort=tripDate"));
+		assertThat(ids(all)).containsExactly(open, fresh);
+		assertThat(all.get("totalItems").asLong()).isEqualTo(2);
+		assertThat(all.get("counts").get("all").asLong()).isEqualTo(2);
+		assertThat(all.get("counts").get("DONE").asLong()).isZero();
+		assertThat(all.get("counts").get("NEW").asLong()).isEqualTo(1);
+		assertThat(all.get("counts").get("archived").asLong()).isEqualTo(2);
+		JsonNode doneTab = ok(client.get("/api/bookings?status=DONE"));
+		assertThat(doneTab.get("items")).isEmpty();
+		assertThat(doneTab.get("totalItems").asLong()).isZero();
+		assertThat(ids(ok(client.get("/api/bookings?search=karim")))).isEmpty();
+		assertThat(ok(client.get("/api/bookings?search=karim")).get("counts").get("archived").asLong()).isEqualTo(1);
+
+		// The archive: only DONE, with the same filters, paging and sort.
+		JsonNode archive = ok(client.get("/api/bookings?archived=true&sort=tripDate"));
+		assertThat(ids(archive)).containsExactly(doneEmma, doneKarim);
+		assertThat(archive.get("totalItems").asLong()).isEqualTo(2);
+		assertThat(archive.get("counts").get("all").asLong()).isEqualTo(2);
+		assertThat(archive.get("counts").get("DONE").asLong()).isEqualTo(2);
+		assertThat(archive.get("counts").get("NEW").asLong()).isZero();
+		assertThat(archive.get("counts").get("archived").asLong()).isEqualTo(2);
+		assertThat(ids(ok(client.get("/api/bookings?archived=true&sort=-tripDate")))).containsExactly(doneKarim, doneEmma);
+		assertThat(ids(ok(client.get("/api/bookings?archived=true&search=karim")))).containsExactly(doneKarim);
+		assertThat(ids(ok(client.get("/api/bookings?archived=true&from=" + this.today.plusDays(5))))).containsExactly(
+				doneKarim);
+		assertThat(ids(ok(client.get("/api/bookings?archived=true&productId=" + this.productId)))).hasSize(2);
+		assertThat(ids(ok(client.get("/api/bookings?archived=true&assignedTo=none")))).hasSize(2);
+		JsonNode paged = ok(client.get("/api/bookings?archived=true&sort=tripDate&size=1&page=1"));
+		assertThat(ids(paged)).containsExactly(doneKarim);
+		assertThat(paged.get("totalPages").asInt()).isEqualTo(2);
+		assertThat(ids(ok(client.get("/api/bookings?archived=true&status=NEW")))).isEmpty();
+		// archived=false is the normal list.
+		assertThat(ids(ok(client.get("/api/bookings?archived=false&sort=tripDate")))).containsExactly(open, fresh);
+		// A DONE booking still opens by id.
+		assertThat(ok(client.get("/api/bookings/" + doneEmma)).get("status").asString()).isEqualTo("DONE");
+	}
+
+	@Test
 	void theAmountPaidIsTheTruthAndTheStatusFollows() throws Exception {
 		user("owner@example.com", Role.OWNER);
 		Client client = loggedIn("owner@example.com");

@@ -181,7 +181,8 @@ public class BookingService {
 	// ---------------------------------------------------------------- list and details
 
 	/**
-	 * BKG-04, 06, 07: newest first by default.
+	 * BKG-04, 06, 07: newest first by default. Archive (owner, 2026-12-22): DONE bookings are only in the archive
+	 * (archived=true); the normal list and its counts never have them (status=DONE there = an empty page).
 	 * @throws ApiException 400 invalid_filter
 	 */
 	@Transactional(readOnly = true)
@@ -298,6 +299,22 @@ public class BookingService {
 					counts.merge("toCheck", rs.getLong("c"), Long::sum);
 				}, reorder(countArgs));
 		counts.putIfAbsent("toCheck", 0L);
+		// The archive: every DONE booking. counts.archived = the DONE bookings with the same filters (both lists).
+		boolean archived = Boolean.TRUE.equals(f.archived());
+		long done = counts.get("DONE");
+		counts.put("archived", done);
+		if (archived) {
+			STATUSES.forEach((s) -> counts.put(s, 0L));
+			counts.put("DONE", done);
+			counts.put("all", done);
+			counts.put("toCheck", 0L);
+			where.append(" AND b.status = 'DONE'");
+		}
+		else {
+			counts.put("all", counts.get("all") - done);
+			counts.put("DONE", 0L);
+			where.append(" AND b.status <> 'DONE'");
+		}
 
 		if (status != null) {
 			where.append(" AND b.status = ?");
@@ -1647,7 +1664,15 @@ public class BookingService {
 	/** @param type "transfer" = transfer form bookings only (V51); null = all */
 	public record Filters(String search, String status, Boolean toCheck, String paymentStatus, String from, String to,
 			UUID productId, UUID categoryId, UUID brandId, UUID channelId, String assignedTo, Integer page,
-			Integer size, String sort, String type) {
+			Integer size, String sort, String type, Boolean archived) {
+
+		/** Before the archive (the normal list). */
+		public Filters(String search, String status, Boolean toCheck, String paymentStatus, String from, String to,
+				UUID productId, UUID categoryId, UUID brandId, UUID channelId, String assignedTo, Integer page,
+				Integer size, String sort, String type) {
+			this(search, status, toCheck, paymentStatus, from, to, productId, categoryId, brandId, channelId, assignedTo,
+					page, size, sort, type, null);
+		}
 
 		public Filters(String search, String status, Boolean toCheck, String paymentStatus, String from, String to,
 				UUID productId, UUID categoryId, UUID brandId, UUID channelId, String assignedTo, Integer page,

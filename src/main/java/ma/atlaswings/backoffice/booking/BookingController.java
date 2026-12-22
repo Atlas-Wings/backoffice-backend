@@ -44,7 +44,9 @@ public class BookingController {
 	@Operation(summary = "The bookings list", description = "Newest first. Filters: search, status, toCheck, "
 			+ "paymentStatus, from, to (trip date), productId, categoryId, brandId, channelId, assignedTo (id or "
 			+ "none), type (transfer = transfer form bookings). sort: -createdAt, createdAt, tripDate, -tripDate. "
-			+ "counts = the tab counts.")
+			+ "counts = the tab counts. Archive: DONE bookings are never in the normal list or its counts "
+			+ "(status=DONE = an empty page); archived=true lists only them, with the same filters. "
+			+ "counts.archived = the DONE bookings (same filters).")
 	@RequiresPermission("bookings.view")
 	@GetMapping
 	public BookingResponse.Page list(@RequestParam(required = false) String search,
@@ -54,9 +56,10 @@ public class BookingController {
 			@RequestParam(required = false) UUID categoryId, @RequestParam(required = false) UUID brandId,
 			@RequestParam(required = false) UUID channelId, @RequestParam(required = false) String assignedTo,
 			@RequestParam(required = false) Integer page, @RequestParam(required = false) Integer size,
-			@RequestParam(required = false) String sort, @RequestParam(required = false) String type) {
+			@RequestParam(required = false) String sort, @RequestParam(required = false) String type,
+			@RequestParam(required = false) Boolean archived) {
 		return this.bookings.list(new BookingService.Filters(search, status, toCheck, paymentStatus, from, to,
-				productId, categoryId, brandId, channelId, assignedTo, page, size, sort, type));
+				productId, categoryId, brandId, channelId, assignedTo, page, size, sort, type, archived));
 	}
 
 	@Operation(summary = "The Assign dialog", description = "Active drivers and cars, with their trips that day.")
