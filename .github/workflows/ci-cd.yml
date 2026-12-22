@@ -126,7 +126,8 @@ jobs:
           key: ${{ secrets.VPS_SSH_KEY }}
           fingerprint: ${{ secrets.VPS_HOST_FINGERPRINT }}
           envs: APP_DIR,IMAGE_TAG,GHCR_USER,GHCR_TOKEN
-          command_timeout: 10m
+          # Room for 5 pull tries of up to 4 min each, plus the start.
+          command_timeout: 20m
           script: |
             set -eu
             cd "$APP_DIR"
@@ -139,13 +140,15 @@ jobs:
             # Short-lived login with this run's token, so the server needs no
             # stored GHCR password. Log out right after the pull.
             echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USER" --password-stdin
-            # Retry: a pull can fail on a short network error.
-            # 5 tries, waiting longer each time. Layers already pulled are kept.
+            # Pull ONLY the api image: a deploy never touches db or backup.
+            # Retry: a pull can fail or hang on a network error (seen over IPv6).
+            # Each try stops after 240s, then we retry. 5 tries, waiting longer
+            # each time. Layers already pulled are kept.
             pulled=no
             try=0
             for wait in 10 20 40 60 0; do
               try=$((try + 1))
-              if docker compose -f compose.prod.yaml pull; then pulled=yes; break; fi
+              if timeout 240 docker compose -f compose.prod.yaml pull api; then pulled=yes; break; fi
               [ "$wait" -gt 0 ] || break
               echo "Pull failed (try $try of 5), retrying in ${wait}s"
               sleep "$wait"
@@ -153,9 +156,13 @@ jobs:
             docker logout ghcr.io
             [ "$pulled" = yes ] || { echo "Pull failed 5 times"; exit 1; }
 
-            # --wait blocks until every service is healthy (the api healthcheck
-            # calls /actuator/health/readiness) and fails the job if not.
-            if ! docker compose -f compose.prod.yaml up -d --remove-orphans --wait --wait-timeout 180; then
+            # Start ONLY the api. --no-deps: db and backup are never recreated by
+            # a deploy (change them by hand on the server, see deploy/README.md).
+            # --remove-orphans only removes containers of services no longer in
+            # the compose file, never db or backup.
+            # --wait blocks until the api is healthy (its healthcheck calls
+            # /actuator/health/readiness) and fails the job if not.
+            if ! docker compose -f compose.prod.yaml up -d --no-deps --remove-orphans --wait --wait-timeout 180 api; then
               echo "Deploy failed: API is not healthy. Last logs:"
               docker compose -f compose.prod.yaml logs --tail 100 api
               exit 1
