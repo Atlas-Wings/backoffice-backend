@@ -59,7 +59,8 @@ public class FormSettingsService {
 			new FormSettings.Dates(24, 6, "08:00", "20:00", 15), new FormSettings.Tickets(15, true),
 			new FormSettings.Contact(List.of("en", "fr", "ar", "es"), true), new FormSettings.Help(null),
 			new FormSettings.PaymentSettings(false, ma.atlaswings.backoffice.product.PaymentRules.NONE, 30,
-					FormSettings.PaymentSettings.HOLD_DEFAULT));
+					FormSettings.PaymentSettings.HOLD_DEFAULT),
+			FormSettings.Appearance.DEFAULT);
 
 	private final JdbcTemplate jdbc;
 
@@ -89,7 +90,7 @@ public class FormSettingsService {
 			UUID byId = row.getObject("by_id", UUID.class);
 			return new FormSettingsResponse(s.version(), s.dates(), s.tickets(), s.contact(), s.help(), s.payment(),
 					onlinePaymentAvailable(s), row.getTimestamp("updated_at").toInstant(),
-					(byId != null) ? new UserResponse.Inviter(byId, row.getString("by_name")) : null);
+					(byId != null) ? new UserResponse.Inviter(byId, row.getString("by_name")) : null, s.appearance());
 		});
 	}
 
@@ -141,7 +142,9 @@ public class FormSettingsService {
 			throw invalid(List.of("body: must be a JSON object"));
 		}
 		List<String> reasons = new ArrayList<>();
-		keys(body, "", Set.of("version", "dates", "tickets", "contact", "help", "payment"), reasons);
+		keys(body, "", Set.of("version", "dates", "tickets", "contact", "help", "payment", "appearance"), reasons);
+		// Batch 16c: the forms' look; left out = kept.
+		FormSettings.Appearance appearance = appearance(body.get("appearance"), before.appearance(), reasons);
 		JsonNode version = body.get("version");
 		if (version == null || !version.isIntegralNumber() || (version.asInt() != CURRENT_VERSION && version.asInt() != 2)) {
 			reasons.add("version: must be " + CURRENT_VERSION);
@@ -222,7 +225,62 @@ public class FormSettingsService {
 		}
 		return new FormSettings(CURRENT_VERSION, new FormSettings.Dates(minNotice, maxMonths, first, last, step.asInt()),
 				new FormSettings.Tickets(max, infants), new FormSettings.Contact(languages, paste),
-				new FormSettings.Help(whatsapp), payment);
+				new FormSettings.Help(whatsapp), payment, appearance);
+	}
+
+	/**
+	 * The forms' look (batch 16c): accent "#rrggbb" readable with white text on it (WCAG AA 4.5:1), size 90 / 100 /
+	 * 110 %, font one of {@link FormSettings.Appearance#FONTS}. Left out (or a field of it) = kept.
+	 */
+	private static FormSettings.Appearance appearance(JsonNode node, FormSettings.Appearance before,
+			List<String> reasons) {
+		if (node == null || node.isNull()) {
+			return before;
+		}
+		if (!node.isObject()) {
+			reasons.add("appearance: required object");
+			return before;
+		}
+		keys(node, "appearance.", Set.of("accent", "size", "font"), reasons);
+		String accent = before.accent();
+		if (node.has("accent")) {
+			JsonNode value = node.get("accent");
+			String text = value.isString() ? value.stringValue().strip() : "";
+			if (!text.matches("#[0-9a-fA-F]{6}")) {
+				reasons.add("appearance.accent: a colour like #008768");
+			}
+			// Rounded to 2 decimals (as shown), so the default teal (4.501:1) never fails on a float edge.
+			else if (Math.round(FormSettings.Appearance.contrastWithWhite(text) * 100) / 100.0 < 4.5) {
+				reasons.add("appearance.accent: low_contrast (white text on it is "
+						+ String.format(java.util.Locale.ROOT, "%.2f", FormSettings.Appearance.contrastWithWhite(text))
+						+ ":1, at least 4.5:1)");
+			}
+			else {
+				accent = text.toLowerCase(java.util.Locale.ROOT);
+			}
+		}
+		int size = before.size();
+		if (node.has("size")) {
+			JsonNode value = node.get("size");
+			if (!value.isIntegralNumber() || !FormSettings.Appearance.SIZES.contains(value.asInt())) {
+				reasons.add("appearance.size: one of 90, 100, 110");
+			}
+			else {
+				size = value.asInt();
+			}
+		}
+		String font = before.font();
+		if (node.has("font")) {
+			JsonNode value = node.get("font");
+			String text = value.isString() ? value.stringValue().strip() : "";
+			if (!FormSettings.Appearance.FONTS.contains(text)) {
+				reasons.add("appearance.font: one of " + String.join(", ", FormSettings.Appearance.FONTS));
+			}
+			else {
+				font = text;
+			}
+		}
+		return new FormSettings.Appearance(accent, size, font);
 	}
 
 	/**
@@ -249,7 +307,20 @@ public class FormSettingsService {
 						contact.path("allowPasteConfirmEmail").asBoolean(d.contact().allowPasteConfirmEmail())),
 				new FormSettings.Help(node.path("help").path("whatsappNumber").isString()
 						? node.path("help").path("whatsappNumber").stringValue() : null),
-				payment(node.path("payment"), d.payment()));
+				payment(node.path("payment"), d.payment()), storedAppearance(node.path("appearance"), d.appearance()));
+	}
+
+	/** The stored look; missing or no longer allowed values = the default (never fails). */
+	private static FormSettings.Appearance storedAppearance(JsonNode node, FormSettings.Appearance d) {
+		if (node == null || !node.isObject()) {
+			return d;
+		}
+		String accent = node.path("accent").asString(d.accent());
+		int size = node.path("size").asInt(d.size());
+		String font = node.path("font").asString(d.font());
+		return new FormSettings.Appearance(accent.matches("#[0-9a-fA-F]{6}") ? accent : d.accent(),
+				FormSettings.Appearance.SIZES.contains(size) ? size : d.size(),
+				FormSettings.Appearance.FONTS.contains(font) ? font : d.font());
 	}
 
 	/** The stored payment section; missing (older saves) = off, no deposit, 30 minutes. */
@@ -368,7 +439,44 @@ public class FormSettingsService {
 
 	/** The stored JSON (version 2). */
 	public record FormSettings(int version, Dates dates, Tickets tickets, Contact contact, Help help,
-			PaymentSettings payment) {
+			PaymentSettings payment, Appearance appearance) {
+
+		public FormSettings(int version, Dates dates, Tickets tickets, Contact contact, Help help,
+				PaymentSettings payment) {
+			this(version, dates, tickets, contact, help, payment, Appearance.DEFAULT);
+		}
+
+		/**
+		 * The look of both public forms (batch 16c). Defaults = what the forms use today: teal #008768, 90 %, Plus
+		 * Jakarta Sans.
+		 * @param accent "#rrggbb", white text on it at least 4.5:1
+		 * @param size 90, 100 or 110 (%)
+		 * @param font one of FONTS
+		 */
+		public record Appearance(String accent, int size, String font) {
+
+			/** The fonts the forms offer (ids); jakarta = Plus Jakarta Sans. Add one here. */
+			public static final List<String> FONTS = List.of("jakarta", "inter", "dm-sans", "manrope", "poppins",
+					"outfit");
+
+			public static final List<Integer> SIZES = List.of(90, 100, 110);
+
+			public static final Appearance DEFAULT = new Appearance("#008768", 90, "jakarta");
+
+			/** WCAG contrast ratio of white on this colour. */
+			public static double contrastWithWhite(String hex) {
+				int rgb = Integer.parseInt(hex.substring(1), 16);
+				double l = 0.2126 * channel((rgb >> 16) & 0xff) + 0.7152 * channel((rgb >> 8) & 0xff)
+						+ 0.0722 * channel(rgb & 0xff);
+				return 1.05 / (l + 0.05);
+			}
+
+			private static double channel(int value) {
+				double c = value / 255.0;
+				return (c <= 0.03928) ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+			}
+
+		}
 
 		/**
 		 * Online payment (batch 11).

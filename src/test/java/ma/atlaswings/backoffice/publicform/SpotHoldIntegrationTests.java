@@ -325,6 +325,41 @@ class SpotHoldIntegrationTests extends IntegrationTestBase {
 		assertThat(JSON.readTree(tooLong.body()).get("reasons").get("note").asString()).isEqualTo("too_long");
 	}
 
+	@Test
+	void theFormsLookIsASetting() throws Exception {
+		Client owner = loggedIn("owner@example.com");
+		// Defaults: what the forms use today.
+		assertThat(ok(owner.get("/api/config/form-settings")).get("appearance").toString())
+			.isEqualTo("{\"accent\":\"#008768\",\"size\":90,\"font\":\"jakarta\"}");
+		String base = settings(15);
+		java.util.function.Function<String, String> with = (look) -> base.substring(0, base.length() - 1)
+				+ ",\"appearance\":" + look + "}";
+		HttpResponse<String> bad = owner.put("/api/config/form-settings",
+				with.apply("{\"accent\":\"#00a37b\",\"size\":95,\"font\":\"comic-sans\"}"));
+		assertThat(bad.statusCode()).isEqualTo(400);
+		assertThat(bad.body()).contains("appearance.accent: low_contrast", "appearance.size: one of 90, 100, 110",
+				"appearance.font: one of jakarta, inter, dm-sans, manrope, poppins, outfit");
+		assertThat(owner.put("/api/config/form-settings", with.apply("{\"accent\":\"teal\"}")).body())
+			.contains("appearance.accent: a colour like #008768");
+		assertThat(owner.put("/api/config/form-settings", with.apply("{\"accent\":\"#FFCC00\"}")).body())
+			.contains("low_contrast");
+		// Today's teal, right on the 4.5:1 edge, saves.
+		assertThat(ok(owner.put("/api/config/form-settings", with.apply("{\"accent\":\"#008768\"}"))).get("appearance")
+			.get("accent").asString()).isEqualTo("#008768");
+		// A good look: saved, and both forms get it.
+		JsonNode saved = ok(owner.put("/api/config/form-settings",
+				with.apply("{\"accent\":\"#1D4ED8\",\"size\":110,\"font\":\"inter\"}")));
+		assertThat(saved.get("appearance").toString())
+			.isEqualTo("{\"accent\":\"#1d4ed8\",\"size\":110,\"font\":\"inter\"}");
+		assertThat(ok(client().get("/api/public/form?brand=" + BRAND + "&product=" + this.productId)).get("formSettings")
+			.get("appearance").get("accent").asString()).isEqualTo("#1d4ed8");
+		// Left out on a save (or one field of it): kept.
+		ok(owner.put("/api/config/form-settings", base));
+		ok(owner.put("/api/config/form-settings", with.apply("{\"size\":100}")));
+		assertThat(ok(owner.get("/api/config/form-settings")).get("appearance").toString())
+			.isEqualTo("{\"accent\":\"#1d4ed8\",\"size\":100,\"font\":\"inter\"}");
+	}
+
 	// ---------------------------------------------------------------- helpers
 
 	@Autowired

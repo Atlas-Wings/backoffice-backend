@@ -13,5 +13,15 @@ import ma.atlaswings.backoffice.user.UserResponse;
 public record FormSettingsResponse(int version, FormSettingsService.FormSettings.Dates dates,
 		FormSettingsService.FormSettings.Tickets tickets, FormSettingsService.FormSettings.Contact contact,
 		FormSettingsService.FormSettings.Help help, FormSettingsService.FormSettings.PaymentSettings payment,
-		boolean onlinePaymentAvailable, Instant updatedAt, UserResponse.Inviter updatedBy) {
+		boolean onlinePaymentAvailable, Instant updatedAt, UserResponse.Inviter updatedBy,
+		FormSettingsService.FormSettings.Appearance appearance) {
+
+	public FormSettingsResponse(int version, FormSettingsService.FormSettings.Dates dates,
+			FormSettingsService.FormSettings.Tickets tickets, FormSettingsService.FormSettings.Contact contact,
+			FormSettingsService.FormSettings.Help help, FormSettingsService.FormSettings.PaymentSettings payment,
+			boolean onlinePaymentAvailable, Instant updatedAt, UserResponse.Inviter updatedBy) {
+		this(version, dates, tickets, contact, help, payment, onlinePaymentAvailable, updatedAt, updatedBy,
+				FormSettingsService.FormSettings.Appearance.DEFAULT);
+	}
+
 }

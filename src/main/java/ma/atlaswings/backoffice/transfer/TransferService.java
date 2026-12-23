@@ -151,7 +151,7 @@ public class TransferService {
 				new TransferResponse.Rules(s.rules().flightRequiredForAirportPickup(), s.rules().freeCancellationHours()),
 				new TransferResponse.Texts(s.texts().trustLine(), s.texts().intro(), s.texts().infoBox(),
 						s.texts().thankYou(), termsUrl),
-				paymentView(s));
+				paymentView(s), this.formSettings.current().appearance());
 	}
 
 	/** The transfer form's deposit rule ("default" = the form settings' rule; batch 11). */

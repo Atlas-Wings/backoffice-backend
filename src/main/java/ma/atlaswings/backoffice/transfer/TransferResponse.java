@@ -15,7 +15,8 @@ public final class TransferResponse {
 	public record Settings(Brand brand, String currency, List<String> types, boolean roundTrip,
 			int roundTripDiscountPercent, Window window, List<Place> airports, List<Place> golfCourses,
 			List<Area> serviceArea, List<VehicleClass> vehicleClasses, List<Extra> extras, Rules rules, Texts texts,
-			Payment payment) {
+			Payment payment,
+			ma.atlaswings.backoffice.configuration.FormSettingsService.FormSettings.Appearance appearance) {
 	}
 
 	/**

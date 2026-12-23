@@ -32,7 +32,14 @@ public final class PublicFormResponse {
 	/** The form settings, plus the fixed list of messaging apps. */
 	/** @param payment online payment (batch 11): available (the owner's switch + Stripe set) and the time to pay */
 	public record Settings(FormSettings.Dates dates, FormSettings.Tickets tickets, FormSettings.Contact contact,
-			FormSettings.Help help, List<String> messagingApps, OnlinePayment payment) {
+			FormSettings.Help help, List<String> messagingApps, OnlinePayment payment,
+			FormSettings.Appearance appearance) {
+
+		public Settings(FormSettings.Dates dates, FormSettings.Tickets tickets, FormSettings.Contact contact,
+				FormSettings.Help help, List<String> messagingApps, OnlinePayment payment) {
+			this(dates, tickets, contact, help, messagingApps, payment, FormSettings.Appearance.DEFAULT);
+		}
+
 	}
 
 	/** @param holdMinutes batch 16: the spot hold on the last step, which is also the time to pay */
