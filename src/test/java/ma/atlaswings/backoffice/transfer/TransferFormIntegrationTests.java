@@ -25,6 +25,10 @@ import tools.jackson.databind.json.JsonMapper;
  */
 class TransferFormIntegrationTests extends IntegrationTestBase {
 
+	private static final String CORNERS = ma.atlaswings.backoffice.configuration.FormSettingsService.FormSettings.Appearance.DEFAULT_CORNERS;
+
+
+
 	private static final JsonMapper JSON = JsonMapper.builder().build();
 
 	private static final String BRAND = "brand_testtrf01";
@@ -134,7 +138,7 @@ class TransferFormIntegrationTests extends IntegrationTestBase {
 		assertThat(publicSettings.get("currency").asString()).isEqualTo("EUR");
 		// Batch 16c: the forms' look (defaults = today's teal, 90 %, Plus Jakarta Sans).
 		assertThat(publicSettings.get("appearance").toString())
-			.isEqualTo("{\"accent\":\"#008768\",\"size\":90,\"font\":\"jakarta\",\"header\":\"logo_name\"}");
+			.isEqualTo("{\"accent\":\"#008768\",\"size\":90,\"font\":\"jakarta\",\"header\":\"logo_name\",\"corners\":\"" + CORNERS + "\",\"background\":null}");
 		assertThat(publicSettings.get("types").toString()).isEqualTo("[\"airport\",\"cityToCity\",\"inCity\",\"golf\"]");
 		assertThat(publicSettings.get("vehicleClasses")).hasSize(2);
 		assertThat(publicSettings.get("vehicleClasses").get(0).get("name").asString()).isEqualTo("Test T sedan");

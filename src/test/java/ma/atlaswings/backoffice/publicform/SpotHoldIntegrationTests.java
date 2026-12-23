@@ -30,6 +30,10 @@ import tools.jackson.databind.json.JsonMapper;
  */
 class SpotHoldIntegrationTests extends IntegrationTestBase {
 
+	private static final String CORNERS = ma.atlaswings.backoffice.configuration.FormSettingsService.FormSettings.Appearance.DEFAULT_CORNERS;
+
+
+
 	private static final JsonMapper JSON = JsonMapper.builder().build();
 
 	private static final String BRAND = "brand_testhold1";
@@ -373,7 +377,7 @@ class SpotHoldIntegrationTests extends IntegrationTestBase {
 		Client owner = loggedIn("owner@example.com");
 		// Defaults: what the forms use today.
 		assertThat(ok(owner.get("/api/config/form-settings")).get("appearance").toString())
-			.isEqualTo("{\"accent\":\"#008768\",\"size\":90,\"font\":\"jakarta\",\"header\":\"logo_name\"}");
+			.isEqualTo("{\"accent\":\"#008768\",\"size\":90,\"font\":\"jakarta\",\"header\":\"logo_name\",\"corners\":\"" + CORNERS + "\",\"background\":null}");
 		String base = settings(15);
 		java.util.function.Function<String, String> with = (look) -> base.substring(0, base.length() - 1)
 				+ ",\"appearance\":" + look + "}";
@@ -393,7 +397,7 @@ class SpotHoldIntegrationTests extends IntegrationTestBase {
 		JsonNode saved = ok(owner.put("/api/config/form-settings",
 				with.apply("{\"accent\":\"#1D4ED8\",\"size\":110,\"font\":\"inter\"}")));
 		assertThat(saved.get("appearance").toString())
-			.isEqualTo("{\"accent\":\"#1d4ed8\",\"size\":110,\"font\":\"inter\",\"header\":\"logo_name\"}");
+			.isEqualTo("{\"accent\":\"#1d4ed8\",\"size\":110,\"font\":\"inter\",\"header\":\"logo_name\",\"corners\":\"" + CORNERS + "\",\"background\":null}");
 		assertThat(ok(client().get("/api/public/form?brand=" + BRAND + "&product=" + this.productId)).get("formSettings")
 			.get("appearance").get("accent").asString()).isEqualTo("#1d4ed8");
 		// Size: 50 to 150 in steps of 5; the transfer form reads the same settings.
@@ -414,11 +418,26 @@ class SpotHoldIntegrationTests extends IntegrationTestBase {
 			.get("appearance").get("header").asString()).isEqualTo("logo_only");
 		assertThat(ok(client().get("/api/public/form?brand=" + BRAND + "&product=" + this.productId))
 			.get("formSettings").get("appearance").get("header").asString()).isEqualTo("logo_only");
+		// Corners and background: a fixed list each, on the public form too.
+		assertThat(owner.put("/api/config/form-settings", with.apply("{\"corners\":\"pill\",\"background\":\"black\"}"))
+			.body()).contains("appearance.corners: sharp, soft or round", "appearance.background: white, warm or grey");
+		JsonNode look = ok(owner.put("/api/config/form-settings", with.apply("{\"corners\":\"round\",\"background\":\"warm\"}")))
+			.get("appearance");
+		assertThat(look.get("corners").asString() + look.get("background").asString()).isEqualTo("roundwarm");
+		JsonNode publicLook = ok(client().get("/api/public/form?brand=" + BRAND + "&product=" + this.productId))
+			.get("formSettings").get("appearance");
+		assertThat(publicLook.get("corners").asString() + publicLook.get("background").asString()).isEqualTo("roundwarm");
+		// A size change keeps it; {"background": null} goes back to each form's own look.
+		assertThat(ok(owner.put("/api/config/form-settings", with.apply("{\"size\":95}"))).get("appearance")
+			.get("background").asString()).isEqualTo("warm");
+		JsonNode reset = ok(owner.put("/api/config/form-settings", with.apply("{\"corners\":\"" + CORNERS
+				+ "\",\"background\":null}"))).get("appearance");
+		assertThat(reset.get("background").isNull()).isTrue();
 		// Left out on a save (or one field of it): kept.
 		ok(owner.put("/api/config/form-settings", base));
 		ok(owner.put("/api/config/form-settings", with.apply("{\"size\":100}")));
 		assertThat(ok(owner.get("/api/config/form-settings")).get("appearance").toString())
-			.isEqualTo("{\"accent\":\"#1d4ed8\",\"size\":100,\"font\":\"inter\",\"header\":\"logo_only\"}");
+			.isEqualTo("{\"accent\":\"#1d4ed8\",\"size\":100,\"font\":\"inter\",\"header\":\"logo_only\",\"corners\":\"" + CORNERS + "\",\"background\":null}");
 	}
 
 	// ---------------------------------------------------------------- helpers

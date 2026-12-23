@@ -241,7 +241,7 @@ public class FormSettingsService {
 			reasons.add("appearance: required object");
 			return before;
 		}
-		keys(node, "appearance.", Set.of("accent", "size", "font", "header"), reasons);
+		keys(node, "appearance.", Set.of("accent", "size", "font", "header", "corners", "background"), reasons);
 		String accent = before.accent();
 		if (node.has("accent")) {
 			JsonNode value = node.get("accent");
@@ -291,7 +291,27 @@ public class FormSettingsService {
 				header = text;
 			}
 		}
-		return new FormSettings.Appearance(accent, size, font, header);
+		String corners = choice(node, "corners", FormSettings.Appearance.CORNERS, before.corners(),
+				"appearance.corners: sharp, soft or round", reasons);
+		// Background: null = each form keeps its own look (booking white, transfer warm); a value applies to both.
+		String background = (node.has("background") && node.get("background").isNull()) ? null
+				: choice(node, "background", FormSettings.Appearance.BACKGROUNDS, before.background(),
+						"appearance.background: white, warm or grey", reasons);
+		return new FormSettings.Appearance(accent, size, font, header, corners, background);
+	}
+
+	/** One of a fixed list; left out = kept. */
+	private static String choice(JsonNode node, String field, List<String> allowed, String before, String reason,
+			List<String> reasons) {
+		if (!node.has(field)) {
+			return before;
+		}
+		String text = node.get(field).isString() ? node.get(field).asString() : "";
+		if (!allowed.contains(text)) {
+			reasons.add(reason);
+			return before;
+		}
+		return text;
 	}
 
 	/**
@@ -330,10 +350,14 @@ public class FormSettingsService {
 		int size = node.path("size").asInt(d.size());
 		String font = node.path("font").asString(d.font());
 		String header = node.path("header").asString(d.header());
+		String corners = node.path("corners").asString(d.corners());
+		String background = node.path("background").isString() ? node.path("background").asString() : null;
 		return new FormSettings.Appearance(accent.matches("#[0-9a-fA-F]{6}") ? accent : d.accent(),
 				FormSettings.Appearance.validSize(size) ? size : d.size(),
 				FormSettings.Appearance.FONTS.contains(font) ? font : d.font(),
-				FormSettings.Appearance.HEADERS.contains(header) ? header : d.header());
+				FormSettings.Appearance.HEADERS.contains(header) ? header : d.header(),
+				FormSettings.Appearance.CORNERS.contains(corners) ? corners : d.corners(),
+				(background != null && FormSettings.Appearance.BACKGROUNDS.contains(background)) ? background : null);
 	}
 
 	/** The stored payment section; missing (older saves) = off, no deposit, 30 minutes. */
@@ -466,11 +490,28 @@ public class FormSettingsService {
 		 * @param size 50 to 150 (%), in steps of 5 (owner, 2026-12-23)
 		 * @param font one of FONTS
 		 * @param header logo_name (the logo and the brand name, default) or logo_only
+		 * @param corners sharp, soft or round (owner, 2026-12-23)
+		 * @param background white, warm or grey; null = each form's own look (booking white, transfer warm)
 		 */
-		public record Appearance(String accent, int size, String font, String header) {
+		public record Appearance(String accent, int size, String font, String header, String corners,
+				String background) {
 
 			/** The header styles (owner, 2026-12-23). */
 			public static final List<String> HEADERS = List.of("logo_name", "logo_only");
+
+			public static final List<String> CORNERS = List.of("sharp", "soft", "round");
+
+			public static final List<String> BACKGROUNDS = List.of("white", "warm", "grey");
+
+			/** What the forms use today (2026-12-23): soft corners on both. */
+			public static final String DEFAULT_CORNERS = "soft";
+
+			/** None: the booking form stays white and the transfer form warm until the owner picks one. */
+			public static final String DEFAULT_BACKGROUND = null;
+
+			public Appearance(String accent, int size, String font, String header) {
+				this(accent, size, font, header, DEFAULT_CORNERS, DEFAULT_BACKGROUND);
+			}
 
 			public Appearance(String accent, int size, String font) {
 				this(accent, size, font, "logo_name");
