@@ -105,8 +105,12 @@ public class MySessions {
 				(RowCallbackHandler) (row) -> rowKeys.put(row.getString("session_id"), row.getString("primary_id")),
 				userId.toString());
 		List<SignedIn> result = new ArrayList<>();
-		this.sessions.findByPrincipalName(userId.toString()).forEach((id, session) -> {
-			if (session.getAttribute(SessionLogin.LOGIN_AT_ATTRIBUTE) == null || session.isExpired()) {
+		// One session at a time: findByPrincipalName joins the attribute rows without an ORDER BY and can split a
+		// session in two when its rows come back interleaved with another's (a session then went missing).
+		rowKeys.keySet().stream().sorted().forEach((id) -> {
+			Session session = this.sessions.findById(id);
+			if (session == null || session.getAttribute(SessionLogin.LOGIN_AT_ATTRIBUTE) == null
+					|| session.isExpired()) {
 				return;
 			}
 			String publicId = session.getAttribute(SessionLogin.PUBLIC_ID_ATTRIBUTE);
