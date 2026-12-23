@@ -23,13 +23,26 @@ import java.util.Map;
  * @param note batch 16: the customer's note (step 3), optional, at most 500 characters; kept in formDetails.note
  * @param promoCode batch 17: optional; checked again by the server, which works out the price
  * @param safety batch 19: [{kind, quantity}] of the option's active safety items (optional)
+ * @param leadToken batch 21: the form's unfinished booking, marked CONVERTED once the request is saved (optional)
  */
 public record PublicRequest(String productRef, String productName, String brandId, Map<String, Object> channel,
 		String optionId, String date, String time, Map<String, Object> tickets, List<Extra> extras,
 		String pickupAddress, String fullName, Phone phone, String email, Messaging messaging, String language,
 		Map<String, Object> browser, String website, String startedAt, Pickup pickup, Boolean guide,
 		String vehicleClassId, String payment, Pickup dropoff, String holdToken, String note, String promoCode,
-		List<Safety> safety) {
+		List<Safety> safety, String leadToken) {
+
+	/** Without a lead (batch 21). */
+	public PublicRequest(String productRef, String productName, String brandId, Map<String, Object> channel,
+			String optionId, String date, String time, Map<String, Object> tickets, List<Extra> extras,
+			String pickupAddress, String fullName, Phone phone, String email, Messaging messaging, String language,
+			Map<String, Object> browser, String website, String startedAt, Pickup pickup, Boolean guide,
+			String vehicleClassId, String payment, Pickup dropoff, String holdToken, String note, String promoCode,
+			List<Safety> safety) {
+		this(productRef, productName, brandId, channel, optionId, date, time, tickets, extras, pickupAddress, fullName,
+				phone, email, messaging, language, browser, website, startedAt, pickup, guide, vehicleClassId, payment,
+				dropoff, holdToken, note, promoCode, safety, null);
+	}
 
 	/** Without safety items (batch 19). */
 	public PublicRequest(String productRef, String productName, String brandId, Map<String, Object> channel,
@@ -39,7 +52,7 @@ public record PublicRequest(String productRef, String productName, String brandI
 			String vehicleClassId, String payment, Pickup dropoff, String holdToken, String note, String promoCode) {
 		this(productRef, productName, brandId, channel, optionId, date, time, tickets, extras, pickupAddress, fullName,
 				phone, email, messaging, language, browser, website, startedAt, pickup, guide, vehicleClassId, payment,
-				dropoff, holdToken, note, promoCode, null);
+				dropoff, holdToken, note, promoCode, null, null);
 	}
 
 	/** Batch 19: a safety item and how many. */

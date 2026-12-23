@@ -96,7 +96,10 @@ public class SecurityConfig {
 				.requestMatchers(HttpMethod.POST, "/api/public/requests", "/api/public/transfer/quote",
 						"/api/public/transfer/requests", "/api/public/payments/cancel",
 						"/api/public/payments/stripe/webhook", "/api/public/holds", "/api/public/holds/*/release",
-						"/api/public/promo/check")
+						"/api/public/promo/check", "/api/public/leads")
+				.permitAll()
+				// Batch 21: the form's unfinished booking (step 3 updates).
+				.requestMatchers(HttpMethod.PUT, "/api/public/leads/*")
 				.permitAll();
 			if (openApiDocs) {
 				requests.requestMatchers(HttpMethod.GET, API_DOCS_PATHS).permitAll();
@@ -174,7 +177,7 @@ public class SecurityConfig {
 		}
 		CorsConfiguration config = new CorsConfiguration();
 		config.setAllowedOriginPatterns(allowed);
-		config.setAllowedMethods(List.of("GET", "POST"));
+		config.setAllowedMethods(List.of("GET", "POST", "PUT"));
 		config.setAllowedHeaders(List.of("Content-Type", "Accept", "Idempotency-Key"));
 		config.setExposedHeaders(List.of("Retry-After"));
 		config.setAllowCredentials(false);

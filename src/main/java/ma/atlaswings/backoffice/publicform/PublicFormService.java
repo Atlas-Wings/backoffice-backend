@@ -102,14 +102,18 @@ public class PublicFormService {
 
 	private final SpotHolds holds;
 
+	/** Batch 21: the unfinished bookings. */
+	private final BookingLeads leads;
+
 	private final org.springframework.transaction.support.TransactionTemplate transactions;
 
 	public PublicFormService(JdbcTemplate jdbc, ProductCalendarService calendar, FormSettingsService formSettings,
 			BookingService bookings, ProductImageService images, Clock clock,
 			@Value("${app.time-zone}") String timeZone, ma.atlaswings.backoffice.payment.OnlinePaymentService payments,
 			RequestClaims claims, ma.atlaswings.backoffice.booking.BookingEmails bookingEmails, SpotHolds holds,
-			org.springframework.transaction.PlatformTransactionManager transactions) {
+			org.springframework.transaction.PlatformTransactionManager transactions, BookingLeads leads) {
 		this.holds = holds;
+		this.leads = leads;
 		this.transactions = new org.springframework.transaction.support.TransactionTemplate(transactions);
 		this.bookingEmails = bookingEmails;
 		this.payments = payments;
@@ -416,6 +420,184 @@ public class PublicFormService {
 		});
 	}
 
+	// ---------------------------------------------------------------- batch 21: unfinished bookings
+
+	/**
+	 * What the form sends about an unfinished booking (all optional on an update).
+	 * @param pickup zone, address or later
+	 * @param step 2 (trip chosen) or 3 (filling the details)
+	 */
+	public record LeadRequest(String productId, String optionId, String date, String time,
+			Map<String, Object> tickets, List<PublicRequest.Extra> extras, List<PublicRequest.Safety> safety,
+			String pickup, java.math.BigDecimal estimatedTotal, String fullName, String email,
+			PublicRequest.Phone phone, String language, Integer step) {
+	}
+
+	/** @param created false = the visitor's open lead for this product and day was updated (same token) */
+	public record LeadSaved(String token, @com.fasterxml.jackson.annotation.JsonIgnore boolean created) {
+	}
+
+	/**
+	 * Step 2 done: saves the trip (checked like a hold, no seat check). The visitor's open lead for the same product
+	 * and day is updated instead.
+	 * @throws PublicFormException 400 invalid_request {reasons}, the brand and product errors of /form
+	 */
+	public LeadSaved createLead(String brandParam, LeadRequest in, String visitor) {
+		if (in == null) {
+			throw PublicFormException.invalid(Map.of("body", "required"));
+		}
+		BrandRow brand = brand(brandParam);
+		Map<String, String> reasons = new LinkedHashMap<>();
+		BookingLeads.Values values = leadValues(brand, in, null, reasons);
+		BookingLeads.Lead open = this.leads.openFor(visitor, values.productId(), values.date());
+		if (open != null) {
+			this.leads.update(open.id(), leadValues(brand, in, open, new LinkedHashMap<>()));
+			return new LeadSaved(open.token(), false);
+		}
+		return new LeadSaved(this.leads.create(values, visitor), true);
+	}
+
+	/**
+	 * Step 3: what was sent replaces what was stored (left out = kept). A converted lead: nothing changes.
+	 * @throws PublicFormException 404 lead_not_found, 400 invalid_request {reasons}
+	 */
+	public void updateLead(String token, LeadRequest in) {
+		BookingLeads.Lead lead = this.leads.find(token);
+		if (lead == null) {
+			throw new PublicFormException(HttpStatus.NOT_FOUND, "lead_not_found", "No such lead");
+		}
+		if (BookingLeads.CONVERTED.equals(lead.status()) || in == null) {
+			return;
+		}
+		String publicId = this.jdbc.queryForList("SELECT public_id FROM brands WHERE id = ?", String.class,
+				lead.brandId()).stream().findFirst().orElse(null);
+		this.leads.update(lead.id(), leadValues(brand(publicId), in, lead, new LinkedHashMap<>()));
+	}
+
+	/** The lead's values: what was sent, else what was stored; everything checked. */
+	private BookingLeads.Values leadValues(BrandRow brand, LeadRequest in, BookingLeads.Lead stored,
+			Map<String, String> reasons) {
+		String productId = (in.productId() != null || stored == null) ? in.productId() : stored.productId().toString();
+		String optionId = (in.optionId() != null || stored == null) ? in.optionId() : stored.optionId().toString();
+		String date = (in.date() != null || stored == null) ? in.date() : stored.date().toString();
+		String time = (in.time() != null || stored == null) ? in.time() : stored.time();
+		Map<String, Object> given = (in.tickets() != null || stored == null) ? in.tickets()
+				: new LinkedHashMap<>(stored.tickets());
+		Found found = product(productId, brand);
+		ProductRequest product = found.product();
+		FormSettings settings = this.formSettings.current();
+		Option option = option(product, optionId, reasons);
+		found.inactive(optionId, reasons);
+		When when = (option != null) ? when(option, date, time, settings, reasons) : null;
+		Map<String, Integer> people = new LinkedHashMap<>();
+		if (option != null) {
+			tickets(product, option, given, settings, people, reasons);
+		}
+		// The choices summary: replaced one by one when sent.
+		Map<String, Object> choices = new LinkedHashMap<>((stored != null) ? stored.choices() : Map.of());
+		if (in.extras() != null) {
+			List<Map<String, Object>> extras = new ArrayList<>();
+			for (PublicRequest.Extra e : in.extras()) {
+				if (e == null || blank(e.id()) || e.id().length() > 64 || e.quantity() == null || e.quantity() < 1
+						|| e.quantity() > 99) {
+					reasons.putIfAbsent("extras", "invalid");
+					continue;
+				}
+				extras.add(Map.of("id", e.id().strip(), "quantity", e.quantity()));
+			}
+			choices.put("extras", extras);
+		}
+		if (in.safety() != null) {
+			List<Map<String, Object>> safety = new ArrayList<>();
+			for (PublicRequest.Safety s : in.safety()) {
+				if (s == null || s.kind() == null || !ma.atlaswings.backoffice.product.SafetyKinds.NAMES.containsKey(
+						s.kind()) || s.quantity() == null || s.quantity() < 1
+						|| s.quantity() > ma.atlaswings.backoffice.product.SafetyKinds.MAX_QUANTITY) {
+					reasons.putIfAbsent("safety", "invalid");
+					continue;
+				}
+				safety.add(Map.of("kind", s.kind(), "quantity", s.quantity()));
+			}
+			choices.put("safety", safety);
+		}
+		if (in.pickup() != null) {
+			if (!List.of("zone", "address", "later").contains(in.pickup())) {
+				reasons.put("pickup", "invalid");
+			}
+			else {
+				choices.put("pickup", in.pickup());
+			}
+		}
+		if (choices.size() > 3 || (in.extras() != null && in.extras().size() > 30)
+				|| (in.safety() != null && in.safety().size() > 10)) {
+			reasons.putIfAbsent("extras", "invalid");
+		}
+		java.math.BigDecimal total = (stored != null) ? stored.estimatedTotal() : null;
+		if (in.estimatedTotal() != null) {
+			if (in.estimatedTotal().signum() < 0 || in.estimatedTotal().compareTo(new java.math.BigDecimal("1000000")) > 0
+					|| in.estimatedTotal().stripTrailingZeros().scale() > 2) {
+				reasons.put("estimatedTotal", "invalid");
+			}
+			else {
+				total = in.estimatedTotal().setScale(2, java.math.RoundingMode.HALF_UP);
+			}
+		}
+		String fullName = (stored != null) ? stored.fullName() : null;
+		if (in.fullName() != null) {
+			String value = in.fullName().strip();
+			if (value.isEmpty() || value.length() > 100) {
+				reasons.put("fullName", "invalid");
+			}
+			else {
+				fullName = value;
+			}
+		}
+		String email = (stored != null) ? stored.email() : null;
+		if (in.email() != null) {
+			String value = in.email().strip();
+			if (value.length() > 254 || !EMAIL.matcher(value).matches()) {
+				reasons.put("email", "invalid");
+			}
+			else {
+				email = value;
+			}
+		}
+		String phone = (stored != null) ? stored.phone() : null;
+		if (in.phone() != null) {
+			String value = (in.phone().e164() != null) ? in.phone().e164().strip() : "";
+			if (!value.matches("^\\+[1-9][0-9]{6,14}$")) {
+				reasons.put("phone.e164", "invalid");
+			}
+			else {
+				phone = value;
+			}
+		}
+		String language = (stored != null) ? stored.language() : null;
+		if (in.language() != null) {
+			String value = in.language().strip();
+			if (!value.matches("^[A-Za-z]{2,5}$")) {
+				reasons.put("language", "invalid");
+			}
+			else {
+				language = value.toLowerCase(Locale.ROOT);
+			}
+		}
+		int step = (stored != null) ? stored.lastStep() : 2;
+		if (in.step() != null) {
+			if (in.step() != 2 && in.step() != 3) {
+				reasons.put("step", "invalid");
+			}
+			else {
+				step = in.step();
+			}
+		}
+		if (!reasons.isEmpty()) {
+			throw PublicFormException.invalid(reasons);
+		}
+		return new BookingLeads.Values(brand.id(), found.id(), option.id(), option.name(), when.date(), when.time(),
+				people, choices, total, fullName, email, phone, language, step);
+	}
+
 	/** @throws PublicFormException 404 hold_not_found */
 	public HoldStatus holdStatus(String token) {
 		SpotHolds.Hold hold = this.holds.find(token);
@@ -705,6 +887,16 @@ public class PublicFormService {
 		catch (ma.atlaswings.backoffice.promo.PromoService.Rejected ex) {
 			// Batch 17: 409 promo_invalid {reason, min?}, the same as the check.
 			throw ma.atlaswings.backoffice.promo.PublicPromoController.invalid(ex);
+		}
+		// Batch 21: the unfinished booking is done (never fails the booking).
+		if (outcome.reference() != null && !blank(in.leadToken())) {
+			try {
+				this.leads.convert(in.leadToken(), this.jdbc.queryForObject(
+						"SELECT id FROM bookings WHERE reference = ?", UUID.class, outcome.reference()));
+			}
+			catch (RuntimeException ex) {
+				logger.warn("Could not mark the lead of {} converted", outcome.reference(), ex);
+			}
 		}
 		if (outcome.reference() != null && hold != null) {
 			this.holds.convert(hold.token(), this.jdbc.queryForObject("SELECT id FROM bookings WHERE reference = ?",

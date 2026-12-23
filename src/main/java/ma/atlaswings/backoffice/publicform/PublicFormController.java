@@ -53,11 +53,17 @@ public class PublicFormController {
 
 	private final AttemptLimiter holds;
 
+	/** Batch 21: lead creates and updates per IP per 10 minutes. */
+	static final int LEADS = 60;
+
+	private final AttemptLimiter leads;
+
 	public PublicFormController(PublicFormService service, Clock clock) {
 		this.service = service;
 		this.reads = new AttemptLimiter(READS, Duration.ofMinutes(10), clock);
 		this.sends = new AttemptLimiter(SENDS, Duration.ofHours(1), clock);
 		this.holds = new AttemptLimiter(HOLDS, Duration.ofMinutes(10), clock);
+		this.leads = new AttemptLimiter(LEADS, Duration.ofMinutes(10), clock);
 	}
 
 	@Operation(summary = "The booking form: brand, form settings and the product",
@@ -129,6 +135,30 @@ public class PublicFormController {
 		return ResponseEntity.noContent().build();
 	}
 
+	@Operation(summary = "Save an unfinished booking (batch 21)",
+			description = "After step 2. {productId, optionId, date, time, tickets, extras?, safety?, pickup? (zone | "
+					+ "address | later), estimatedTotal?, fullName?, email?, phone?, language?, step?} → 201 {token}; the "
+					+ "visitor's open lead for the same product and day → 200 {token} (the same, updated). 400 "
+					+ "invalid_request {reasons}, the brand and product errors of /form, 429 too_many_requests.")
+	@PostMapping("/leads")
+	public ResponseEntity<PublicFormService.LeadSaved> createLead(@RequestParam(required = false) String brand,
+			@RequestBody(required = false) PublicFormService.LeadRequest body, HttpServletRequest request) {
+		limit(this.leads, request);
+		PublicFormService.LeadSaved saved = this.service.createLead(brand, body, visitor(request));
+		return ResponseEntity.status(saved.created() ? HttpStatus.CREATED : HttpStatus.OK).body(saved);
+	}
+
+	@Operation(summary = "Update an unfinished booking (batch 21)",
+			description = "Step 3: the fields sent replace the stored ones. 204 (also for a converted lead: nothing "
+					+ "changes). 404 lead_not_found, 400 invalid_request {reasons}, 429 too_many_requests.")
+	@org.springframework.web.bind.annotation.PutMapping("/leads/{token}")
+	public ResponseEntity<Void> updateLead(@PathVariable String token,
+			@RequestBody(required = false) PublicFormService.LeadRequest body, HttpServletRequest request) {
+		limit(this.leads, request);
+		this.service.updateLead(token, body);
+		return ResponseEntity.noContent().build();
+	}
+
 	/** sha-256 of the IP and the browser: who holds what (at most 2 active holds each). */
 	static String visitor(HttpServletRequest request) {
 		String ua = request.getHeader("User-Agent");
@@ -172,6 +202,7 @@ public class PublicFormController {
 		this.reads.clear();
 		this.sends.clear();
 		this.holds.clear();
+		this.leads.clear();
 	}
 
 	private static void limit(AttemptLimiter limiter, HttpServletRequest request) {
