@@ -127,14 +127,30 @@ public record ProductRequest(String name, UUID categoryId, String overview, Stri
 	 * @param schedule weekdays and start times (V41); startTimes = the times it makes (kept by the server)
 	 * @param people travelers (one price) or byType (V42); left out = byType with the product's enabled types
 	 * @param active batch 17: off = not on the booking form (bookings already made stay); left out = on
+	 * @param safety batch 19: the option's safety items (booster, child seat), in order; null = none
 	 */
 	public record Option(UUID id, String name, String description, Integer durationMinutes, List<String> startTimes,
 			List<String> included, List<String> notIncluded, List<OptionPrice> prices, OptionPickup pickup,
 			Capacity capacity, OptionGuide guide, OptionDropoff dropoff, String privacy, OptionItinerary itinerary,
-			OptionSchedule schedule, OptionPeople people, List<UUID> perkIds, Boolean active) {
+			OptionSchedule schedule, OptionPeople people, List<UUID> perkIds, Boolean active, List<SafetyItem> safety) {
 
 		public Option {
 			active = !Boolean.FALSE.equals(active);
+		}
+
+		/** Without safety items (batch 19). */
+		public Option(UUID id, String name, String description, Integer durationMinutes, List<String> startTimes,
+				List<String> included, List<String> notIncluded, List<OptionPrice> prices, OptionPickup pickup,
+				Capacity capacity, OptionGuide guide, OptionDropoff dropoff, String privacy, OptionItinerary itinerary,
+				OptionSchedule schedule, OptionPeople people, List<UUID> perkIds, Boolean active) {
+			this(id, name, description, durationMinutes, startTimes, included, notIncluded, prices, pickup, capacity,
+					guide, dropoff, privacy, itinerary, schedule, people, perkIds, active, null);
+		}
+
+		/** Batch 19: the active safety items, in order (the form offers these). */
+		public List<SafetyItem> activeSafety() {
+			return (this.safety == null) ? List.of()
+					: this.safety.stream().filter((s) -> Boolean.TRUE.equals(s.active())).toList();
 		}
 
 		/** Without on/off (batch 17): on. */
@@ -143,7 +159,7 @@ public record ProductRequest(String name, UUID categoryId, String overview, Stri
 				Capacity capacity, OptionGuide guide, OptionDropoff dropoff, String privacy, OptionItinerary itinerary,
 				OptionSchedule schedule, OptionPeople people, List<UUID> perkIds) {
 			this(id, name, description, durationMinutes, startTimes, included, notIncluded, prices, pickup, capacity,
-					guide, dropoff, privacy, itinerary, schedule, people, perkIds, true);
+					guide, dropoff, privacy, itinerary, schedule, people, perkIds, true, null);
 		}
 
 		/** On the booking form. */
@@ -178,21 +194,21 @@ public record ProductRequest(String name, UUID categoryId, String overview, Stri
 		public Option withItinerary(OptionItinerary value) {
 			return new Option(this.id, this.name, this.description, this.durationMinutes, this.startTimes,
 					this.included, this.notIncluded, this.prices, this.pickup, this.capacity, this.guide, this.dropoff,
-					this.privacy, value, this.schedule, this.people, this.perkIds, this.active);
+					this.privacy, value, this.schedule, this.people, this.perkIds, this.active, this.safety);
 		}
 
 		/** The same option with these perks. */
 		public Option withPerkIds(List<UUID> value) {
 			return new Option(this.id, this.name, this.description, this.durationMinutes, this.startTimes,
 					this.included, this.notIncluded, this.prices, this.pickup, this.capacity, this.guide, this.dropoff,
-					this.privacy, this.itinerary, this.schedule, this.people, value, this.active);
+					this.privacy, this.itinerary, this.schedule, this.people, value, this.active, this.safety);
 		}
 
 		/** The same option with these people and prices. */
 		public Option withPeople(OptionPeople value, List<OptionPrice> pricesValue) {
 			return new Option(this.id, this.name, this.description, this.durationMinutes, this.startTimes,
 					this.included, this.notIncluded, pricesValue, this.pickup, this.capacity, this.guide, this.dropoff,
-					this.privacy, this.itinerary, this.schedule, value, this.perkIds, this.active);
+					this.privacy, this.itinerary, this.schedule, value, this.perkIds, this.active, this.safety);
 		}
 
 		/** Without pickup zones, own capacity, guide or drop-off. */
@@ -209,6 +225,17 @@ public record ProductRequest(String name, UUID categoryId, String overview, Stri
 					null, null, null);
 		}
 
+	}
+
+	/**
+	 * A safety item of one option (batch 19).
+	 * @param kind booster or child_seat (see SafetyKinds)
+	 * @param active offered on the form
+	 * @param price per unit, EUR, 0 = free
+	 * @param maxQuantity per booking, 1..20; null = up to 20
+	 * @param position the order on the form (renumbered 0..n-1 on save)
+	 */
+	public record SafetyItem(String kind, Boolean active, BigDecimal price, Integer maxQuantity, Integer position) {
 	}
 
 	/**

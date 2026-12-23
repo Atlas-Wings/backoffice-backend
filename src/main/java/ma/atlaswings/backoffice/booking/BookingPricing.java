@@ -194,4 +194,31 @@ public final class BookingPricing {
 	public record ExtraLine(UUID id, String name, String type, String pricing, int quantity, BigDecimal amount) {
 	}
 
+	/** Batch 19: a safety item on the booking: quantity × unitPrice (no day price change, like add-ons). */
+	public record SafetyLine(String kind, String name, int quantity, BigDecimal unitPrice, BigDecimal amount) {
+	}
+
+	/** The safety items chosen, priced from the option (the caller checked them). */
+	static List<SafetyLine> safety(Option option, List<BookingInput.SafetyChoice> chosen) {
+		List<SafetyLine> lines = new ArrayList<>();
+		if (option == null || chosen == null) {
+			return lines;
+		}
+		for (BookingInput.SafetyChoice choice : chosen) {
+			ma.atlaswings.backoffice.product.ProductRequest.SafetyItem item = option.activeSafety()
+				.stream()
+				.filter((s) -> s.kind().equals(choice.kind()))
+				.findFirst()
+				.orElse(null);
+			if (item == null || choice.quantity() == null || choice.quantity() < 1) {
+				continue;
+			}
+			BigDecimal unit = money(item.price());
+			lines.add(new SafetyLine(item.kind(), ma.atlaswings.backoffice.product.SafetyKinds.name(item.kind()),
+					choice.quantity(), unit, unit.multiply(BigDecimal.valueOf(choice.quantity())).setScale(2,
+							RoundingMode.HALF_UP)));
+		}
+		return lines;
+	}
+
 }

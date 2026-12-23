@@ -581,6 +581,33 @@ public class PublicFormService {
 		if (pickup != null && pickup.length() > 200) {
 			reasons.put("pickupAddress", "too_long");
 		}
+		// Batch 19: the safety items: active on the option, each once, 1..its limit.
+		List<BookingInput.SafetyChoice> safety = new ArrayList<>();
+		if (in.safety() != null && option != null) {
+			java.util.Set<String> seen = new java.util.HashSet<>();
+			for (PublicRequest.Safety s : in.safety()) {
+				if (s == null || s.kind() == null || s.quantity() == null || s.quantity() < 1 || !seen.add(s.kind())) {
+					reasons.putIfAbsent("safety", "invalid");
+					continue;
+				}
+				ProductRequest.SafetyItem item = option.activeSafety()
+					.stream()
+					.filter((x) -> x.kind().equals(s.kind()))
+					.findFirst()
+					.orElse(null);
+				if (item == null) {
+					reasons.putIfAbsent("safety", "not_offered");
+					continue;
+				}
+				int max = (item.maxQuantity() != null) ? item.maxQuantity()
+						: ma.atlaswings.backoffice.product.SafetyKinds.MAX_QUANTITY;
+				if (s.quantity() > max) {
+					reasons.putIfAbsent("safety", "over_max");
+					continue;
+				}
+				safety.add(new BookingInput.SafetyChoice(s.kind(), s.quantity()));
+			}
+		}
 		// Batch 16: the customer's note (step 3): trimmed, at most 500 characters, none when empty.
 		String note = blank(in.note()) ? null : in.note().strip();
 		if (note != null && note.length() > 500) {
@@ -652,7 +679,7 @@ public class PublicFormService {
 		}
 		BookingInput booking = new BookingInput(found.id(), option.id(), date.toString(), time, people, extras, pickup,
 				null, new BookingInput.Customer(fullName, phone, email), brand.id(), channel(tracking), "NEW", null,
-				pickupPoint, Boolean.TRUE.equals(in.guide()), vehicleClassId, dropoffPoint);
+				pickupPoint, Boolean.TRUE.equals(in.guide()), vehicleClassId, dropoffPoint, safety);
 		FormOutcome outcome;
 		try {
 			outcome = this.bookings.createFromForm(booking, details, in.promoCode());
@@ -717,6 +744,9 @@ public class PublicFormService {
 			}
 			else if (reason.startsWith("extras")) {
 				reasons.putIfAbsent("extras", "invalid");
+			}
+			else if (reason.startsWith("safety")) {
+				reasons.putIfAbsent("safety", reason.contains("not offered") ? "not_offered" : "invalid");
 			}
 			else if (reason.startsWith("guide")) {
 				reasons.putIfAbsent("guide", "not_offered");
@@ -1174,7 +1204,11 @@ public class PublicFormService {
 					OptionDefaults.itinerary(o.itinerary()), OptionDefaults.schedule(o).weekdays(),
 					peopleOf(p, o, infantsCount, vehicleNames), OptionDefaults.schedule(o).mode(),
 					OptionDefaults.open(o) ? OptionDefaults.schedule(o).windows() : List.of(),
-					OptionDefaults.perkIds(p, o)))
+					OptionDefaults.perkIds(p, o),
+					o.activeSafety().stream()
+						.map((s) -> new PublicFormResponse.Safety(s.kind(),
+								ma.atlaswings.backoffice.product.SafetyKinds.name(s.kind()), s.price(), s.maxQuantity()))
+						.toList()))
 			.toList();
 		List<PublicFormResponse.PeopleType> types = p.peopleTypes()
 			.stream()

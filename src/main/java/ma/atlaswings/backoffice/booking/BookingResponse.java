@@ -94,7 +94,16 @@ public final class BookingResponse {
 	 */
 	public record Price(List<PeopleLine> people, List<ExtraLine> extras, BigDecimal total, BigDecimal depositDue,
 			BigDecimal amountPaid, BigDecimal leftToPay, Payment paymentRule, BigDecimal pickupPrice,
-			BigDecimal guidePrice, BigDecimal dropoffPrice, PromoCopy promo, BigDecimal totalBeforePromo) {
+			BigDecimal guidePrice, BigDecimal dropoffPrice, PromoCopy promo, BigDecimal totalBeforePromo,
+			List<BookingPricing.SafetyLine> safety) {
+
+		/** Without safety items (batch 19). */
+		public Price(List<PeopleLine> people, List<ExtraLine> extras, BigDecimal total, BigDecimal depositDue,
+				BigDecimal amountPaid, BigDecimal leftToPay, Payment paymentRule, BigDecimal pickupPrice,
+				BigDecimal guidePrice, BigDecimal dropoffPrice, PromoCopy promo, BigDecimal totalBeforePromo) {
+			this(people, extras, total, depositDue, amountPaid, leftToPay, paymentRule, pickupPrice, guidePrice,
+					dropoffPrice, promo, totalBeforePromo, List.of());
+		}
 
 		/** Without a promo (batch 17: promo = the code taken off; totalBeforePromo = total when none). */
 		public Price(List<PeopleLine> people, List<ExtraLine> extras, BigDecimal total, BigDecimal depositDue,

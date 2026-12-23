@@ -18,11 +18,25 @@ import java.util.UUID;
  * @param dropoff batch 13: the drop-off point {lat, lng, address?} for an option with drop-off mode radius
  * @param vehicleClassId byVehicle options (batch 6): the vehicle; left out = the cheapest that fits (or the
  * booking's vehicle on edit). Staff may pick a row that is too small (warning vehicle_too_small).
+ * @param safety batch 19: the safety items chosen [{kind, quantity}] (left out = none)
  */
 public record BookingInput(UUID productId, UUID optionId, String tripDate, String startTime,
 		Map<String, Integer> people, List<ExtraChoice> extras, String pickupAddress, String flight, Customer customer,
 		UUID brandId, UUID channelId, String status, String internalNote, PickupPoint pickup, Boolean guide,
-		UUID vehicleClassId, PickupPoint dropoff) {
+		UUID vehicleClassId, PickupPoint dropoff, List<SafetyChoice> safety) {
+
+	/** Without safety items (batch 19). */
+	public BookingInput(UUID productId, UUID optionId, String tripDate, String startTime, Map<String, Integer> people,
+			List<ExtraChoice> extras, String pickupAddress, String flight, Customer customer, UUID brandId,
+			UUID channelId, String status, String internalNote, PickupPoint pickup, Boolean guide,
+			UUID vehicleClassId, PickupPoint dropoff) {
+		this(productId, optionId, tripDate, startTime, people, extras, pickupAddress, flight, customer, brandId,
+				channelId, status, internalNote, pickup, guide, vehicleClassId, dropoff, null);
+	}
+
+	/** Batch 19: a safety item and how many. */
+	public record SafetyChoice(String kind, Integer quantity) {
+	}
 
 	/** Without a drop-off point (batch 13: options with drop-off mode radius). */
 	public BookingInput(UUID productId, UUID optionId, String tripDate, String startTime, Map<String, Integer> people,

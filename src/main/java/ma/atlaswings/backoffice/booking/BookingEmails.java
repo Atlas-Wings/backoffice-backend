@@ -262,6 +262,10 @@ public class BookingEmails {
 			lines.add(new ReceiptEmail.Line(extra.name(), (extra.quantity() > 1) ? "× " + extra.quantity() : null,
 					extra.amount()));
 		}
+		// Batch 19: the safety items.
+		for (BookingPricing.SafetyLine line : price.safety()) {
+			lines.add(new ReceiptEmail.Line(line.name() + " × " + line.quantity(), null, line.amount()));
+		}
 		// Batch 17: the promo, taken off before the total.
 		if (price.promo() != null) {
 			lines.add(new ReceiptEmail.Line(price.promo().label(), null, price.promo().discount().negate()));

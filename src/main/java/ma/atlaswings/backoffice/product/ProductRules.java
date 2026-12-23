@@ -469,7 +469,7 @@ final class ProductRules {
 					dropoff(option.dropoff(), pickup, at + ".dropoff", reasons),
 					privacy(option.privacy(), at + ".privacy", reasons),
 					itinerary(option.itinerary(), at + ".itinerary", reasons), schedule, people, option.perkIds(),
-					option.active()));
+					option.active(), safety(option.safety(), at + ".safety", reasons)));
 		}
 		return clean;
 	}
@@ -842,6 +842,52 @@ final class ProductRules {
 			.orElse(null);
 		return List.of(new OptionPrice(ProductCatalog.TRAVELER, (cheapest != null) ? cheapest.price() : null,
 				(cheapest != null) ? cheapest.oldPrice() : null));
+	}
+
+	/**
+	 * Batch 19: an option's safety items: each kind once, price 0 or more, maxQuantity 1..20 or null, in the order of
+	 * position (then as sent), renumbered 0..n-1. Empty = none (null).
+	 */
+	static List<ProductRequest.SafetyItem> safety(List<ProductRequest.SafetyItem> values, String path,
+			List<String> reasons) {
+		if (values == null || values.isEmpty()) {
+			return null;
+		}
+		List<ProductRequest.SafetyItem> items = new ArrayList<>();
+		Set<String> seen = new HashSet<>();
+		for (int i = 0; i < values.size(); i++) {
+			ProductRequest.SafetyItem item = values.get(i);
+			String at = path + "[" + i + "]";
+			if (item == null || item.kind() == null || !SafetyKinds.NAMES.containsKey(item.kind())) {
+				reasons.add(at + ".kind: " + String.join(" or ", SafetyKinds.kinds()));
+				continue;
+			}
+			if (!seen.add(item.kind())) {
+				reasons.add(at + ".kind: already in the list");
+				continue;
+			}
+			BigDecimal price = item.price();
+			if (price == null || price.signum() < 0 || price.stripTrailingZeros().scale() > 2) {
+				reasons.add(at + ".price: 0 or more, 2 decimals at most");
+				continue;
+			}
+			if (item.maxQuantity() != null
+					&& (item.maxQuantity() < 1 || item.maxQuantity() > SafetyKinds.MAX_QUANTITY)) {
+				reasons.add(at + ".maxQuantity: 1 to " + SafetyKinds.MAX_QUANTITY);
+				continue;
+			}
+			items.add(new ProductRequest.SafetyItem(item.kind(), !Boolean.FALSE.equals(item.active()),
+					price.setScale(2, java.math.RoundingMode.HALF_UP), item.maxQuantity(),
+					(item.position() != null) ? item.position() : Integer.MAX_VALUE - values.size() + i));
+		}
+		List<ProductRequest.SafetyItem> sorted = new ArrayList<>(items);
+		sorted.sort(Comparator.comparingInt(ProductRequest.SafetyItem::position));
+		List<ProductRequest.SafetyItem> renumbered = new ArrayList<>();
+		for (int i = 0; i < sorted.size(); i++) {
+			ProductRequest.SafetyItem s = sorted.get(i);
+			renumbered.add(new ProductRequest.SafetyItem(s.kind(), s.active(), s.price(), s.maxQuantity(), i));
+		}
+		return renumbered.isEmpty() ? null : renumbered;
 	}
 
 	/** Batch 18: at most this many people ranges per vehicle (a by-seat migration makes one per group size). */

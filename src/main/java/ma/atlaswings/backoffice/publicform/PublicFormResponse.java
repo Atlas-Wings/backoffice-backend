@@ -117,7 +117,25 @@ public final class PublicFormResponse {
 			ProductRequest.OptionPickup pickup, Capacity capacity, ProductRequest.OptionGuide guide,
 			ProductRequest.OptionDropoff dropoff, String privacy, ProductRequest.OptionItinerary itinerary,
 			List<String> weekdays, OptionPeople people, String scheduleMode, List<ProductRequest.TimeWindow> windows,
-			List<UUID> perkIds) {
+			List<UUID> perkIds, List<Safety> safety) {
+
+		public Option(UUID id, String name, String description, Integer durationMinutes, List<String> startTimes,
+				List<String> included, List<String> notIncluded, List<ProductRequest.OptionPrice> prices,
+				ProductRequest.OptionPickup pickup, Capacity capacity, ProductRequest.OptionGuide guide,
+				ProductRequest.OptionDropoff dropoff, String privacy, ProductRequest.OptionItinerary itinerary,
+				List<String> weekdays, OptionPeople people, String scheduleMode,
+				List<ProductRequest.TimeWindow> windows, List<UUID> perkIds) {
+			this(id, name, description, durationMinutes, startTimes, included, notIncluded, prices, pickup, capacity,
+					guide, dropoff, privacy, itinerary, weekdays, people, scheduleMode, windows, perkIds, List.of());
+		}
+
+	}
+
+	/**
+	 * Batch 19: a safety item the option offers (active ones, in the owner's order).
+	 * @param maxQuantity per booking; null = up to 20
+	 */
+	public record Safety(String kind, String name, java.math.BigDecimal price, Integer maxQuantity) {
 	}
 
 	/**

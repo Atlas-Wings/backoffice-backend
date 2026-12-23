@@ -22,12 +22,29 @@ import java.util.Map;
  * @param holdToken batch 16: the spot hold of the last step (POST /api/public/holds); its spots are the customer's
  * @param note batch 16: the customer's note (step 3), optional, at most 500 characters; kept in formDetails.note
  * @param promoCode batch 17: optional; checked again by the server, which works out the price
+ * @param safety batch 19: [{kind, quantity}] of the option's active safety items (optional)
  */
 public record PublicRequest(String productRef, String productName, String brandId, Map<String, Object> channel,
 		String optionId, String date, String time, Map<String, Object> tickets, List<Extra> extras,
 		String pickupAddress, String fullName, Phone phone, String email, Messaging messaging, String language,
 		Map<String, Object> browser, String website, String startedAt, Pickup pickup, Boolean guide,
-		String vehicleClassId, String payment, Pickup dropoff, String holdToken, String note, String promoCode) {
+		String vehicleClassId, String payment, Pickup dropoff, String holdToken, String note, String promoCode,
+		List<Safety> safety) {
+
+	/** Without safety items (batch 19). */
+	public PublicRequest(String productRef, String productName, String brandId, Map<String, Object> channel,
+			String optionId, String date, String time, Map<String, Object> tickets, List<Extra> extras,
+			String pickupAddress, String fullName, Phone phone, String email, Messaging messaging, String language,
+			Map<String, Object> browser, String website, String startedAt, Pickup pickup, Boolean guide,
+			String vehicleClassId, String payment, Pickup dropoff, String holdToken, String note, String promoCode) {
+		this(productRef, productName, brandId, channel, optionId, date, time, tickets, extras, pickupAddress, fullName,
+				phone, email, messaging, language, browser, website, startedAt, pickup, guide, vehicleClassId, payment,
+				dropoff, holdToken, note, promoCode, null);
+	}
+
+	/** Batch 19: a safety item and how many. */
+	public record Safety(String kind, Integer quantity) {
+	}
 
 	/** Without a promo code (batch 17). */
 	public PublicRequest(String productRef, String productName, String brandId, Map<String, Object> channel,
