@@ -126,11 +126,30 @@ public record ProductRequest(String name, UUID categoryId, String overview, Stri
 	 * @param itinerary ordered stops; the road route is made by the server (V40)
 	 * @param schedule weekdays and start times (V41); startTimes = the times it makes (kept by the server)
 	 * @param people travelers (one price) or byType (V42); left out = byType with the product's enabled types
+	 * @param active batch 17: off = not on the booking form (bookings already made stay); left out = on
 	 */
 	public record Option(UUID id, String name, String description, Integer durationMinutes, List<String> startTimes,
 			List<String> included, List<String> notIncluded, List<OptionPrice> prices, OptionPickup pickup,
 			Capacity capacity, OptionGuide guide, OptionDropoff dropoff, String privacy, OptionItinerary itinerary,
-			OptionSchedule schedule, OptionPeople people, List<UUID> perkIds) {
+			OptionSchedule schedule, OptionPeople people, List<UUID> perkIds, Boolean active) {
+
+		public Option {
+			active = !Boolean.FALSE.equals(active);
+		}
+
+		/** Without on/off (batch 17): on. */
+		public Option(UUID id, String name, String description, Integer durationMinutes, List<String> startTimes,
+				List<String> included, List<String> notIncluded, List<OptionPrice> prices, OptionPickup pickup,
+				Capacity capacity, OptionGuide guide, OptionDropoff dropoff, String privacy, OptionItinerary itinerary,
+				OptionSchedule schedule, OptionPeople people, List<UUID> perkIds) {
+			this(id, name, description, durationMinutes, startTimes, included, notIncluded, prices, pickup, capacity,
+					guide, dropoff, privacy, itinerary, schedule, people, perkIds, true);
+		}
+
+		/** On the booking form. */
+		public boolean isActive() {
+			return !Boolean.FALSE.equals(this.active);
+		}
 
 		/** Without perks (batch 6): null = every product perk. */
 		public Option(UUID id, String name, String description, Integer durationMinutes, List<String> startTimes,
@@ -159,21 +178,21 @@ public record ProductRequest(String name, UUID categoryId, String overview, Stri
 		public Option withItinerary(OptionItinerary value) {
 			return new Option(this.id, this.name, this.description, this.durationMinutes, this.startTimes,
 					this.included, this.notIncluded, this.prices, this.pickup, this.capacity, this.guide, this.dropoff,
-					this.privacy, value, this.schedule, this.people, this.perkIds);
+					this.privacy, value, this.schedule, this.people, this.perkIds, this.active);
 		}
 
 		/** The same option with these perks. */
 		public Option withPerkIds(List<UUID> value) {
 			return new Option(this.id, this.name, this.description, this.durationMinutes, this.startTimes,
 					this.included, this.notIncluded, this.prices, this.pickup, this.capacity, this.guide, this.dropoff,
-					this.privacy, this.itinerary, this.schedule, this.people, value);
+					this.privacy, this.itinerary, this.schedule, this.people, value, this.active);
 		}
 
 		/** The same option with these people and prices. */
 		public Option withPeople(OptionPeople value, List<OptionPrice> pricesValue) {
 			return new Option(this.id, this.name, this.description, this.durationMinutes, this.startTimes,
 					this.included, this.notIncluded, pricesValue, this.pickup, this.capacity, this.guide, this.dropoff,
-					this.privacy, this.itinerary, this.schedule, value, this.perkIds);
+					this.privacy, this.itinerary, this.schedule, value, this.perkIds, this.active);
 		}
 
 		/** Without pickup zones, own capacity, guide or drop-off. */

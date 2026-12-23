@@ -34,13 +34,18 @@ public class PublicPromoController {
 
 	private final AttemptLimiter checks;
 
-	public PublicPromoController(PromoService service, Clock clock) {
+	private final org.springframework.jdbc.core.JdbcTemplate jdbc;
+
+	public PublicPromoController(PromoService service, Clock clock, org.springframework.jdbc.core.JdbcTemplate jdbc) {
+		this.jdbc = jdbc;
 		this.service = service;
 		this.checks = new AttemptLimiter(CHECKS, Duration.ofMinutes(10), clock);
 	}
 
 	/** @param total the total the form shows, before the promo (a preview: the booking works it out again) */
-	public record CheckRequest(String code, String kind, UUID productId, BigDecimal total, String email) {
+	/** @param optionId optional (batch 17): an option turned off gives 400 reasons.optionId "inactive" */
+	public record CheckRequest(String code, String kind, UUID productId, BigDecimal total, String email,
+			UUID optionId) {
 	}
 
 	public record CheckAnswer(String code, String type, BigDecimal value, BigDecimal discount, BigDecimal newTotal) {
@@ -68,6 +73,13 @@ public class PublicPromoController {
 		}
 		if (body == null || body.total() == null || body.total().signum() < 0) {
 			reasons.put("total", "required");
+		}
+		if (body != null && body.productId() != null && body.optionId() != null
+				&& !this.jdbc.queryForList("""
+						SELECT 1 FROM products p, jsonb_array_elements(p.options) o
+						WHERE p.id = ? AND o ->> 'id' = ? AND o ->> 'active' = 'false'""", Integer.class,
+						body.productId(), body.optionId().toString()).isEmpty()) {
+			reasons.put("optionId", "inactive");
 		}
 		if (!reasons.isEmpty()) {
 			throw new PublicFormException(HttpStatus.BAD_REQUEST, "invalid_request", "Some answers need a fix")

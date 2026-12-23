@@ -56,7 +56,8 @@ public record ProductResponse(UUID id, String name, UUID categoryId, List<Catego
 			List<String> startTimes, List<String> included, List<String> notIncluded, List<PriceResponse> prices,
 			ProductRequest.OptionPickup pickup, Capacity capacity, ProductRequest.OptionGuide guide,
 			ProductRequest.OptionDropoff dropoff, String privacy, ProductRequest.OptionItinerary itinerary,
-			ProductRequest.OptionSchedule schedule, ProductRequest.OptionPeople people, List<UUID> perkIds) {
+			ProductRequest.OptionSchedule schedule, ProductRequest.OptionPeople people, List<UUID> perkIds,
+			boolean active) {
 	}
 
 	/** @param discountPercent null, or round((1 - price / oldPrice) x 100) */

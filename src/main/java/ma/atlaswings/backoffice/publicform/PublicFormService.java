@@ -376,6 +376,7 @@ public class PublicFormService {
 		FormSettings settings = this.formSettings.current();
 		Map<String, String> reasons = new LinkedHashMap<>();
 		Option option = option(product, in.optionId(), reasons);
+		found.inactive(in.optionId(), reasons);
 		When when = when(option, in.date(), in.time(), settings, reasons);
 		Map<String, Integer> people = new LinkedHashMap<>();
 		int counted = tickets(product, option, in.tickets(), settings, people, reasons);
@@ -498,6 +499,7 @@ public class PublicFormService {
 
 		// Option, date and time.
 		Option option = option(product, in.optionId(), reasons);
+		found.inactive(in.optionId(), reasons);
 		When when = when(option, in.date(), in.time(), settings, reasons);
 		LocalDate date = when.date();
 		String time = when.time();
@@ -1120,8 +1122,18 @@ public class PublicFormService {
 		if (!visible) {
 			throw productError(HttpStatus.GONE, "product_inactive", "This product is not available", brand);
 		}
-		return new Found(id, product, path.isEmpty() ? null : path.get(0),
-				(path.size() > 1) ? path.get(path.size() - 1) : null, form);
+		// Batch 17: options turned off are not on the form (times, prices, holds, requests); all off = inactive.
+		List<Option> on = product.options().stream().filter(Option::isActive).toList();
+		java.util.Set<UUID> off = product.options()
+			.stream()
+			.filter((o) -> !o.isActive() && o.id() != null)
+			.map(Option::id)
+			.collect(java.util.stream.Collectors.toSet());
+		if (on.isEmpty() && !product.options().isEmpty()) {
+			throw productError(HttpStatus.GONE, "product_inactive", "This product is not available", brand);
+		}
+		return new Found(id, product.withOptions(on), path.isEmpty() ? null : path.get(0),
+				(path.size() > 1) ? path.get(path.size() - 1) : null, form, off);
 	}
 
 	/** Product errors carry the brand, so the form can still show it. */
@@ -1237,8 +1249,24 @@ public class PublicFormService {
 
 	}
 
+	/** @param offOptions batch 17: the options turned off (left out of product) */
 	private record Found(UUID id, ProductRequest product, Ref category, Ref subCategory,
-			PublicFormResponse.BookingForm bookingForm) {
+			PublicFormResponse.BookingForm bookingForm, java.util.Set<UUID> offOptions) {
+
+		/** reasons.optionId "inactive" (not "invalid") for an option that is off. */
+		void inactive(String optionId, Map<String, String> reasons) {
+			if ("invalid".equals(reasons.get("optionId")) && optionId != null) {
+				try {
+					if (this.offOptions.contains(UUID.fromString(optionId.strip()))) {
+						reasons.put("optionId", "inactive");
+					}
+				}
+				catch (IllegalArgumentException ex) {
+					// not a UUID: invalid
+				}
+			}
+		}
+
 	}
 
 }

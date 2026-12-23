@@ -468,7 +468,8 @@ final class ProductRules {
 					guide(option.guide(), at + ".guide", reasons),
 					dropoff(option.dropoff(), pickup, at + ".dropoff", reasons),
 					privacy(option.privacy(), at + ".privacy", reasons),
-					itinerary(option.itinerary(), at + ".itinerary", reasons), schedule, people, option.perkIds()));
+					itinerary(option.itinerary(), at + ".itinerary", reasons), schedule, people, option.perkIds(),
+					option.active()));
 		}
 		return clean;
 	}

@@ -762,7 +762,7 @@ public class ProductService {
 					PickupZones.of(option.pickup()), OptionDefaults.capacity(p, option), OptionDefaults.guide(option.guide()),
 					OptionDefaults.dropoff(option.dropoff()), option.privacy(), OptionDefaults.itinerary(option.itinerary()),
 					OptionDefaults.schedule(option), OptionDefaults.people(p, option),
-					OptionDefaults.perkIds(p, option)))
+					OptionDefaults.perkIds(p, option), option.isActive()))
 			.toList();
 		List<ImageResponse> images = this.jdbc.query("""
 				SELECT id, content_type, size_bytes, position FROM product_images WHERE product_id = ?
