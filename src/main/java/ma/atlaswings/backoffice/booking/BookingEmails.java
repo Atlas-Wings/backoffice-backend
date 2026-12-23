@@ -323,7 +323,7 @@ public class BookingEmails {
 		};
 	}
 
-	private static String pickupText(BookingResponse.Booking b, boolean forStaff) {
+	static String pickupText(BookingResponse.Booking b, boolean forStaff) {
 		if (b.pickupLater()) {
 			return forStaff ? "Pickup: the client will decide later — contact them on WhatsApp"
 					: "Pickup: you'll send us your pickup place at least 24 h before";
