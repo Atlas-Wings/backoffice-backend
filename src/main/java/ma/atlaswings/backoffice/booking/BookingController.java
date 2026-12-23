@@ -37,8 +37,18 @@ public class BookingController {
 
 	private final BookingService bookings;
 
-	public BookingController(BookingService bookings) {
+	private final ma.atlaswings.backoffice.permission.PermissionService permissions;
+
+	public BookingController(BookingService bookings, ma.atlaswings.backoffice.permission.PermissionService permissions) {
 		this.bookings = bookings;
+		this.permissions = permissions;
+	}
+
+	/** Batch 20: a price agreed with the client needs bookings.edit (also on create and quote). */
+	private void customPriceAllowed(AuthUser actor, BookingInput body) {
+		if (body != null && body.customPrice() != null) {
+			this.permissions.require(actor.id(), actor.role(), "bookings.edit");
+		}
 	}
 
 	@Operation(summary = "The bookings list", description = "Newest first. Filters: search, status, toCheck, "
@@ -80,8 +90,9 @@ public class BookingController {
 			+ "edited (its own seats are not counted).")
 	@RequiresPermission({ "bookings.create", "bookings.edit" })
 	@PostMapping("/quote")
-	public Quote quote(@RequestBody(required = false) BookingInput body,
+	public Quote quote(@AuthenticationPrincipal AuthUser actor, @RequestBody(required = false) BookingInput body,
 			@RequestParam(required = false) UUID bookingId) {
+		customPriceAllowed(actor, body);
 		return this.bookings.quote(body, bookingId);
 	}
 
@@ -91,6 +102,7 @@ public class BookingController {
 	@PostMapping
 	@ResponseStatus(HttpStatus.CREATED)
 	public Booking create(@AuthenticationPrincipal AuthUser actor, @RequestBody(required = false) BookingInput body) {
+		customPriceAllowed(actor, body);
 		return this.bookings.create(actor.id(), body);
 	}
 

@@ -129,6 +129,10 @@ public enum AuditAction {
 	DESTINATION_ACTIVATED(AuditCategory.PRODUCTS),
 	DESTINATION_DEACTIVATED(AuditCategory.PRODUCTS),
 	DESTINATION_DELETED(AuditCategory.PRODUCTS),
+	/** Batch 20: staff agreed a price with the client (old {total}, new {total, deposit, computedTotal}). */
+	BOOKING_PRICE_SET(AuditCategory.OPERATIONS),
+	/** Batch 20: the agreed price was removed (back to the computed total). */
+	BOOKING_PRICE_CLEARED(AuditCategory.OPERATIONS),
 	// Promo codes (batch 17, target PROMO_CODE).
 	PROMO_CODE_CREATED(AuditCategory.PRODUCTS),
 	PROMO_CODE_UPDATED(AuditCategory.PRODUCTS),

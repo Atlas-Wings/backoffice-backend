@@ -399,7 +399,10 @@ public class BookingService {
 				? new Price(d.people, d.extras, d.total, d.depositDue, BigDecimal.ZERO.setScale(2), d.total,
 						d.paymentRule, (d.pickupZone != null) ? d.pickupZone.price() : null,
 						(d.guide != null) ? d.guide.price() : null,
-						(d.dropoffZone != null) ? d.dropoffZone.price() : null, null, d.total, d.safety)
+						(d.dropoffZone != null) ? d.dropoffZone.price() : null, null, d.total, d.safety,
+						(d.customPrice != null) ? d.customPrice.computedTotal() : d.total,
+						(d.customPrice != null) ? d.customPrice.total() : null,
+						(d.customPrice != null) ? d.customPrice.deposit() : null, null, null)
 				: null;
 		return new Quote(problems.isEmpty(), problems, d.warnings, price, d.seats,
 				(d.day != null) ? new SeatsThatDay(d.taken, d.day.seatsLimit()) : null,
@@ -430,6 +433,7 @@ public class BookingService {
 				d.customerName, d.customerPhone, d.customerEmail, d.brandId, d.channelId, d.internalNote, now, now,
 				actorId, now, actorId, zoneJson(d.pickupZone), json(d.guide), json(d.dropoff), d.optionPrivacy,
 				vehicleId(d), zoneJson(d.dropoffZone), write(d.safety));
+		customPriceSaved(actorId, id, d, null);
 		Stored created = load(id);
 		this.auditLog.record(AuditAction.BOOKING_CREATED, actorId, TARGET, id, null, view(created));
 		return details(created);
@@ -551,6 +555,9 @@ public class BookingService {
 				d.channelId, d.internalNote, zoneJson(d.pickupZone), json(d.guide), json(d.dropoff),
 				zoneJson(d.dropoffZone), d.optionPrivacy,
 				vehicleId(d), json(d.promo), write(d.safety), id);
+		// Batch 20: the agreed price (kept with its new computed total, set, or removed).
+		this.jdbc.update("UPDATE bookings SET custom_price = ?::jsonb WHERE id = ?", json(d.customPrice), id);
+		customPriceSaved(actorId, id, d, before);
 		rederivePayment(id);
 		return logChange(actorId, AuditAction.BOOKING_UPDATED, before);
 	}
@@ -1125,6 +1132,7 @@ public class BookingService {
 			d.total = d.total.subtract(d.promo.discount());
 		}
 		d.depositDue = BookingPricing.depositDue(d.paymentRule, d.total);
+		customPrice(in.customPrice(), existing, d);
 		d.peopleCount = peopleCount;
 		d.seats = BookingPricing.seats(d.people, this.formSettings.current().tickets().infantsCountTowardMax());
 		// People per booking and seats: the option's (V33, V34).
@@ -1404,6 +1412,80 @@ public class BookingService {
 			else {
 				d.customerEmail = email;
 			}
+		}
+	}
+
+	/**
+	 * Batch 20: the price agreed with the client. Sent: checked and used (total > 0, deposit 0..total, not below what
+	 * was paid); {"total": null} = removed; left out = the stored one kept (its computed total follows the lines).
+	 */
+	private static void customPrice(BookingInput.CustomPrice sent, Stored existing, Draft d) {
+		BigDecimal computed = d.total;
+		CustomPriceCopy custom;
+		if (sent == null) {
+			custom = (existing != null) ? existing.customPrice() : null;
+		}
+		else if (sent.total() == null) {
+			custom = null;
+			d.customPriceChanged = existing != null && existing.customPrice() != null;
+		}
+		else {
+			BigDecimal total = sent.total();
+			if (total.signum() <= 0 || total.stripTrailingZeros().scale() > 2
+					|| total.compareTo(new BigDecimal("1000000")) > 0) {
+				d.reasons.add("customPrice.total: more than 0, 2 decimals at most");
+				return;
+			}
+			total = total.setScale(2, RoundingMode.HALF_UP);
+			BigDecimal deposit = sent.deposit();
+			if (deposit != null && (deposit.signum() < 0 || deposit.compareTo(total) > 0
+					|| deposit.stripTrailingZeros().scale() > 2)) {
+				d.reasons.add("customPrice.deposit: 0 to " + total.toPlainString());
+				return;
+			}
+			if (existing != null && total.compareTo(existing.amountPaid()) < 0) {
+				d.reasons.add("customPrice.total: at least the " + existing.amountPaid().toPlainString()
+						+ " EUR already paid");
+				return;
+			}
+			custom = new CustomPriceCopy(total, (deposit != null) ? deposit.setScale(2, RoundingMode.HALF_UP) : null,
+					computed, null, null, null);
+			d.customPriceChanged = true;
+		}
+		if (custom != null) {
+			d.customPrice = custom.withComputed(computed);
+			d.total = custom.total();
+			d.depositDue = (custom.deposit() != null) ? custom.deposit()
+					: BookingPricing.depositDue(d.paymentRule, custom.total());
+		}
+	}
+
+	/** Batch 20: who set the agreed price, and the history entry. */
+	private void customPriceSaved(UUID actorId, UUID id, Draft d, Stored before) {
+		if (!d.customPriceChanged) {
+			return;
+		}
+		BigDecimal was = (before != null) ? before.total() : (d.customPrice != null) ? d.customPrice.computedTotal()
+				: null;
+		if (d.customPrice != null) {
+			String name = this.jdbc.queryForList("SELECT display_name FROM users WHERE id = ?", String.class, actorId)
+				.stream()
+				.findFirst()
+				.orElse(null);
+			d.customPrice = d.customPrice.setBy(actorId, name, this.clock.instant());
+			this.jdbc.update("UPDATE bookings SET custom_price = ?::jsonb WHERE id = ?", write(d.customPrice), id);
+			Map<String, Object> next = new LinkedHashMap<>();
+			next.put("total", d.customPrice.total().toPlainString());
+			next.put("deposit", (d.customPrice.deposit() != null) ? d.customPrice.deposit().toPlainString() : null);
+			next.put("computedTotal", d.customPrice.computedTotal().toPlainString());
+			Map<String, Object> old = new LinkedHashMap<>();
+			old.put("total", (was != null) ? was.toPlainString() : null);
+			this.auditLog.record(AuditAction.BOOKING_PRICE_SET, actorId, TARGET, id, old, next);
+		}
+		else {
+			this.auditLog.record(AuditAction.BOOKING_PRICE_CLEARED, actorId, TARGET, id,
+					Map.of("total", (was != null) ? was.toPlainString() : ""),
+					Map.of("total", d.total.toPlainString()));
 		}
 	}
 
@@ -1723,7 +1805,14 @@ public class BookingService {
 				(s.pickupZone() != null) ? s.pickupZone().price() : null,
 				(s.guide() != null) ? s.guide().price() : null,
 				(s.dropoffZone() != null) ? s.dropoffZone().price() : null, s.promo(),
-				(s.promo() != null) ? s.promo().totalBeforePromo() : s.total(), s.safety());
+				(s.promo() != null) ? s.promo().totalBeforePromo() : s.total(), s.safety(),
+				(s.customPrice() != null && s.customPrice().computedTotal() != null) ? s.customPrice().computedTotal()
+						: s.total(),
+				(s.customPrice() != null) ? s.customPrice().total() : null,
+				(s.customPrice() != null) ? s.customPrice().deposit() : null,
+				(s.customPrice() != null && s.customPrice().setBy() != null)
+						? new Ref(s.customPrice().setBy(), s.customPrice().setByName()) : null,
+				(s.customPrice() != null) ? s.customPrice().setAt() : null);
 	}
 
 	private List<HistoryEntry> history(UUID id) {
@@ -1784,6 +1873,14 @@ public class BookingService {
 		if (s.promo() != null) {
 			card.append(s.promo().label()).append(": −").append(s.promo().discount().toPlainString()).append(' ')
 				.append(CURRENCY).append('\n');
+		}
+		if (s.customPrice() != null) {
+			card.append("Price agreed: ").append(s.customPrice().total().toPlainString()).append(' ').append(CURRENCY);
+			if (s.customPrice().computedTotal() != null) {
+				card.append(" (computed ").append(s.customPrice().computedTotal().toPlainString()).append(' ')
+					.append(CURRENCY).append(')');
+			}
+			card.append('\n');
 		}
 		card.append("Customer: ").append(s.customerName()).append(' ').append(s.customerPhone()).append('\n');
 		if (!"CANCELLED".equals(s.status())) {
@@ -1920,7 +2017,9 @@ public class BookingService {
 				(rs.getString("dropoff_zone") != null)
 						? this.json.readValue(rs.getString("dropoff_zone"), PickupZones.Zone.class) : null,
 				(rs.getString("promo") != null) ? this.json.readValue(rs.getString("promo"), PromoCopy.class) : null,
-				(rs.getString("safety") != null) ? this.json.readValue(rs.getString("safety"), SAFETY) : List.of());
+				(rs.getString("safety") != null) ? this.json.readValue(rs.getString("safety"), SAFETY) : List.of(),
+				(rs.getString("custom_price") != null)
+						? this.json.readValue(rs.getString("custom_price"), CustomPriceCopy.class) : null);
 	}
 
 	private static final tools.jackson.core.type.TypeReference<List<BookingPricing.SafetyLine>> SAFETY =
@@ -1975,7 +2074,8 @@ public class BookingService {
 			Instant seenAt, Instant lockedAt, Instant createdAt, UUID createdBy, String createdByName,
 			Instant updatedAt, UUID updatedBy, String updatedByName, JsonNode formDetails,
 			PickupZones.Zone pickupZone, GuideCopy guide, ProductRequest.OptionDropoff dropoff, String optionPrivacy,
-			PickupZones.Zone dropoffZone, PromoCopy promo, List<BookingPricing.SafetyLine> safety) {
+			PickupZones.Zone dropoffZone, PromoCopy promo, List<BookingPricing.SafetyLine> safety,
+			CustomPriceCopy customPrice) {
 
 		/** People per type code, in order. */
 		Map<String, Integer> counts() {
@@ -1999,6 +2099,11 @@ public class BookingService {
 
 		/** Batch 19: the safety items (part of the total). */
 		List<BookingPricing.SafetyLine> safety = List.of();
+
+		/** Batch 20: the agreed price (the total is it), and whether this save sets or removes it. */
+		CustomPriceCopy customPrice;
+
+		boolean customPriceChanged;
 
 		String seatProblem;
 

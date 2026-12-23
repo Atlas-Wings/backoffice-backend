@@ -95,7 +95,17 @@ public final class BookingResponse {
 	public record Price(List<PeopleLine> people, List<ExtraLine> extras, BigDecimal total, BigDecimal depositDue,
 			BigDecimal amountPaid, BigDecimal leftToPay, Payment paymentRule, BigDecimal pickupPrice,
 			BigDecimal guidePrice, BigDecimal dropoffPrice, PromoCopy promo, BigDecimal totalBeforePromo,
-			List<BookingPricing.SafetyLine> safety) {
+			List<BookingPricing.SafetyLine> safety, BigDecimal computedTotal, BigDecimal customTotal,
+			BigDecimal customDeposit, Ref customPriceSetBy, Instant customPriceSetAt) {
+
+		/** Without an agreed price (batch 20: computedTotal = what the lines give; customTotal = what staff agreed). */
+		public Price(List<PeopleLine> people, List<ExtraLine> extras, BigDecimal total, BigDecimal depositDue,
+				BigDecimal amountPaid, BigDecimal leftToPay, Payment paymentRule, BigDecimal pickupPrice,
+				BigDecimal guidePrice, BigDecimal dropoffPrice, PromoCopy promo, BigDecimal totalBeforePromo,
+				List<BookingPricing.SafetyLine> safety) {
+			this(people, extras, total, depositDue, amountPaid, leftToPay, paymentRule, pickupPrice, guidePrice,
+					dropoffPrice, promo, totalBeforePromo, safety, total, null, null, null, null);
+		}
 
 		/** Without safety items (batch 19). */
 		public Price(List<PeopleLine> people, List<ExtraLine> extras, BigDecimal total, BigDecimal depositDue,

@@ -270,6 +270,11 @@ public class BookingEmails {
 		if (price.promo() != null) {
 			lines.add(new ReceiptEmail.Line(price.promo().label(), null, price.promo().discount().negate()));
 		}
+		if (price.customTotal() != null && price.computedTotal() != null
+				&& price.customTotal().compareTo(price.computedTotal()) != 0) {
+			lines.add(new ReceiptEmail.Line("Price agreed with you", null,
+					price.customTotal().subtract(price.computedTotal())));
+		}
 		return lines;
 	}
 
@@ -280,6 +285,10 @@ public class BookingEmails {
 			BigDecimal count = (p.unitPrice().compareTo(p.amount()) == 0 && p.count() > 1) ? BigDecimal.ONE
 					: BigDecimal.valueOf(p.count());
 			off = off.add(p.basePrice().subtract(p.unitPrice()).multiply(count));
+		}
+		// Batch 20: an agreed price has its own line, nothing struck.
+		if (price.customTotal() != null) {
+			return null;
 		}
 		// Batch 17: the promo too (the total is after it).
 		if (price.promo() != null) {

@@ -19,11 +19,30 @@ import java.util.UUID;
  * @param vehicleClassId byVehicle options (batch 6): the vehicle; left out = the cheapest that fits (or the
  * booking's vehicle on edit). Staff may pick a row that is too small (warning vehicle_too_small).
  * @param safety batch 19: the safety items chosen [{kind, quantity}] (left out = none)
+ * @param customPrice batch 20 (staff, bookings.edit): a price agreed with the client {total, deposit?}; on an edit
+ * left out = kept, {"total": null} = removed
  */
 public record BookingInput(UUID productId, UUID optionId, String tripDate, String startTime,
 		Map<String, Integer> people, List<ExtraChoice> extras, String pickupAddress, String flight, Customer customer,
 		UUID brandId, UUID channelId, String status, String internalNote, PickupPoint pickup, Boolean guide,
-		UUID vehicleClassId, PickupPoint dropoff, List<SafetyChoice> safety) {
+		UUID vehicleClassId, PickupPoint dropoff, List<SafetyChoice> safety, CustomPrice customPrice) {
+
+	/** Without a custom price (batch 20). */
+	public BookingInput(UUID productId, UUID optionId, String tripDate, String startTime, Map<String, Integer> people,
+			List<ExtraChoice> extras, String pickupAddress, String flight, Customer customer, UUID brandId,
+			UUID channelId, String status, String internalNote, PickupPoint pickup, Boolean guide,
+			UUID vehicleClassId, PickupPoint dropoff, List<SafetyChoice> safety) {
+		this(productId, optionId, tripDate, startTime, people, extras, pickupAddress, flight, customer, brandId,
+				channelId, status, internalNote, pickup, guide, vehicleClassId, dropoff, safety, null);
+	}
+
+	/**
+	 * Batch 20: the price agreed with the client.
+	 * @param total more than 0 (null on an edit = remove the agreed price)
+	 * @param deposit 0..total; null = the booking's deposit rule on the agreed total
+	 */
+	public record CustomPrice(java.math.BigDecimal total, java.math.BigDecimal deposit) {
+	}
 
 	/** Without safety items (batch 19). */
 	public BookingInput(UUID productId, UUID optionId, String tripDate, String startTime, Map<String, Integer> people,
@@ -31,7 +50,7 @@ public record BookingInput(UUID productId, UUID optionId, String tripDate, Strin
 			UUID channelId, String status, String internalNote, PickupPoint pickup, Boolean guide,
 			UUID vehicleClassId, PickupPoint dropoff) {
 		this(productId, optionId, tripDate, startTime, people, extras, pickupAddress, flight, customer, brandId,
-				channelId, status, internalNote, pickup, guide, vehicleClassId, dropoff, null);
+				channelId, status, internalNote, pickup, guide, vehicleClassId, dropoff, null, null);
 	}
 
 	/** Batch 19: a safety item and how many. */
