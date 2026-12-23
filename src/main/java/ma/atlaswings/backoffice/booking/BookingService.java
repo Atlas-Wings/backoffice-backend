@@ -284,6 +284,10 @@ public class BookingService {
 			where.append(" AND b.brand_id = ?");
 			args.add(f.brandId());
 		}
+		// V70: the bookings whose client will send the pickup place later.
+		if (Boolean.TRUE.equals(f.pickupLater())) {
+			where.append(" AND b.pickup_later");
+		}
 		// Batch 17: "See its bookings" of a promo code.
 		if (f.promoCode() != null && !f.promoCode().isBlank()) {
 			where.append(" AND upper(b.promo ->> 'code') = ?");
@@ -433,6 +437,7 @@ public class BookingService {
 				d.customerName, d.customerPhone, d.customerEmail, d.brandId, d.channelId, d.internalNote, now, now,
 				actorId, now, actorId, zoneJson(d.pickupZone), json(d.guide), json(d.dropoff), d.optionPrivacy,
 				vehicleId(d), zoneJson(d.dropoffZone), write(d.safety));
+		this.jdbc.update("UPDATE bookings SET pickup_later = ? WHERE id = ?", d.pickupLater, id);
 		customPriceSaved(actorId, id, d, null);
 		Stored created = load(id);
 		this.auditLog.record(AuditAction.BOOKING_CREATED, actorId, TARGET, id, null, view(created));
@@ -468,7 +473,8 @@ public class BookingService {
 		}
 		BookingInput request = new BookingInput(in.productId(), in.optionId(), in.tripDate(), in.startTime(),
 				in.people(), in.extras(), in.pickupAddress(), in.flight(), in.customer(), in.brandId(), in.channelId(),
-				"NEW", null, in.pickup(), in.guide(), in.vehicleClassId(), in.dropoff(), in.safety());
+				"NEW", null, in.pickup(), in.guide(), in.vehicleClassId(), in.dropoff(), in.safety(), null,
+				in.pickupLater());
 		Draft d = build(request, null, false);
 		if (d.day != null && d.day.brandStopped()) {
 			d.reasons.add("tripDate: this day is stopped");
@@ -505,6 +511,7 @@ public class BookingService {
 				d.customerEmail, d.brandId, d.channelId, write(formDetails), now, now, zoneJson(d.pickupZone),
 				json(d.guide), json(d.dropoff), d.optionPrivacy, vehicleId(d), zoneJson(d.dropoffZone), json(d.promo),
 				(d.promo != null) ? d.promo.promoCodeId() : null, write(d.safety));
+		this.jdbc.update("UPDATE bookings SET pickup_later = ? WHERE id = ?", d.pickupLater, id);
 		this.auditLog.record(AuditAction.BOOKING_CREATED, null, TARGET, id, null, view(load(id)));
 		return new FormOutcome(reference, List.of(), false, 0);
 	}
@@ -556,7 +563,8 @@ public class BookingService {
 				zoneJson(d.dropoffZone), d.optionPrivacy,
 				vehicleId(d), json(d.promo), write(d.safety), id);
 		// Batch 20: the agreed price (kept with its new computed total, set, or removed).
-		this.jdbc.update("UPDATE bookings SET custom_price = ?::jsonb WHERE id = ?", json(d.customPrice), id);
+		this.jdbc.update("UPDATE bookings SET custom_price = ?::jsonb, pickup_later = ? WHERE id = ?",
+				json(d.customPrice), d.pickupLater, id);
 		customPriceSaved(actorId, id, d, before);
 		rederivePayment(id);
 		return logChange(actorId, AuditAction.BOOKING_UPDATED, before);
@@ -1062,6 +1070,10 @@ public class BookingService {
 		if (zoned) {
 			pickupZone(in.pickup(), option, existing, d);
 		}
+		// V70: "decide later" stays until a pickup address or zone is set.
+		boolean later = (in.pickupLater() != null) ? in.pickupLater()
+				: existing != null && existing.pickupLater();
+		d.pickupLater = later && (pickup || zoned) && d.pickupAddress == null && d.pickupZone == null;
 		if (option != null) {
 			guideAndDropoff(in.guide(), option, existing, d);
 			dropoffZone(in.dropoff(), option, existing, d);
@@ -1645,7 +1657,7 @@ public class BookingService {
 				s.status(), s.paymentStatus(), s.total(), CURRENCY, s.seenAt() != null, locked(s, today),
 				toCheck(s, today), (pay != null) ? pay.method() : null, (s.promo() != null) ? s.promo().code() : null,
 				(pay != null) ? pay.cardBrand() : null, (pay != null) ? pay.last4() : null,
-				(pay != null) ? pay.recordedBy() : null);
+				(pay != null) ? pay.recordedBy() : null, s.pickupLater());
 	}
 
 	/** Batch 17: the latest payment of a booking for the list (method, card, who entered it). */
@@ -1706,7 +1718,7 @@ public class BookingService {
 				ref(s.updatedBy(), s.updatedByName()), cardText(s) + transferCard(transfer) + paidOnlineCard(payments),
 				(day.brandStopped() && !"CANCELLED".equals(s.status())) ? List.of("brand_stopped") : List.of(),
 				s.formDetails(), history(s.id()), s.pickupZone(), s.guide(), s.dropoff(), s.optionPrivacy(), transfer,
-				payments, this.onlinePayments.openLink(s.id()), s.dropoffZone());
+				payments, this.onlinePayments.openLink(s.id()), s.dropoffZone(), s.pickupLater());
 	}
 
 	/** Batch 11: the online payments and refunds of a booking, newest first. */
@@ -1853,6 +1865,9 @@ public class BookingService {
 		}
 		if (s.pickupZone() != null) {
 			card.append("Pickup zone: ").append(zoneText(s.pickupZone())).append('\n');
+		}
+		if (s.pickupLater()) {
+			card.append("Pickup: decide later").append('\n');
 		}
 		if (s.dropoff() != null) {
 			card.append("Drop-off: ").append(dropoffText(s.dropoff())).append('\n');
@@ -2019,7 +2034,8 @@ public class BookingService {
 				(rs.getString("promo") != null) ? this.json.readValue(rs.getString("promo"), PromoCopy.class) : null,
 				(rs.getString("safety") != null) ? this.json.readValue(rs.getString("safety"), SAFETY) : List.of(),
 				(rs.getString("custom_price") != null)
-						? this.json.readValue(rs.getString("custom_price"), CustomPriceCopy.class) : null);
+						? this.json.readValue(rs.getString("custom_price"), CustomPriceCopy.class) : null,
+				rs.getBoolean("pickup_later"));
 	}
 
 	private static final tools.jackson.core.type.TypeReference<List<BookingPricing.SafetyLine>> SAFETY =
@@ -2035,7 +2051,14 @@ public class BookingService {
 	/** @param type "transfer" = transfer form bookings only (V51); null = all */
 	public record Filters(String search, String status, Boolean toCheck, String paymentStatus, String from, String to,
 			UUID productId, UUID categoryId, UUID brandId, UUID channelId, String assignedTo, Integer page,
-			Integer size, String sort, String type, Boolean archived, String promoCode) {
+			Integer size, String sort, String type, Boolean archived, String promoCode, Boolean pickupLater) {
+
+		public Filters(String search, String status, Boolean toCheck, String paymentStatus, String from, String to,
+				UUID productId, UUID categoryId, UUID brandId, UUID channelId, String assignedTo, Integer page,
+				Integer size, String sort, String type, Boolean archived, String promoCode) {
+			this(search, status, toCheck, paymentStatus, from, to, productId, categoryId, brandId, channelId, assignedTo,
+					page, size, sort, type, archived, promoCode, null);
+		}
 
 		public Filters(String search, String status, Boolean toCheck, String paymentStatus, String from, String to,
 				UUID productId, UUID categoryId, UUID brandId, UUID channelId, String assignedTo, Integer page,
@@ -2075,7 +2098,7 @@ public class BookingService {
 			Instant updatedAt, UUID updatedBy, String updatedByName, JsonNode formDetails,
 			PickupZones.Zone pickupZone, GuideCopy guide, ProductRequest.OptionDropoff dropoff, String optionPrivacy,
 			PickupZones.Zone dropoffZone, PromoCopy promo, List<BookingPricing.SafetyLine> safety,
-			CustomPriceCopy customPrice) {
+			CustomPriceCopy customPrice, boolean pickupLater) {
 
 		/** People per type code, in order. */
 		Map<String, Integer> counts() {
@@ -2104,6 +2127,9 @@ public class BookingService {
 		CustomPriceCopy customPrice;
 
 		boolean customPriceChanged;
+
+		/** V70: the client decides the pickup place later. */
+		boolean pickupLater;
 
 		String seatProblem;
 

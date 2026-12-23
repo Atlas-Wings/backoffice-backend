@@ -204,7 +204,7 @@ public class BookingEmails {
 				: "Thank you, " + firstName(b.customer().fullName()) + ". Here is your booking.";
 		return new ReceiptEmail.Receipt(heading, intro, brandName, (brand != null) ? (String) brand.get("website_url") : null,
 				logo, b.product().name(), image, b.reference(), b.tripDate(), b.optionName(), timeText(b, product),
-				peopleText(b), pickupText(b), dropoffText(b), freeUntil(b, product), lines, price.total(), oldTotal,
+				peopleText(b), pickupText(b, forStaff), dropoffText(b), freeUntil(b, product), lines, price.total(), oldTotal,
 				price.amountPaid(), price.leftToPay(), (helpDigits != null && !helpDigits.isEmpty()) ? helpDigits : null,
 				staff);
 	}
@@ -321,6 +321,14 @@ public class BookingEmails {
 			case "person" -> "people";
 			default -> word.endsWith("s") ? word : word + "s";
 		};
+	}
+
+	private static String pickupText(BookingResponse.Booking b, boolean forStaff) {
+		if (b.pickupLater()) {
+			return forStaff ? "Pickup: the client will decide later — contact them on WhatsApp"
+					: "Pickup: you'll send us your pickup place at least 24 h before";
+		}
+		return pickupText(b);
 	}
 
 	private static String pickupText(BookingResponse.Booking b) {

@@ -617,7 +617,24 @@ public class PublicFormService {
 		if (option != null) {
 			extras = withRequired(extras, product, option);
 		}
-		BookingInput.PickupPoint pickupPoint = (option != null) ? pickupPoint(option, in.pickup(), reasons) : null;
+		// V70: pickup {"mode":"later"} when the option offers pickup (zones or an address); no charge.
+		boolean pickupLater = false;
+		if (in.pickup() != null && in.pickup().mode() != null && option != null) {
+			boolean offersPickup = PickupZones.offered(option.pickup())
+					|| (product.pickup() != null && Boolean.TRUE.equals(product.pickup().available()));
+			if (!"later".equals(in.pickup().mode())) {
+				reasons.put("pickup", "invalid");
+			}
+			else if (!offersPickup) {
+				reasons.put("pickup", "not_offered");
+			}
+			else {
+				pickupLater = true;
+				pickup = null;
+			}
+		}
+		BookingInput.PickupPoint pickupPoint = (option != null && !pickupLater && !reasons.containsKey("pickup"))
+				? pickupPoint(option, in.pickup(), reasons) : null;
 		BookingInput.PickupPoint dropoffPoint = (option != null) ? dropoffPoint(option, in.dropoff(), reasons) : null;
 		if (Boolean.TRUE.equals(in.guide()) && option != null && !OptionDefaults.guideForSale(option)) {
 			reasons.put("guide", "not_offered");
@@ -679,7 +696,7 @@ public class PublicFormService {
 		}
 		BookingInput booking = new BookingInput(found.id(), option.id(), date.toString(), time, people, extras, pickup,
 				null, new BookingInput.Customer(fullName, phone, email), brand.id(), channel(tracking), "NEW", null,
-				pickupPoint, Boolean.TRUE.equals(in.guide()), vehicleClassId, dropoffPoint, safety);
+				pickupPoint, Boolean.TRUE.equals(in.guide()), vehicleClassId, dropoffPoint, safety, null, pickupLater);
 		FormOutcome outcome;
 		try {
 			outcome = this.bookings.createFromForm(booking, details, in.promoCode());

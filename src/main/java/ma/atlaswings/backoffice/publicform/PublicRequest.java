@@ -115,7 +115,13 @@ public record PublicRequest(String productRef, String productName, String brandI
 	 * @param lat mode radius: required (with lng)
 	 * @param address optional text, 200 characters at most
 	 */
-	public record Pickup(Double lat, Double lng, String placeId, String address) {
+	/** @param mode V70: "later" = the client sends the pickup place later (nothing else is read) */
+	public record Pickup(Double lat, Double lng, String placeId, String address, String mode) {
+
+		public Pickup(Double lat, Double lng, String placeId, String address) {
+			this(lat, lng, placeId, address, null);
+		}
+
 	}
 
 	/** @param e164 the number with its country code, e.g. +212650123456 */

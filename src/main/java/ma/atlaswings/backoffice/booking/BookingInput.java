@@ -21,11 +21,22 @@ import java.util.UUID;
  * @param safety batch 19: the safety items chosen [{kind, quantity}] (left out = none)
  * @param customPrice batch 20 (staff, bookings.edit): a price agreed with the client {total, deposit?}; on an edit
  * left out = kept, {"total": null} = removed
+ * @param pickupLater V70: the client will send the pickup place later (form); a pickup address or zone clears it
  */
 public record BookingInput(UUID productId, UUID optionId, String tripDate, String startTime,
 		Map<String, Integer> people, List<ExtraChoice> extras, String pickupAddress, String flight, Customer customer,
 		UUID brandId, UUID channelId, String status, String internalNote, PickupPoint pickup, Boolean guide,
-		UUID vehicleClassId, PickupPoint dropoff, List<SafetyChoice> safety, CustomPrice customPrice) {
+		UUID vehicleClassId, PickupPoint dropoff, List<SafetyChoice> safety, CustomPrice customPrice,
+		Boolean pickupLater) {
+
+	/** Without "decide later" (V70). */
+	public BookingInput(UUID productId, UUID optionId, String tripDate, String startTime, Map<String, Integer> people,
+			List<ExtraChoice> extras, String pickupAddress, String flight, Customer customer, UUID brandId,
+			UUID channelId, String status, String internalNote, PickupPoint pickup, Boolean guide,
+			UUID vehicleClassId, PickupPoint dropoff, List<SafetyChoice> safety, CustomPrice customPrice) {
+		this(productId, optionId, tripDate, startTime, people, extras, pickupAddress, flight, customer, brandId,
+				channelId, status, internalNote, pickup, guide, vehicleClassId, dropoff, safety, customPrice, null);
+	}
 
 	/** Without a custom price (batch 20). */
 	public BookingInput(UUID productId, UUID optionId, String tripDate, String startTime, Map<String, Integer> people,
@@ -33,7 +44,7 @@ public record BookingInput(UUID productId, UUID optionId, String tripDate, Strin
 			UUID channelId, String status, String internalNote, PickupPoint pickup, Boolean guide,
 			UUID vehicleClassId, PickupPoint dropoff, List<SafetyChoice> safety) {
 		this(productId, optionId, tripDate, startTime, people, extras, pickupAddress, flight, customer, brandId,
-				channelId, status, internalNote, pickup, guide, vehicleClassId, dropoff, safety, null);
+				channelId, status, internalNote, pickup, guide, vehicleClassId, dropoff, safety, null, null);
 	}
 
 	/**

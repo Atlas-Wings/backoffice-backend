@@ -40,7 +40,17 @@ public final class BookingResponse {
 			LocalDate tripDate, String startTime, String customerName, String customerPhone, int peopleCount,
 			List<PeopleCount> people, FleetRef assignedTo, String status, String paymentStatus, BigDecimal total,
 			String currency, boolean seen, boolean locked, boolean toCheck, String paymentMethod, String promoCode,
-			String paymentCardBrand, String paymentLast4, Ref paymentRecordedBy) {
+			String paymentCardBrand, String paymentLast4, Ref paymentRecordedBy, boolean pickupLater) {
+
+		public Row(UUID id, String reference, Instant createdAt, ProductRef product, String optionName,
+				LocalDate tripDate, String startTime, String customerName, String customerPhone, int peopleCount,
+				List<PeopleCount> people, FleetRef assignedTo, String status, String paymentStatus, BigDecimal total,
+				String currency, boolean seen, boolean locked, boolean toCheck, String paymentMethod, String promoCode,
+				String paymentCardBrand, String paymentLast4, Ref paymentRecordedBy) {
+			this(id, reference, createdAt, product, optionName, tripDate, startTime, customerName, customerPhone,
+					peopleCount, people, assignedTo, status, paymentStatus, total, currency, seen, locked, toCheck,
+					paymentMethod, promoCode, paymentCardBrand, paymentLast4, paymentRecordedBy, false);
+		}
 
 		public Row(UUID id, String reference, Instant createdAt, ProductRef product, String optionName,
 				LocalDate tripDate, String startTime, String customerName, String customerPhone, int peopleCount,
@@ -161,7 +171,7 @@ public final class BookingResponse {
 			ma.atlaswings.backoffice.product.ProductRequest.OptionDropoff dropoff, String optionPrivacy,
 			tools.jackson.databind.JsonNode transfer, List<PaymentRecord> payments,
 			ma.atlaswings.backoffice.payment.OnlinePaymentService.Link paymentLink,
-			ma.atlaswings.backoffice.product.PickupZones.Zone dropoffZone) {
+			ma.atlaswings.backoffice.product.PickupZones.Zone dropoffZone, boolean pickupLater) {
 	}
 
 	/**
