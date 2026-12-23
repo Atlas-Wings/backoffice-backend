@@ -58,7 +58,12 @@ public final class BookingPricing {
 	 */
 	static List<PeopleLine> vehicle(ma.atlaswings.backoffice.product.ProductRequest.VehicleRow row, String name,
 			int people, UnaryOperator<BigDecimal> dayPrice) {
-		BigDecimal base = ((row.price() != null) ? row.price() : BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP);
+		// Batch 18: the price of the range holding the group (the whole vehicle).
+		BigDecimal listed = row.priceFor(people);
+		if (listed == null) {
+			listed = row.price();
+		}
+		BigDecimal base = ((listed != null) ? listed : BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP);
 		BigDecimal unit = dayPrice.apply(base).setScale(2, RoundingMode.HALF_UP);
 		return List.of(new PeopleLine(ProductCatalog.TRAVELER, "Travelers (" + name + ")", people, base, unit, unit));
 	}

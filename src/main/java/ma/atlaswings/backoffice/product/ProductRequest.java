@@ -345,17 +345,45 @@ public record ProductRequest(String name, UUID categoryId, String overview, Stri
 	}
 
 	/**
-	 * One vehicle of a byVehicle or bySeat option.
+	 * One vehicle of a byVehicle option.
 	 * @param maxPeople the class capacity (read-only, set by the server)
-	 * @param price byVehicle: the whole vehicle (EUR, 2 decimals); bySeat: its cheapest seat price (set by the server)
-	 * @param seatRanges bySeat only: 1 to 10 ranges from seat 1, no gaps or overlaps, the last within maxPeople
+	 * @param price the cheapest range (set by the server, for "from" prices); before batch 18 the whole vehicle
+	 * @param seatRanges bySeat only (before batch 18; V67 turned them into priceRanges): never saved any more
+	 * @param priceRanges batch 18: people from..to → one price for the WHOLE vehicle; 1 to 60 ranges, no gaps or
+	 * overlaps between the first and the last, the last within maxPeople; a group size without a range = the
+	 * vehicle is not offered for it
 	 */
 	public record VehicleRow(UUID vehicleClassId, Integer maxPeople, BigDecimal price,
 			@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
-			List<SeatRange> seatRanges) {
+			List<SeatRange> seatRanges,
+			@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+			List<SeatRange> priceRanges) {
 
 		public VehicleRow(UUID vehicleClassId, Integer maxPeople, BigDecimal price) {
-			this(vehicleClassId, maxPeople, price, null);
+			this(vehicleClassId, maxPeople, price, null, null);
+		}
+
+		public VehicleRow(UUID vehicleClassId, Integer maxPeople, BigDecimal price, List<SeatRange> seatRanges) {
+			this(vehicleClassId, maxPeople, price, seatRanges, null);
+		}
+
+		/**
+		 * Batch 18: the whole vehicle's price for this many people (the range holding them), or null when the
+		 * vehicle is not offered for them. A row saved before batch 18 without ranges: its price up to maxPeople.
+		 */
+		public BigDecimal priceFor(int people) {
+			if (this.priceRanges == null || this.priceRanges.isEmpty()) {
+				return (this.maxPeople != null && people <= this.maxPeople) ? this.price : null;
+			}
+			// The class capacity is followed live: a smaller vehicle now can't take more than it holds.
+			if (this.maxPeople != null && people > this.maxPeople) {
+				return null;
+			}
+			return this.priceRanges.stream()
+				.filter((r) -> r.from() != null && r.to() != null && people >= r.from() && people <= r.to())
+				.map(SeatRange::price)
+				.findFirst()
+				.orElse(null);
 		}
 
 		/** bySeat: the most seats the ranges price (the last "to"); null without ranges. */

@@ -149,7 +149,16 @@ public final class PublicFormResponse {
 	 */
 	public record Vehicle(UUID vehicleClassId, String name, Integer maxPeople, java.math.BigDecimal price,
 			@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
-			List<ma.atlaswings.backoffice.product.ProductRequest.SeatRange> seatRanges) {
+			List<ma.atlaswings.backoffice.product.ProductRequest.SeatRange> seatRanges,
+			@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+			List<ma.atlaswings.backoffice.product.ProductRequest.SeatRange> priceRanges) {
+
+		/** @param priceRanges batch 18: people from..to → the whole vehicle's price (the form shows the one for N) */
+		public Vehicle(UUID vehicleClassId, String name, Integer maxPeople, java.math.BigDecimal price,
+				List<ma.atlaswings.backoffice.product.ProductRequest.SeatRange> seatRanges) {
+			this(vehicleClassId, name, maxPeople, price, seatRanges, null);
+		}
+
 	}
 
 	/** @param countsInSeats false for infants when the form settings say infants don't count */

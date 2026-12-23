@@ -242,10 +242,12 @@ public class PublicFormService {
 						byType.put(price.peopleType(), day.price(price.price()));
 					}
 					// bySeat (batch 13): each range's seat price that day, keyed "vehicleClassId:from".
-					if (OptionDefaults.bySeat(product, option)) {
+					if (OptionDefaults.byVehicle(product, option)) {
 						for (ProductRequest.VehicleRow row : OptionDefaults.people(product, option).vehicles()) {
-							for (ProductRequest.SeatRange range : (row.seatRanges() != null) ? row.seatRanges()
-									: List.<ProductRequest.SeatRange>of()) {
+							// bySeat (batch 13) seat ranges; byVehicle (batch 18) people ranges, the whole vehicle.
+							List<ProductRequest.SeatRange> ranges = (row.priceRanges() != null) ? row.priceRanges()
+									: (row.seatRanges() != null) ? row.seatRanges() : List.<ProductRequest.SeatRange>of();
+							for (ProductRequest.SeatRange range : ranges) {
 								byType.put(row.vehicleClassId() + ":" + range.from(), day.price(range.price()));
 							}
 						}
@@ -907,8 +909,8 @@ public class PublicFormService {
 				.BookingPricing.seatTotal(row, total)))
 			.toList()
 				: rows.stream()
-					.filter((row) -> row.maxPeople() != null && row.maxPeople() >= total)
-					.sorted(java.util.Comparator.comparing(ProductRequest.VehicleRow::price))
+					.filter((row) -> row.priceFor(total) != null)
+					.sorted(java.util.Comparator.comparing((ProductRequest.VehicleRow row) -> row.priceFor(total)))
 					.toList();
 		if (fits.isEmpty()) {
 			reasons.put("tickets", "no_vehicle_fits");
@@ -1220,7 +1222,7 @@ public class PublicFormService {
 						java.util.Comparator.nullsLast(java.util.Comparator.naturalOrder())))
 				.forEach((row) -> vehicles.add(new PublicFormResponse.Vehicle(row.vehicleClassId(),
 						vehicleNames.get(row.vehicleClassId()), row.maxPeople(), row.price(),
-						bySeat ? row.seatRanges() : null)));
+						bySeat ? row.seatRanges() : null, row.priceRanges())));
 		}
 		return new PublicFormResponse.OptionPeople(people.mode(), types, vehicles, people.seatRule(),
 				people.priceRanges());

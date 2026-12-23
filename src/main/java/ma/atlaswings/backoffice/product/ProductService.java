@@ -402,7 +402,20 @@ public class ProductService {
 					reasons.add(at + ".seatRanges: the last range ends after the vehicle's " + capacity + " seats");
 					continue;
 				}
-				rows.add(new ProductRequest.VehicleRow(row.vehicleClassId(), capacity, row.price(), row.seatRanges()));
+				// Batch 18: people ranges end within the vehicle's seats; a row with only a price = 1..capacity.
+				List<ProductRequest.SeatRange> ranges = row.priceRanges();
+				if (ranges != null && !ranges.isEmpty()) {
+					Integer lastPeople = ranges.get(ranges.size() - 1).to();
+					if (lastPeople != null && lastPeople > capacity) {
+						reasons.add(at + ".priceRanges: the last range ends after the vehicle's " + capacity + " seats");
+						continue;
+					}
+				}
+				else if ("byVehicle".equals(option.people().mode()) && row.price() != null) {
+					ranges = List.of(new ProductRequest.SeatRange(1, capacity, row.price(), null));
+				}
+				rows.add(new ProductRequest.VehicleRow(row.vehicleClassId(), capacity, row.price(), row.seatRanges(),
+						ranges));
 			}
 			ProductRequest.OptionPeople people = new ProductRequest.OptionPeople(option.people().mode(), List.of(), rows,
 					null, option.people().seatRule());
@@ -644,7 +657,7 @@ public class ProductService {
 			}
 			List<ProductRequest.VehicleRow> rows = option.people().vehicles().stream()
 				.map((row) -> new ProductRequest.VehicleRow(row.vehicleClassId(), capacities.get(row.vehicleClassId()),
-						row.price(), row.seatRanges()))
+						row.price(), row.seatRanges(), row.priceRanges()))
 				.toList();
 			return option.withPeople(new ProductRequest.OptionPeople(option.people().mode(), List.of(), rows, null,
 					option.people().seatRule()), option.prices());

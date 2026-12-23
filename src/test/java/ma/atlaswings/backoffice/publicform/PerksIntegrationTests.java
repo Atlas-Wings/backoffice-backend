@@ -188,10 +188,10 @@ class PerksIntegrationTests extends IntegrationTestBase {
 		assertThat(names(ok(owner.get("/api/products/" + productId)).get("extras"))).containsExactlyElementsOf(order);
 		assertThat(this.jdbc.queryForObject("SELECT extras::text FROM products WHERE id = ?::uuid", String.class,
 				productId)).containsSubsequence("Apple tea", "Lunch", "Zebra ride", "Air-conditioned vehicle");
-		// The option's perks follow the product's order, not the order sent.
+		// Owner, 2026-12-23: the option keeps the order sent (each option its own add-on order).
 		List<String> optionPerks = new java.util.ArrayList<>();
 		saved.get("options").get(0).get("perkIds").forEach((id) -> optionPerks.add(id.asString()));
-		assertThat(optionPerks).containsExactly(ids.get(3), ids.get(0), ids.get(1));
+		assertThat(optionPerks).containsExactly(ids.get(1), ids.get(0), ids.get(3));
 
 		// The public form: the same order, also per option and with the required one.
 		JsonNode form = ok(client().get("/api/public/form?brand=" + BRAND + "&product=" + productId)).get("product");
@@ -199,7 +199,7 @@ class PerksIntegrationTests extends IntegrationTestBase {
 		assertThat(form.get("extras").get(3).get("required").asBoolean()).isTrue();
 		List<String> formPerks = new java.util.ArrayList<>();
 		form.get("options").get(0).get("perkIds").forEach((id) -> formPerks.add(id.asString()));
-		assertThat(formPerks).containsExactly(ids.get(3), ids.get(0), ids.get(1));
+		assertThat(formPerks).containsExactly(ids.get(1), ids.get(0), ids.get(3));
 	}
 
 	private static List<String> names(JsonNode extras) {

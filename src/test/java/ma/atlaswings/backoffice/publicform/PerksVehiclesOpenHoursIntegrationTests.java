@@ -157,20 +157,23 @@ class PerksVehiclesOpenHoursIntegrationTests extends IntegrationTestBase {
 		assertThat(ten.get("price").get("total").decimalValue()).isEqualByComparingTo("150");
 		assertThat(owner.post("/api/bookings/quote", manual(id, optionId, "09:00", 13, "")).body())
 			.contains("vehicleClassId: no vehicle fits 13 people");
-		// Staff may override with a smaller vehicle (a warning).
-		JsonNode override = ok(owner.post("/api/bookings/quote", manual(id, optionId, "09:00", 10,
-				",\"vehicleClassId\":\"" + this.van + "\"")));
-		assertThat(override.get("ok").asBoolean()).isTrue();
-		assertThat(override.get("warnings").toString()).contains("vehicle_too_small");
+		// Batch 18: a vehicle without a range for the group has no price (no "too small" override any more).
+		assertThat(owner.post("/api/bookings/quote", manual(id, optionId, "09:00", 10,
+				",\"vehicleClassId\":\"" + this.van + "\"")).body())
+			.contains("vehicleClassId: this vehicle has no price for 10 people");
 		JsonNode booked = created(owner.post("/api/bookings", manual(id, optionId, "09:00", 6, "")));
 		assertThat(booked.get("vehicleClass").get("id").asString()).isEqualTo(this.van);
 
-		// The class capacity is followed live: a bigger van takes 10 people now.
+		// The class capacity is followed live (maxPeople); the ranges stay as saved (1-8 for the van): 10 people
+		// still need the minibus; a smaller van can't take more than it holds.
 		ok(owner.put("/api/config/vehicle-classes/" + this.van, "{\"name\":\"Test B6 van\",\"capacity\":10}"));
 		assertThat(ok(owner.get("/api/products/" + id)).get("options").get(0).get("people").get("vehicles").get(1)
 			.get("maxPeople").asInt()).isEqualTo(10);
 		JsonNode tenNow = ok(owner.post("/api/bookings/quote", manual(id, optionId, "09:00", 10, "")));
-		assertThat(tenNow.get("price").get("total").decimalValue()).isEqualByComparingTo("100");
+		assertThat(tenNow.get("price").get("total").decimalValue()).isEqualByComparingTo("150");
+		ok(owner.put("/api/config/vehicle-classes/" + this.van, "{\"name\":\"Test B6 van\",\"capacity\":4}"));
+		assertThat(ok(owner.post("/api/bookings/quote", manual(id, optionId, "09:00", 5, ""))).get("price")
+			.get("total").decimalValue()).isEqualByComparingTo("150");
 		ok(owner.put("/api/config/vehicle-classes/" + this.van, "{\"name\":\"Test B6 van\",\"capacity\":8}"));
 
 		// Batch 13: byVehicle is the whole vehicle only (no vehicleCharge); SEAT is the bySeat mode now.
@@ -250,113 +253,6 @@ class PerksVehiclesOpenHoursIntegrationTests extends IntegrationTestBase {
 			 {"type":"experience","item":"quad","pricing":"perGroup","price":40}]""";
 
 	@Test
-	void bySeatPricesEverySeatAtTheRangeOfTheCount() throws Exception {
-		Client owner = loggedIn("owner@example.com");
-		// Van (8 seats): 1-4 at 15, 5-8 at 12 (was 14). Minibus (16 seats): 1-8 at 14, 9-16 at 10.
-		String cards = """
-				[{"vehicleClassId":"%s","seatRanges":[{"from":1,"to":4,"price":15},{"from":5,"to":8,"price":12,"oldPrice":14}]},
-				 {"vehicleClassId":"%s","seatRanges":[{"from":1,"to":8,"price":14},{"from":9,"to":16,"price":10}]}]"""
-			.formatted(this.van, this.minibus);
-		JsonNode all = created(owner.post("/api/products", product(seatOption("ALL_SEATS", cards), "[]")));
-		String id = all.get("id").asString();
-		String optionId = all.get("options").get(0).get("id").asString();
-		JsonNode people = ok(owner.get("/api/products/" + id)).get("options").get(0).get("people");
-		assertThat(people.get("mode").asString()).isEqualTo("bySeat");
-		assertThat(people.get("seatRule").asString()).isEqualTo("ALL_SEATS");
-		assertThat(people.has("vehicleCharge")).isFalse();
-		assertThat(people.get("vehicles").get(0).get("maxPeople").asInt()).isEqualTo(8);
-		assertThat(people.get("vehicles").get(0).get("price").decimalValue()).isEqualByComparingTo("12");
-		assertThat(ranges(people.get("vehicles").get(0))).isEqualTo("1-4:15.00:null 5-8:12.00:14.00");
-		assertThat(all.get("priceFrom").decimalValue()).isEqualByComparingTo("10");
-
-		// ALL_SEATS: the range of the seat count prices every seat. Left out = the lowest total that fits.
-		JsonNode six = ok(owner.post("/api/bookings/quote", manual(id, optionId, "09:00", 6, "")));
-		assertThat(six.get("ok").asBoolean()).as(six.toString()).isTrue();
-		assertThat(six.get("price").get("total").decimalValue()).isEqualByComparingTo("72"); // 6 x 12 (van)
-		JsonNode line = six.get("price").get("people").get(0);
-		assertThat(line.get("label").asString()).isEqualTo("Seats (Test B6 van)");
-		assertThat(line.get("count").asInt()).isEqualTo(6);
-		assertThat(line.get("unitPrice").decimalValue()).isEqualByComparingTo("12");
-		assertThat(ok(owner.post("/api/bookings/quote", manual(id, optionId, "09:00", 10, ""))).get("price")
-			.get("total").decimalValue()).isEqualByComparingTo("100"); // 10 x 10 (minibus)
-		assertThat(owner.post("/api/bookings/quote", manual(id, optionId, "09:00", 9,
-				",\"vehicleClassId\":\"" + this.van + "\"")).body()).contains("vehicleClassId: this vehicle has 8 seats");
-		assertThat(owner.post("/api/bookings/quote", manual(id, optionId, "09:00", 17, "")).body())
-			.contains("vehicleClassId: no vehicle fits 17 people");
-		JsonNode booked = created(owner.post("/api/bookings", manual(id, optionId, "09:00", 6, "")));
-		assertThat(booked.get("vehicleClass").get("id").asString()).isEqualTo(this.van);
-		assertThat(booked.get("price").get("total").decimalValue()).isEqualByComparingTo("72");
-
-		// Batch 15: "Step by step" was removed.
-		HttpResponse<String> stepped = owner.post("/api/products", product(seatOption("STEPPED", cards), "[]")
-			.replace("Agafay", "Stepped tour"));
-		assertThat(stepped.statusCode()).isEqualTo(400);
-		assertThat(stepped.body()).contains("options[0].people.seatRule: STEPPED was removed (ALL_SEATS only)");
-		// Left out = ALL_SEATS.
-		assertThat(created(owner.post("/api/products", product(seatOption("ALL_SEATS", cards)
-			.replace("\"seatRule\":\"ALL_SEATS\",", ""), "[]").replace("Agafay", "No rule tour"))).get("options").get(0)
-			.get("people").get("seatRule").asString()).isEqualTo("ALL_SEATS");
-
-		// The public form: the mode, the rule, the cards with their ranges; day prices per range.
-		JsonNode form = ok(client().get("/api/public/form?brand=" + BRAND + "&product=" + id)).get("product");
-		JsonNode formPeople = form.get("options").get(0).get("people");
-		assertThat(formPeople.get("mode").asString()).isEqualTo("bySeat");
-		assertThat(formPeople.get("seatRule").asString()).isEqualTo("ALL_SEATS");
-		assertThat(formPeople.has("priceRanges")).isFalse();
-		assertThat(formPeople.get("vehicles").get(0).get("vehicleClassId").asString()).isEqualTo(this.minibus);
-		assertThat(formPeople.get("vehicles").get(1).get("name").asString()).isEqualTo("Test B6 van");
-		assertThat(formPeople.get("vehicles").get(1).get("seatRanges").get(1).get("price").decimalValue())
-			.isEqualByComparingTo("12");
-		JsonNode dayPrices = dayPrices(id, optionId);
-		assertThat(dayPrices.get(this.van + ":1").decimalValue()).isEqualByComparingTo("15");
-		assertThat(dayPrices.get(this.van + ":5").decimalValue()).isEqualByComparingTo("12");
-		assertThat(dayPrices.get(this.minibus + ":9").decimalValue()).isEqualByComparingTo("10");
-		// A public booking: the server prices it (6 x 12); too many seats for the card is refused.
-		HttpResponse<String> sent = client().post("/api/public/requests", request(id, optionId, "09:00", 6, this.van));
-		assertThat(sent.statusCode()).as(sent.body()).isEqualTo(201);
-		assertThat(this.jdbc.queryForObject("SELECT total FROM bookings WHERE source = 'FORM'", java.math.BigDecimal.class))
-			.isEqualByComparingTo("72");
-		assertThat(client().post("/api/public/requests", request(id, optionId, "09:00", 9, this.van)).body())
-			.contains("\"vehicle\":\"too_small\"");
-	}
-
-	@Test
-	void theV61MigrationMakesSteppedOptionsAllSeats() throws Exception {
-		Client owner = loggedIn("owner@example.com");
-		String cards = """
-				[{"vehicleClassId":"%s","seatRanges":[{"from":1,"to":4,"price":15},{"from":5,"to":8,"price":12,"oldPrice":14}]}]"""
-			.formatted(this.van);
-		JsonNode seat = created(owner.post("/api/products", product(seatOption("ALL_SEATS", cards), "[]")
-			.replace("Agafay", "Old stepped tour")));
-		String id = seat.get("id").asString();
-		String optionId = seat.get("options").get(0).get("id").asString();
-		// An old booking priced step by step keeps its lines.
-		JsonNode old = created(owner.post("/api/bookings", manual(id, optionId, "09:00", 6, "")));
-		this.jdbc.update("UPDATE products SET options = jsonb_set(options, '{0,people,seatRule}', '\"STEPPED\"') "
-				+ "WHERE id = ?::uuid", id);
-		String oldPeople = this.jdbc.queryForObject("SELECT people::text FROM bookings WHERE id = ?::uuid", String.class,
-				old.get("id").asString());
-		String sql = new org.springframework.core.io.ClassPathResource("db/migration/V61__by_seat_all_seats_only.sql")
-			.getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
-		this.jdbc.execute(sql);
-
-		JsonNode people = ok(owner.get("/api/products/" + id)).get("options").get(0).get("people");
-		assertThat(people.get("seatRule").asString()).isEqualTo("ALL_SEATS");
-		assertThat(ranges(people.get("vehicles").get(0))).isEqualTo("1-4:15.00:null 5-8:12.00:14.00");
-		JsonNode quote = ok(owner.post("/api/bookings/quote", manual(id, optionId, "09:00", 6, "")));
-		assertThat(quote.get("price").get("total").decimalValue()).isEqualByComparingTo("72"); // 6 x 12, not 4 x 15 + 2 x 12
-		assertThat(quote.get("price").get("people")).hasSize(1);
-		assertThat(this.jdbc.queryForObject("SELECT people::text FROM bookings WHERE id = ?::uuid", String.class,
-				old.get("id").asString())).isEqualTo(oldPeople);
-		// Running it again changes nothing.
-		String before = this.jdbc.queryForObject("SELECT string_agg(options::text, '|' ORDER BY id) FROM products",
-				String.class);
-		this.jdbc.execute(sql);
-		assertThat(this.jdbc.queryForObject("SELECT string_agg(options::text, '|' ORDER BY id) FROM products",
-				String.class)).isEqualTo(before);
-	}
-
-	@Test
 	void travelersPriceRangesPriceEveryTicketAtTheRangeOfTheCount() throws Exception {
 		Client owner = loggedIn("owner@example.com");
 		// 1-2 tickets at 100, from 3 at 90 (was 110), up to 10.
@@ -421,9 +317,9 @@ class PerksVehiclesOpenHoursIntegrationTests extends IntegrationTestBase {
 		assertThat(plain.get("options").get(0).get("people").has("priceRanges")).isFalse();
 		assertThat(plain.get("options").get(0).get("prices").get(0).get("price").decimalValue())
 			.isEqualByComparingTo("999");
-		String seatWithRanges = seatOption("ALL_SEATS", """
-				[{"vehicleClassId":"%s","seatRanges":[{"from":1,"to":8,"price":15}]}]""".formatted(this.van))
-			.replace("\"mode\":\"bySeat\",", "\"mode\":\"bySeat\",\"priceRanges\":[{\"from\":1,\"to\":2,\"price\":1}],");
+		String seatWithRanges = vehicleOption("""
+				[{"vehicleClassId":"%s","price":15}]""".formatted(this.van))
+			.replace("\"mode\":\"byVehicle\",", "\"mode\":\"byVehicle\",\"priceRanges\":[{\"from\":1,\"to\":2,\"price\":1}],");
 		assertThat(created(owner.post("/api/products", product(seatWithRanges, "[]").replace("Agafay", "Seat tour")))
 			.get("options").get(0).get("people").has("priceRanges")).isFalse();
 	}
@@ -473,68 +369,175 @@ class PerksVehiclesOpenHoursIntegrationTests extends IntegrationTestBase {
 	}
 
 	@Test
-	void badSeatRangesGiveReasons() throws Exception {
+	void eachOptionKeepsItsOwnAddOnOrder() throws Exception {
 		Client owner = loggedIn("owner@example.com");
-		HttpResponse<String> bad = owner.post("/api/products", product(seatOption("SOMETIMES", """
-				[{"vehicleClassId":"%s","seatRanges":[{"from":1,"to":4,"price":15},{"from":6,"to":8,"price":12}]},
-				 {"vehicleClassId":"%s","seatRanges":[{"from":2,"to":8,"price":14}]},
-				 {"vehicleClassId":"%s","seatRanges":[]}]""".formatted(this.van, this.minibus, this.van)), "[]"));
-		assertThat(bad.statusCode()).isEqualTo(400);
-		assertThat(bad.body()).contains("options[0].people.seatRule: ALL_SEATS",
-				"options[0].people.vehicles[0].seatRanges[1].from: must be 5 (no gaps or overlaps)",
-				"options[0].people.vehicles[1].seatRanges[0].from: must be 1",
-				"options[0].people.vehicles[2].vehicleClassId: already in the list");
-		HttpResponse<String> more = owner.post("/api/products", product(seatOption("ALL_SEATS", """
-				[{"vehicleClassId":"%s","seatRanges":[{"from":1,"to":9,"price":15}]},
-				 {"vehicleClassId":"%s","seatRanges":[{"from":1,"to":0,"price":1}]}]"""
-			.formatted(this.van, this.minibus)), "[]"));
-		assertThat(more.body()).contains("options[0].people.vehicles[1].seatRanges[0].to: at least from (1)");
-		HttpResponse<String> tooLong = owner.post("/api/products", product(seatOption("ALL_SEATS", """
-				[{"vehicleClassId":"%s","seatRanges":[{"from":1,"to":9,"price":15,"oldPrice":15}]}]"""
-			.formatted(this.van)), "[]"));
-		assertThat(tooLong.body()).contains("options[0].people.vehicles[0].seatRanges[0].oldPrice: old price must be higher");
-		HttpResponse<String> overCapacity = owner.post("/api/products", product(seatOption("ALL_SEATS", """
-				[{"vehicleClassId":"%s","seatRanges":[{"from":1,"to":9,"price":15}]}]""".formatted(this.van)), "[]"));
-		assertThat(overCapacity.body())
-			.contains("options[0].people.vehicles[0].seatRanges: the last range ends after the vehicle's 8 seats");
-		assertThat(owner.post("/api/products", product(seatOption("ALL_SEATS", """
-				[{"vehicleClassId":"%s"}]""".formatted(this.van)), "[]")).body())
-			.contains("options[0].people.vehicles[0].seatRanges: 1 to 10 ranges");
-		assertThat(owner.post("/api/products", product(seatOption("ALL_SEATS", "[]").replace("bySeat", "byBike"), "[]"))
-			.body()).contains("options[0].people.mode: travelers, byType, byVehicle or bySeat");
+		String three = """
+				[{"type":"food_drinks","item":"lunch","pricing":"perPerson","price":10},
+				 {"type":"experience","item":"quad","pricing":"perGroup","price":40},
+				 {"type":"experience","item":"buggy","pricing":"perGroup","price":60}]""";
+		String twoOptions = """
+				[{"name":"Morning","privacy":"shared","startTimes":["09:00"],"people":{"mode":"travelers"},
+				  "prices":[{"peopleType":"traveler","price":20}],"capacity":{"minPeople":1,"maxPeople":10}},
+				 {"name":"Evening","privacy":"shared","startTimes":["18:00"],"people":{"mode":"travelers"},
+				  "prices":[{"peopleType":"traveler","price":20}],"capacity":{"minPeople":1,"maxPeople":10}}]""";
+		JsonNode created = created(owner.post("/api/products", product(twoOptions, three)));
+		String id = created.get("id").asString();
+		JsonNode extras = created.get("extras");
+		String lunch = extras.get(0).get("id").asString();
+		String quad = extras.get(1).get("id").asString();
+		String buggy = extras.get(2).get("id").asString();
+		// Left out: every add-on in the product's order.
+		assertThat(ids(created.get("options").get(0).get("perkIds"))).containsExactly(lunch, quad, buggy);
+		// Each option its own order (and an id sent twice, or not of the product, is dropped).
+		String ordered = twoOptions
+			.replace("\"name\":\"Morning\",", "\"name\":\"Morning\",\"perkIds\":[\"" + buggy + "\",\"" + lunch + "\",\""
+					+ buggy + "\",\"" + UUID.randomUUID() + "\"],")
+			.replace("\"name\":\"Evening\",", "\"name\":\"Evening\",\"perkIds\":[\"" + quad + "\",\"" + buggy + "\",\""
+					+ lunch + "\"],");
+		JsonNode saved = ok(owner.put("/api/products/" + id, product(ordered, extras.toString())));
+		assertThat(ids(saved.get("options").get(0).get("perkIds"))).containsExactly(buggy, lunch);
+		assertThat(ids(saved.get("options").get(1).get("perkIds"))).containsExactly(quad, buggy, lunch);
+		JsonNode form = ok(client().get("/api/public/form?brand=" + BRAND + "&product=" + id)).get("product");
+		assertThat(ids(form.get("options").get(0).get("perkIds"))).containsExactly(buggy, lunch);
+		assertThat(ids(form.get("options").get(1).get("perkIds"))).containsExactly(quad, buggy, lunch);
+	}
+
+	private static List<String> ids(JsonNode array) {
+		List<String> ids = new java.util.ArrayList<>();
+		array.forEach((n) -> ids.add(n.asString()));
+		return ids;
 	}
 
 	@Test
-	void theV57MigrationMovesPerSeatVehiclesToBySeat() throws Exception {
+	void vehicleRangesPriceTheWholeVehicleByGroupSize() throws Exception {
 		Client owner = loggedIn("owner@example.com");
-		JsonNode seat = created(owner.post("/api/products", product(vehicleOption("""
-				[{"vehicleClassId":"%s","price":15},{"vehicleClassId":"%s","price":11}]"""
-			.formatted(this.van, this.minibus)), "[]").replace("Agafay", "Old seat tour")));
+		// Van (8 seats): 1-4 people 100, 5-8 people 130 (was 150). Minibus (16): 3-16 people 180.
+		String rows = """
+				[{"vehicleClassId":"%s","priceRanges":[{"from":1,"to":4,"price":100},{"from":5,"to":8,"price":130,"oldPrice":150}]},
+				 {"vehicleClassId":"%s","priceRanges":[{"from":3,"to":16,"price":180}]}]""".formatted(this.van, this.minibus);
+		JsonNode created = created(owner.post("/api/products", product(vehicleOption(rows), "[]")));
+		String id = created.get("id").asString();
+		String optionId = created.get("options").get(0).get("id").asString();
+		JsonNode people = ok(owner.get("/api/products/" + id)).get("options").get(0).get("people");
+		assertThat(people.get("mode").asString()).isEqualTo("byVehicle");
+		assertThat(people.has("seatRule")).isFalse();
+		assertThat(ranges(people.get("vehicles").get(0))).isEqualTo("1-4:100.00:null 5-8:130.00:150.00");
+		assertThat(people.get("vehicles").get(0).get("price").decimalValue()).isEqualByComparingTo("100"); // cheapest
+		assertThat(people.get("vehicles").get(0).has("seatRanges")).isFalse();
+
+		// The whole vehicle at the price of the range holding the group, the cheapest vehicle that has one.
+		JsonNode two = ok(owner.post("/api/bookings/quote", manual(id, optionId, "09:00", 2, "")));
+		assertThat(two.get("price").get("total").decimalValue()).isEqualByComparingTo("100");
+		JsonNode line = two.get("price").get("people").get(0);
+		assertThat(line.get("label").asString()).isEqualTo("Travelers (Test B6 van)");
+		assertThat(line.get("count").asInt()).isEqualTo(2);
+		assertThat(line.get("unitPrice").decimalValue()).isEqualByComparingTo("100");
+		assertThat(ok(owner.post("/api/bookings/quote", manual(id, optionId, "09:00", 5, ""))).get("price")
+			.get("total").decimalValue()).isEqualByComparingTo("130");
+		assertThat(ok(owner.post("/api/bookings/quote", manual(id, optionId, "09:00", 9, ""))).get("price")
+			.get("total").decimalValue()).isEqualByComparingTo("180"); // only the minibus has 9
+		// The minibus has no range for 2 people; nothing has 17.
+		assertThat(owner.post("/api/bookings/quote", manual(id, optionId, "09:00", 2,
+				",\"vehicleClassId\":\"" + this.minibus + "\"")).body())
+			.contains("vehicleClassId: this vehicle has no price for 2 people");
+		assertThat(owner.post("/api/bookings/quote", manual(id, optionId, "09:00", 17, "")).body())
+			.contains("vehicleClassId: no vehicle fits 17 people");
+
+		// The public form: the ranges per vehicle; day prices per range; the server price.
+		JsonNode formPeople = ok(client().get("/api/public/form?brand=" + BRAND + "&product=" + id)).get("product")
+			.get("options").get(0).get("people");
+		assertThat(formPeople.get("mode").asString()).isEqualTo("byVehicle");
+		assertThat(formPeople.has("seatRule")).isFalse();
+		JsonNode van = formPeople.get("vehicles").get(0);
+		assertThat(van.get("vehicleClassId").asString()).isEqualTo(this.van);
+		assertThat(van.get("priceRanges").get(1).get("price").decimalValue()).isEqualByComparingTo("130");
+		JsonNode dayPrices = null;
+		for (JsonNode d : ok(client().get("/api/public/availability?brand=" + BRAND + "&product=" + id + "&month="
+				+ java.time.YearMonth.from(this.day))).get("days")) {
+			if (d.get("date").asString().equals(this.day.toString())) {
+				dayPrices = d.get("prices").get(optionId);
+			}
+		}
+		assertThat(dayPrices.get(this.van + ":1").decimalValue()).isEqualByComparingTo("100");
+		assertThat(dayPrices.get(this.van + ":5").decimalValue()).isEqualByComparingTo("130");
+		assertThat(dayPrices.get(this.minibus + ":3").decimalValue()).isEqualByComparingTo("180");
+		HttpResponse<String> sent = client().post("/api/public/requests", request(id, optionId, "09:00", 6, null));
+		assertThat(sent.statusCode()).as(sent.body()).isEqualTo(201);
+		assertThat(this.jdbc.queryForObject("SELECT total FROM bookings WHERE source = 'FORM'", java.math.BigDecimal.class))
+			.isEqualByComparingTo("130");
+		assertThat(client().post("/api/public/requests", request(id, optionId, "09:00", 2, this.minibus)).body())
+			.contains("\"vehicle\":\"too_small\"");
+	}
+
+	@Test
+	void badVehicleRangesGiveReasons() throws Exception {
+		Client owner = loggedIn("owner@example.com");
+		HttpResponse<String> bad = owner.post("/api/products", product(vehicleOption("""
+				[{"vehicleClassId":"%s","priceRanges":[{"from":1,"to":4,"price":100},{"from":6,"to":8,"price":120}]},
+				 {"vehicleClassId":"%s","priceRanges":[{"from":0,"to":8,"price":14}]}]""".formatted(this.van, this.minibus)),
+				"[]"));
+		assertThat(bad.statusCode()).isEqualTo(400);
+		assertThat(bad.body()).contains("options[0].people.vehicles[0].priceRanges[1].from: must be 5 (no gaps or overlaps)",
+				"options[0].people.vehicles[1].priceRanges[0].from: 1 or more");
+		assertThat(owner.post("/api/products", product(vehicleOption("""
+				[{"vehicleClassId":"%s","priceRanges":[{"from":1,"to":9,"price":100}]}]""".formatted(this.van)), "[]"))
+			.body()).contains("options[0].people.vehicles[0].priceRanges: the last range ends after the vehicle's 8 seats");
+		assertThat(owner.post("/api/products", product(vehicleOption("""
+				[{"vehicleClassId":"%s","priceRanges":[{"from":1,"to":4,"price":0}]}]""".formatted(this.van)), "[]"))
+			.body()).contains("options[0].people.vehicles[0].priceRanges[0].price: more than 0");
+		assertThat(owner.post("/api/products", product(vehicleOption("""
+				[{"vehicleClassId":"%s","priceRanges":[{"from":1,"to":4,"price":100,"oldPrice":90}]}]"""
+			.formatted(this.van)), "[]")).body())
+			.contains("options[0].people.vehicles[0].priceRanges[0].oldPrice: old price must be higher");
+		// bySeat was removed.
+		assertThat(owner.post("/api/products", product(vehicleOption("""
+				[{"vehicleClassId":"%s","seatRanges":[{"from":1,"to":4,"price":15}]}]""".formatted(this.van))
+			.replace("\"mode\":\"byVehicle\"", "\"mode\":\"bySeat\""), "[]")).body())
+			.contains("options[0].people.mode: bySeat was removed (byVehicle with people ranges)");
+		// An older page that sends only a price: one range 1..capacity.
+		JsonNode old = created(owner.post("/api/products", product(vehicleOption("""
+				[{"vehicleClassId":"%s","price":90}]""".formatted(this.van)), "[]").replace("Agafay", "Old page")));
+		assertThat(ranges(old.get("options").get(0).get("people").get("vehicles").get(0))).isEqualTo("1-8:90.00:null");
+	}
+
+	@Test
+	void theV67MigrationKeepsTheTotals() throws Exception {
+		Client owner = loggedIn("owner@example.com");
 		JsonNode whole = created(owner.post("/api/products", product(vehicleOption("""
-				[{"vehicleClassId":"%s","price":100}]""".formatted(this.van)), "[]").replace("Agafay", "Old whole tour")));
-		// The batch-10 shape: byVehicle + vehicleCharge.
+				[{"vehicleClassId":"%s","price":100}]""".formatted(this.van)), "[]").replace("Agafay", "Old whole")));
+		JsonNode seat = created(owner.post("/api/products", product(vehicleOption("""
+				[{"vehicleClassId":"%s","price":15}]""".formatted(this.van)), "[]").replace("Agafay", "Old seat")));
+		// The shapes before batch 18: byVehicle with only a price; bySeat with seat ranges (1-4 at 15, 5-8 at 12, was 14).
 		this.jdbc.update("""
-				UPDATE products SET options = jsonb_set(options, '{0,people,vehicleCharge}', '"SEAT"') WHERE id = ?::uuid""",
-				seat.get("id").asString());
-		this.jdbc.update("""
-				UPDATE products SET options = jsonb_set(options, '{0,people,vehicleCharge}', '"VEHICLE"') WHERE id = ?::uuid""",
+				UPDATE products SET options = jsonb_set(options, '{0,people,vehicles}',
+				  jsonb_build_array((options #> '{0,people,vehicles,0}') - 'priceRanges')) WHERE id = ?::uuid""",
 				whole.get("id").asString());
-		String sql = new org.springframework.core.io.ClassPathResource("db/migration/V57__by_seat_pricing.sql")
+		this.jdbc.update("""
+				UPDATE products SET options = jsonb_set(options, '{0,people}', jsonb_build_object('mode', 'bySeat',
+				  'seatRule', 'ALL_SEATS', 'types', '[]'::jsonb, 'vehicles', jsonb_build_array(jsonb_build_object(
+				  'vehicleClassId', ?, 'maxPeople', 8, 'price', 12,
+				  'seatRanges', '[{"from":1,"to":4,"price":15,"oldPrice":null},{"from":5,"to":8,"price":12,"oldPrice":14}]'::jsonb))))
+				WHERE id = ?::uuid""", this.van, seat.get("id").asString());
+		String sql = new org.springframework.core.io.ClassPathResource("db/migration/V67__vehicle_people_ranges.sql")
 			.getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
 		this.jdbc.execute(sql);
 
-		JsonNode people = ok(owner.get("/api/products/" + seat.get("id").asString())).get("options").get(0).get("people");
-		assertThat(people.get("mode").asString()).isEqualTo("bySeat");
-		assertThat(people.get("seatRule").asString()).isEqualTo("ALL_SEATS");
-		assertThat(people.has("vehicleCharge")).isFalse();
-		assertThat(ranges(people.get("vehicles").get(0))).isEqualTo("1-8:15.00:null");
-		assertThat(people.get("vehicles").get(1).get("seatRanges").get(0).get("to").asInt()).isEqualTo(16);
-		JsonNode quote = ok(owner.post("/api/bookings/quote", manual(seat.get("id").asString(),
-				seat.get("options").get(0).get("id").asString(), "09:00", 4, ",\"vehicleClassId\":\"" + this.van + "\"")));
-		assertThat(quote.get("price").get("total").decimalValue()).isEqualByComparingTo("60");
-		assertThat(quote.get("price").get("people").get(0).get("label").asString()).isEqualTo("Seats (Test B6 van)");
-		assertThat(this.jdbc.queryForObject("SELECT options::text FROM products WHERE id = ?::uuid", String.class,
-				whole.get("id").asString())).doesNotContain("vehicleCharge").contains("\"byVehicle\"");
+		JsonNode wholePeople = ok(owner.get("/api/products/" + whole.get("id").asString())).get("options").get(0)
+			.get("people");
+		assertThat(ranges(wholePeople.get("vehicles").get(0))).isEqualTo("1-8:100.00:null");
+		JsonNode seatOption = ok(owner.get("/api/products/" + seat.get("id").asString())).get("options").get(0);
+		assertThat(seatOption.get("people").get("mode").asString()).isEqualTo("byVehicle");
+		assertThat(seatOption.get("people").has("seatRule")).isFalse();
+		JsonNode vehicle = seatOption.get("people").get("vehicles").get(0);
+		assertThat(vehicle.has("seatRanges")).isFalse();
+		// Owner: one range per vehicle, 1..last seat at today's full-vehicle total (8 x 12 = 96, old 8 x 14 = 112).
+		assertThat(ranges(vehicle)).isEqualTo("1-8:96.00:112.00");
+		assertThat(vehicle.get("price").decimalValue()).isEqualByComparingTo("96");
+		assertThat(seatOption.get("prices").get(0).get("price").decimalValue()).isEqualByComparingTo("96");
+		// Any group up to 8: the whole vehicle at 96.
+		assertThat(ok(owner.post("/api/bookings/quote", manual(seat.get("id").asString(),
+				seatOption.get("id").asString(), "09:00", 6, ""))).get("price").get("total").decimalValue())
+			.isEqualByComparingTo("96");
 		// Running it again changes nothing.
 		String before = this.jdbc.queryForObject("SELECT string_agg(options::text, '|' ORDER BY id) FROM products",
 				String.class);
@@ -546,17 +549,10 @@ class PerksVehiclesOpenHoursIntegrationTests extends IntegrationTestBase {
 	/** "from-to:price:oldPrice" per range, prices with 2 decimals. */
 	private static String ranges(JsonNode vehicle) {
 		List<String> parts = new java.util.ArrayList<>();
-		vehicle.get("seatRanges").forEach((r) -> parts.add(r.get("from").asInt() + "-" + r.get("to").asInt() + ":"
+		vehicle.get("priceRanges").forEach((r) -> parts.add(r.get("from").asInt() + "-" + r.get("to").asInt() + ":"
 				+ r.get("price").decimalValue().setScale(2) + ":"
 				+ (r.get("oldPrice").isNull() ? "null" : r.get("oldPrice").decimalValue().setScale(2))));
 		return String.join(" ", parts);
-	}
-
-	private String seatOption(String rule, String cards) {
-		return """
-				[{"name":"Shuttle","privacy":"shared","startTimes":["09:00"],
-				  "people":{"mode":"bySeat","seatRule":"%s","vehicles":%s},"capacity":{"minPeople":1,"maxPeople":20}}]"""
-			.formatted(rule, cards);
 	}
 
 	private String vehicleOption(String rows) {

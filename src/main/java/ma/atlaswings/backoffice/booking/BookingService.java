@@ -1300,8 +1300,10 @@ public class BookingService {
 					return;
 				}
 			}
-			else if (chosen.maxPeople() != null && chosen.maxPeople() < peopleCount) {
-				d.warnings.add("vehicle_too_small");
+			else if (chosen.priceFor(peopleCount) == null) {
+				// Batch 18: no range for this group size: the vehicle has no price for it.
+				d.reasons.add("vehicleClassId: this vehicle has no price for " + peopleCount + " people");
+				return;
 			}
 		}
 		else if (seatRule != null) {
@@ -1316,9 +1318,10 @@ public class BookingService {
 			}
 		}
 		else {
+			// Batch 18: the cheapest vehicle with a range for this group size.
 			chosen = rows.stream()
-				.filter((row) -> row.maxPeople() != null && row.maxPeople() >= peopleCount)
-				.min(java.util.Comparator.comparing(ProductRequest.VehicleRow::price))
+				.filter((row) -> row.priceFor(peopleCount) != null)
+				.min(java.util.Comparator.comparing((ProductRequest.VehicleRow row) -> row.priceFor(peopleCount)))
 				.orElse(null);
 			if (chosen == null) {
 				d.reasons.add("vehicleClassId: no vehicle fits " + peopleCount + " people");
