@@ -313,11 +313,11 @@ class BookingsIntegrationTests extends IntegrationTestBase {
 			.isEqualTo("CONFIRMED");
 
 		// Payment by hand.
-		JsonNode deposit = ok(client.put("/api/bookings/" + id + "/payment", "{\"paymentStatus\":\"DEPOSIT_PAID\"}"));
+		JsonNode deposit = ok(client.put("/api/bookings/" + id + "/payment", "{\"method\":\"CASH\",\"paymentStatus\":\"DEPOSIT_PAID\"}"));
 		assertThat(deposit.get("price").get("amountPaid").decimalValue()).isEqualByComparingTo("12");
 		assertThat(deposit.get("price").get("leftToPay").decimalValue()).isEqualByComparingTo("28");
 		assertError(client.put("/api/bookings/" + id + "/payment",
-				"{\"paymentStatus\":\"FULLY_PAID\",\"amountPaid\":41}"), 400, "invalid_payment");
+				"{\"method\":\"CASH\",\"paymentStatus\":\"FULLY_PAID\",\"amountPaid\":41}"), 400, "invalid_payment");
 
 		// Cancel: the seats go back.
 		assertError(client.post("/api/bookings/" + id + "/cancel", "{\"reason\":\"other\"}"), 400, "invalid_cancel");
@@ -445,21 +445,21 @@ class BookingsIntegrationTests extends IntegrationTestBase {
 		String path = "/api/bookings/" + id + "/payment";
 
 		// "Other amount": the status is derived.
-		JsonNode partly = ok(client.put(path, "{\"amountPaid\":25}"));
+		JsonNode partly = ok(client.put(path, "{\"method\":\"CASH\",\"amountPaid\":25}"));
 		assertThat(partly.get("paymentStatus").asString()).isEqualTo("PARTIALLY_PAID");
 		assertThat(partly.get("price").get("amountPaid").decimalValue()).isEqualByComparingTo("25");
 		assertThat(partly.get("price").get("leftToPay").decimalValue()).isEqualByComparingTo("15");
-		assertThat(ok(client.put(path, "{\"amountPaid\":12}")).get("paymentStatus").asString()).isEqualTo("DEPOSIT_PAID");
-		assertThat(ok(client.put(path, "{\"amountPaid\":40}")).get("paymentStatus").asString()).isEqualTo("FULLY_PAID");
-		assertThat(ok(client.put(path, "{\"amountPaid\":0}")).get("paymentStatus").asString()).isEqualTo("UNPAID");
+		assertThat(ok(client.put(path, "{\"method\":\"CASH\",\"amountPaid\":12}")).get("paymentStatus").asString()).isEqualTo("DEPOSIT_PAID");
+		assertThat(ok(client.put(path, "{\"method\":\"CASH\",\"amountPaid\":40}")).get("paymentStatus").asString()).isEqualTo("FULLY_PAID");
+		assertThat(ok(client.put(path, "{\"method\":\"CASH\",\"amountPaid\":0}")).get("paymentStatus").asString()).isEqualTo("UNPAID");
 		// A menu choice sets the amount; a status that contradicts the amount is refused.
-		assertThat(ok(client.put(path, "{\"paymentStatus\":\"FULLY_PAID\"}")).get("price").get("amountPaid")
+		assertThat(ok(client.put(path, "{\"method\":\"CASH\",\"paymentStatus\":\"FULLY_PAID\"}")).get("price").get("amountPaid")
 			.decimalValue()).isEqualByComparingTo("40");
-		assertError(client.put(path, "{\"paymentStatus\":\"DEPOSIT_PAID\",\"amountPaid\":20}"), 400,
+		assertError(client.put(path, "{\"method\":\"CASH\",\"paymentStatus\":\"DEPOSIT_PAID\",\"amountPaid\":20}"), 400,
 				"payment_mismatch");
-		assertError(client.put(path, "{\"paymentStatus\":\"PARTIALLY_PAID\"}"), 400, "invalid_payment");
+		assertError(client.put(path, "{\"method\":\"CASH\",\"paymentStatus\":\"PARTIALLY_PAID\"}"), 400, "invalid_payment");
 		assertError(client.put(path, "{}"), 400, "invalid_payment");
-		assertThat(ok(client.put(path, "{\"paymentStatus\":\"PARTIALLY_PAID\",\"amountPaid\":30}"))
+		assertThat(ok(client.put(path, "{\"method\":\"CASH\",\"paymentStatus\":\"PARTIALLY_PAID\",\"amountPaid\":30}"))
 			.get("paymentStatus").asString()).isEqualTo("PARTIALLY_PAID");
 		// Every change is logged with old -> new amount and status.
 		assertThat(this.jdbc.queryForObject("""
@@ -469,7 +469,7 @@ class BookingsIntegrationTests extends IntegrationTestBase {
 		// The same payment again: no new entry.
 		int entries = this.jdbc.queryForObject(
 				"SELECT count(*) FROM audit_log WHERE action = 'BOOKING_PAYMENT_CHANGED' AND target_id = ?", Integer.class, id);
-		ok(client.put(path, "{\"amountPaid\":30}"));
+		ok(client.put(path, "{\"method\":\"CASH\",\"amountPaid\":30}"));
 		assertThat(this.jdbc.queryForObject(
 				"SELECT count(*) FROM audit_log WHERE action = 'BOOKING_PAYMENT_CHANGED' AND target_id = ?", Integer.class,
 				id)).isEqualTo(entries);
@@ -485,7 +485,7 @@ class BookingsIntegrationTests extends IntegrationTestBase {
 		JsonNode cancelled = ok(client.post("/api/bookings/" + id + "/cancel", "{\"reason\":\"weather\"}"));
 		assertThat(cancelled.get("price").get("leftToPay").isNull()).isTrue();
 		assertThat(cancelled.get("cardText").asString()).doesNotContain("Left to pay");
-		assertError(client.put(path, "{\"amountPaid\":0}"), 400, "booking_cancelled");
+		assertError(client.put(path, "{\"method\":\"CASH\",\"amountPaid\":0}"), 400, "booking_cancelled");
 	}
 
 	@Test
@@ -497,7 +497,7 @@ class BookingsIntegrationTests extends IntegrationTestBase {
 		LocalDate day = this.today.plusDays(1);
 		String assigned = created(client.post("/api/bookings", booking(day, "{\"adult\":2}"))).get("id").asString();
 		ok(client.put("/api/bookings/" + assigned + "/assignment", "{\"userId\":\"" + driver.getId() + "\"}"));
-		ok(client.put("/api/bookings/" + assigned + "/payment", "{\"paymentStatus\":\"DEPOSIT_PAID\"}"));
+		ok(client.put("/api/bookings/" + assigned + "/payment", "{\"method\":\"CASH\",\"paymentStatus\":\"DEPOSIT_PAID\"}"));
 		String fresh = created(client.post("/api/bookings", booking(day, "{\"adult\":1}")
 			.replace("\"people\"", "\"status\":\"NEW\",\"people\""))).get("id").asString();
 		String cancelled = created(client.post("/api/bookings", booking(day, "{\"adult\":1}"))).get("id").asString();
@@ -518,7 +518,7 @@ class BookingsIntegrationTests extends IntegrationTestBase {
 		assertThat(locked.get("locked").asBoolean()).isTrue();
 		assertThat(locked.get("history").get(0).get("action").asString()).isEqualTo("BOOKING_LOCKED");
 		assertThat(locked.get("history").get(0).get("system").asBoolean()).isTrue();
-		assertError(client.put("/api/bookings/" + assigned + "/payment", "{\"paymentStatus\":\"UNPAID\"}"), 409,
+		assertError(client.put("/api/bookings/" + assigned + "/payment", "{\"method\":\"CASH\",\"paymentStatus\":\"UNPAID\"}"), 409,
 				"booking_locked");
 		JsonNode cancelledNow = ok(client.get("/api/bookings/" + cancelled));
 		assertThat(cancelledNow.get("status").asString()).isEqualTo("CANCELLED");

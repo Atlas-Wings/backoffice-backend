@@ -39,7 +39,17 @@ public final class BookingResponse {
 	public record Row(UUID id, String reference, Instant createdAt, ProductRef product, String optionName,
 			LocalDate tripDate, String startTime, String customerName, String customerPhone, int peopleCount,
 			List<PeopleCount> people, FleetRef assignedTo, String status, String paymentStatus, BigDecimal total,
-			String currency, boolean seen, boolean locked, boolean toCheck) {
+			String currency, boolean seen, boolean locked, boolean toCheck, String paymentMethod) {
+
+		/** Without the payment method (batch 16b). */
+		public Row(UUID id, String reference, Instant createdAt, ProductRef product, String optionName,
+				LocalDate tripDate, String startTime, String customerName, String customerPhone, int peopleCount,
+				List<PeopleCount> people, FleetRef assignedTo, String status, String paymentStatus, BigDecimal total,
+				String currency, boolean seen, boolean locked, boolean toCheck) {
+			this(id, reference, createdAt, product, optionName, tripDate, startTime, customerName, customerPhone,
+					peopleCount, people, assignedTo, status, paymentStatus, total, currency, seen, locked, toCheck, null);
+		}
+
 	}
 
 	/** @param counts per status (keys NEW...CANCELLED), plus "all" and "toCheck" */
@@ -111,9 +121,20 @@ public final class BookingResponse {
 	 * @param provider stripe
 	 * @param kind payment or refund
 	 * @param dashboardUrl the payment in the provider's dashboard, or null
+	 * @param method batch 16b: CARD, GOOGLE_PAY, APPLE_PAY, LINK, PAYPAL, OTHER (stripe), or CARD, GOOGLE_PAY,
+	 * APPLE_PAY, PAYPAL, CASH (provider "manual", entered in the back office); null = an older online payment (a card)
+	 * @param cardBrand visa, mastercard… (cards and wallets), else null
+	 * @param last4 the card's last 4 digits, else null
+	 * @param recordedBy the staff user who entered a manual payment; null online
 	 */
 	public record PaymentRecord(UUID id, String provider, String kind, BigDecimal amount, String currency,
-			Instant createdAt, String dashboardUrl) {
+			Instant createdAt, String dashboardUrl, String method, String cardBrand, String last4, Ref recordedBy) {
+
+		public PaymentRecord(UUID id, String provider, String kind, BigDecimal amount, String currency,
+				Instant createdAt, String dashboardUrl) {
+			this(id, provider, kind, amount, currency, createdAt, dashboardUrl, null, null, null, null);
+		}
+
 	}
 
 	/**

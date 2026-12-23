@@ -40,6 +40,9 @@ public class FakePaymentGateway implements PaymentGateway {
 
 	public final List<String> refunds = new CopyOnWriteArrayList<>();
 
+	/** Batch 16b: what paymentDetails answers per PaymentIntent (left out: null, Stripe not readable). */
+	public final java.util.Map<String, PaymentDetails> details = new java.util.concurrent.ConcurrentHashMap<>();
+
 	public record CreatedIntent(String id, String clientSecret, BigDecimal amount, String customerEmail,
 			Map<String, String> metadata) {
 	}
@@ -58,6 +61,7 @@ public class FakePaymentGateway implements PaymentGateway {
 		this.cancelledIntents.clear();
 		this.intentStatuses.clear();
 		this.refunds.clear();
+		this.details.clear();
 	}
 
 	@Override
@@ -85,6 +89,11 @@ public class FakePaymentGateway implements PaymentGateway {
 	@Override
 	public String intentStatus(String intentId) {
 		return this.intentStatuses.getOrDefault(intentId, "requires_payment_method");
+	}
+
+	@Override
+	public PaymentDetails paymentDetails(String intentId) {
+		return (intentId != null) ? this.details.get(intentId) : null;
 	}
 
 	@Override

@@ -362,6 +362,8 @@ public class OnlinePaymentService {
 			}
 		}
 		BigDecimal[] shares = shares(rows, left);
+		// Batch 16b: how it was paid (card, Google Pay, Apple Pay…), read once from Stripe.
+		PaymentGateway.PaymentDetails how = (intent != null) ? this.gateway.paymentDetails(intent) : null;
 		boolean formBooking = false;
 		boolean cancelled = false;
 		boolean revived = false;
@@ -373,7 +375,7 @@ public class OnlinePaymentService {
 			BigDecimal share = shares[i];
 			BigDecimal nowPaid = paid;
 			if (share.signum() > 0) {
-				recordPayment(id, "payment", share, isSession ? sessionId : null, intent, null);
+				recordPayment(id, "payment", share, isSession ? sessionId : null, intent, null, how);
 				nowPaid = paid.add(share).min(total);
 				moveAmount(id, b, nowPaid);
 			}
@@ -850,12 +852,23 @@ public class OnlinePaymentService {
 
 	private void recordPayment(UUID bookingId, String kind, BigDecimal amount, String sessionId, String intent,
 			String chargeId) {
+		recordPayment(bookingId, kind, amount, sessionId, intent, chargeId, null);
+	}
+
+	/** @param how batch 16b: how it was paid (null = not known: shown as a card) */
+	private void recordPayment(UUID bookingId, String kind, BigDecimal amount, String sessionId, String intent,
+			String chargeId, PaymentGateway.PaymentDetails how) {
 		this.jdbc.update("""
 				INSERT INTO booking_payments (id, booking_id, provider, kind, amount, currency, stripe_session_id,
-				                              stripe_payment_intent, stripe_charge_id, created_at)
-				VALUES (?, ?, 'stripe', ?, ?, ?, ?, ?, ?, ?)""", UUID.randomUUID(), bookingId, kind,
+				                              stripe_payment_intent, stripe_charge_id, created_at, method, card_brand, last4)
+				VALUES (?, ?, 'stripe', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""", UUID.randomUUID(), bookingId, kind,
 				amount.setScale(2, RoundingMode.HALF_UP), CURRENCY, sessionId, intent, chargeId,
-				Timestamp.from(this.clock.instant()));
+				Timestamp.from(this.clock.instant()), (how != null && how.method() != null) ? how.method().name() : null,
+				(how != null) ? cut(how.cardBrand(), 20) : null, (how != null) ? cut(how.last4(), 4) : null);
+	}
+
+	private static String cut(String value, int max) {
+		return (value == null) ? null : (value.length() > max) ? value.substring(0, max) : value;
 	}
 
 	/** AWAITING_PAYMENT → CANCELLED (seats freed), logged as SYSTEM. Other statuses stay. */

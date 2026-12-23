@@ -16,6 +16,7 @@ import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -336,10 +337,12 @@ public class BookingService {
 		List<Object> pageArgs = new ArrayList<>(args);
 		pageArgs.add(size);
 		pageArgs.add((long) page * size);
-		List<Row> rows = this.jdbc.query(SELECT + where + " ORDER BY " + SORTS.get(sort) + " LIMIT ? OFFSET ?",
-				this::stored, pageArgs.toArray())
-			.stream()
-			.map((s) -> row(s, today))
+		List<Stored> stored = this.jdbc.query(SELECT + where + " ORDER BY " + SORTS.get(sort) + " LIMIT ? OFFSET ?",
+				this::stored, pageArgs.toArray());
+		Map<UUID, String> methods = latestMethods(stored.stream().map(Stored::id).toList());
+		List<Row> rows = stored.stream()
+			.map((s) -> row(s, today, methods.getOrDefault(s.id(),
+					(s.amountPaid().signum() > 0 && !s.paidBySystem()) ? "CASH" : null)))
 			.toList();
 		long totalItems = (total != null) ? total : 0;
 		return new BookingResponse.Page(rows, page, size, totalItems, (int) ((totalItems + size - 1) / size), counts);
@@ -627,6 +630,20 @@ public class BookingService {
 					List.of("amountPaid: 0 to " + before.total().toPlainString() + " EUR, 2 decimals at most"));
 		}
 		amount = amount.setScale(2, RoundingMode.HALF_UP);
+		// Batch 16b: how the new money was paid. Required when the amount goes up; a refund may leave it out.
+		BigDecimal difference = amount.subtract(before.amountPaid());
+		String methodText = (body != null && body.method() != null && !body.method().isBlank()) ? body.method() : null;
+		ma.atlaswings.backoffice.payment.PaymentMethod method = ma.atlaswings.backoffice.payment.PaymentMethod
+			.manualOf(methodText);
+		if (methodText != null && method == null) {
+			throw ApiException.badRequest("invalid_payment", "The payment is not valid", List.of("method: one of "
+					+ String.join(", ", ma.atlaswings.backoffice.payment.PaymentMethod.manualCodes())));
+		}
+		if (difference.signum() > 0 && method == null) {
+			throw ApiException.badRequest("invalid_payment", "The payment is not valid",
+					List.of("method: required (one of "
+							+ String.join(", ", ma.atlaswings.backoffice.payment.PaymentMethod.manualCodes()) + ")"));
+		}
 		String derived = paymentStatus(amount, before.total(), before.depositDue());
 		if (status != null && !status.equals(derived)) {
 			throw ApiException.badRequest("payment_mismatch", "The payment status does not match the amount paid",
@@ -639,6 +656,17 @@ public class BookingService {
 		this.jdbc.update(
 				"UPDATE bookings SET payment_status = ?, amount_paid = ?, paid_by_system = false WHERE id = ?",
 				derived, amount, id);
+		if (difference.signum() != 0) {
+			// A refund without a method: the last manual payment's, else cash.
+			String how = (method != null) ? method.name() : this.jdbc.queryForList("""
+					SELECT method FROM booking_payments WHERE booking_id = ? AND provider = 'manual' AND kind = 'payment'
+					ORDER BY created_at DESC LIMIT 1""", String.class, id).stream().findFirst().orElse("CASH");
+			this.jdbc.update("""
+					INSERT INTO booking_payments (id, booking_id, provider, kind, amount, currency, method, created_at,
+					                              created_by)
+					VALUES (?, ?, 'manual', ?, ?, ?, ?, ?, ?)""", UUID.randomUUID(), id,
+					(difference.signum() > 0) ? "payment" : "refund", difference.abs(), CURRENCY, how, now(), actorId);
+		}
 		return logChange(actorId, AuditAction.BOOKING_PAYMENT_CHANGED, before);
 	}
 
@@ -1449,11 +1477,30 @@ public class BookingService {
 		throw new IllegalStateException("No free booking reference");
 	}
 
-	private Row row(Stored s, LocalDate today) {
+	private Row row(Stored s, LocalDate today, String paymentMethod) {
 		return new Row(s.id(), s.reference(), s.createdAt(), productRef(s), s.optionName(), s.tripDate(),
 				s.startTime(), s.customerName(), s.customerPhone(), s.peopleCount(), peopleCounts(s), fleetRef(s),
 				s.status(), s.paymentStatus(), s.total(), CURRENCY, s.seenAt() != null, locked(s, today),
-				toCheck(s, today));
+				toCheck(s, today), paymentMethod);
+	}
+
+	/**
+	 * Batch 16b: the method of each booking's latest payment (not refunds); an older online payment without one is a
+	 * card. Bookings without payment rows are left out (the caller: CASH when money was set by hand).
+	 */
+	private Map<UUID, String> latestMethods(List<UUID> ids) {
+		Map<UUID, String> methods = new HashMap<>();
+		if (ids.isEmpty()) {
+			return methods;
+		}
+		this.jdbc.query("""
+				SELECT DISTINCT ON (booking_id) booking_id,
+				       coalesce(method, CASE WHEN provider = 'manual' THEN 'CASH' ELSE 'CARD' END) AS m
+				FROM booking_payments WHERE kind = 'payment' AND booking_id = ANY (?)
+				ORDER BY booking_id, created_at DESC, id DESC""", (rs) -> {
+			methods.put(rs.getObject("booking_id", UUID.class), rs.getString("m"));
+		}, (Object) ids.toArray(new UUID[0]));
+		return methods;
 	}
 
 	private Booking details(Stored s) {
@@ -1493,12 +1540,16 @@ public class BookingService {
 	/** Batch 11: the online payments and refunds of a booking, newest first. */
 	private List<BookingResponse.PaymentRecord> payments(UUID id) {
 		return this.jdbc.query("""
-				SELECT id, provider, kind, amount, currency, stripe_payment_intent, created_at FROM booking_payments
-				WHERE booking_id = ? ORDER BY created_at DESC, id""",
+				SELECT p.id, p.provider, p.kind, p.amount, p.currency, p.stripe_payment_intent, p.created_at, p.method,
+				       p.card_brand, p.last4, p.created_by, u.display_name AS created_by_name
+				FROM booking_payments p LEFT JOIN users u ON u.id = p.created_by
+				WHERE p.booking_id = ? ORDER BY p.created_at DESC, p.id""",
 				(rs, n) -> new BookingResponse.PaymentRecord(rs.getObject("id", UUID.class), rs.getString("provider"),
 						rs.getString("kind"), rs.getBigDecimal("amount"), rs.getString("currency"),
 						rs.getTimestamp("created_at").toInstant(),
-						this.gateway.dashboardUrl(rs.getString("stripe_payment_intent"))),
+						this.gateway.dashboardUrl(rs.getString("stripe_payment_intent")), rs.getString("method"),
+						rs.getString("card_brand"), rs.getString("last4"),
+						ref(rs.getObject("created_by", UUID.class), rs.getString("created_by_name"))),
 				id);
 	}
 
@@ -1508,8 +1559,16 @@ public class BookingService {
 			return "";
 		}
 		BigDecimal net = BigDecimal.ZERO;
+		boolean online = false;
 		for (BookingResponse.PaymentRecord p : payments) {
+			if ("manual".equals(p.provider())) {
+				continue; // batch 16b: money entered by hand is not "paid online"
+			}
+			online = true;
 			net = "refund".equals(p.kind()) ? net.subtract(p.amount()) : net.add(p.amount());
+		}
+		if (!online) {
+			return "";
 		}
 		return "\nPaid online: " + net.setScale(2, RoundingMode.HALF_UP).toPlainString() + " " + CURRENCY;
 	}

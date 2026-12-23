@@ -54,6 +54,13 @@ public interface PaymentGateway {
 	 */
 	boolean refund(String intentId);
 
+	/** Batch 16b: how the PaymentIntent was paid (from its charge), or null when Stripe can't be read. */
+	PaymentDetails paymentDetails(String intentId);
+
+	/** @param method CARD, GOOGLE_PAY, APPLE_PAY, LINK, PAYPAL or OTHER; cardBrand and last4 for cards (else null) */
+	record PaymentDetails(PaymentMethod method, String cardBrand, String last4) {
+	}
+
 	/**
 	 * Checks a webhook's signature. @return the payload to read
 	 * @throws PaymentException invalid signature

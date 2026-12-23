@@ -313,6 +313,95 @@ class OnlinePaymentIntegrationTests extends IntegrationTestBase {
 		assertThat(owner.post(path, "{\"amount\":\"balance\"}").statusCode()).isEqualTo(503);
 	}
 
+	@Test
+	void theBackOfficeShowsHowEachPaymentWasMade() throws Exception {
+		Client owner = loggedIn("owner@example.com");
+		ok(owner.put("/api/config/form-settings", settings(true, "percent", "30", true, 30)));
+		// Three customers pay: a card, Google Pay, Apple Pay (Stripe's charge details, faked).
+		String[][] cases = { { "CARD", "visa", "4242" }, { "GOOGLE_PAY", "mastercard", "4444" },
+				{ "APPLE_PAY", "amex", "0005" } };
+		String[] references = new String[3];
+		for (int i = 0; i < 3; i++) {
+			references[i] = created(client().post("/api/public/requests",
+					request(1, "full").replace("emma@example.com", "client" + i + "@example.com"))).get("reference")
+				.asString();
+			String intent = this.paymentGateway.intents.get(i).id();
+			this.paymentGateway.details.put(intent, new PaymentGateway.PaymentDetails(
+					PaymentMethod.valueOf(cases[i][0]), cases[i][1], cases[i][2]));
+			assertThat(webhook(succeeded("evt_m" + i, intent, 2000)).statusCode()).isEqualTo(200);
+		}
+		for (int i = 0; i < 3; i++) {
+			String id = this.jdbc.queryForObject("SELECT id::text FROM bookings WHERE reference = ?", String.class,
+					references[i]);
+			JsonNode payment = ok(owner.get("/api/bookings/" + id)).get("payments").get(0);
+			assertThat(payment.get("method").asString()).isEqualTo(cases[i][0]);
+			assertThat(payment.get("cardBrand").asString()).isEqualTo(cases[i][1]);
+			assertThat(payment.get("last4").asString()).isEqualTo(cases[i][2]);
+			assertThat(payment.get("provider").asString()).isEqualTo("stripe");
+			assertThat(payment.get("recordedBy").isNull()).isTrue();
+		}
+		JsonNode list = ok(owner.get("/api/bookings?size=50"));
+		for (int i = 0; i < 3; i++) {
+			assertThat(row(list, references[i]).get("paymentMethod").asString()).isEqualTo(cases[i][0]);
+		}
+		// Stripe's details map: a wallet pays with a card.
+		assertThat(PaymentMethod.fromStripe("card", null)).isEqualTo(PaymentMethod.CARD);
+		assertThat(PaymentMethod.fromStripe("card", "google_pay")).isEqualTo(PaymentMethod.GOOGLE_PAY);
+		assertThat(PaymentMethod.fromStripe("card", "apple_pay")).isEqualTo(PaymentMethod.APPLE_PAY);
+		assertThat(PaymentMethod.fromStripe("link", null)).isEqualTo(PaymentMethod.LINK);
+		assertThat(PaymentMethod.fromStripe("paypal", null)).isEqualTo(PaymentMethod.PAYPAL);
+		assertThat(PaymentMethod.fromStripe("sepa_debit", null)).isEqualTo(PaymentMethod.OTHER);
+	}
+
+	@Test
+	void moneyEnteredByHandNeedsAMethod() throws Exception {
+		Client owner = loggedIn("owner@example.com");
+		String id = JSON.readTree(owner.post("/api/bookings", """
+				{"productId":"%s","optionId":"%s","tripDate":"%s","startTime":"09:00","people":{"adult":2},"status":"NEW",
+				 "customer":{"fullName":"Emma Laurent","phone":"+33 6 12 34 56 78","email":"emma@example.com"}}"""
+			.formatted(this.productId, this.optionId, this.day)).body()).get("id").asString();
+		String path = "/api/bookings/" + id + "/payment";
+		HttpResponse<String> none = owner.put(path, "{\"amountPaid\":12}");
+		assertThat(none.statusCode()).isEqualTo(400);
+		assertThat(none.body()).contains("method: required (one of CARD, GOOGLE_PAY, APPLE_PAY, PAYPAL, CASH)");
+		assertThat(owner.put(path, "{\"amountPaid\":12,\"method\":\"BANK_TRANSFER\"}").body())
+			.contains("method: one of CARD, GOOGLE_PAY, APPLE_PAY, PAYPAL, CASH");
+		assertThat(owner.put(path, "{\"amountPaid\":12,\"method\":\"LINK\"}").statusCode()).isEqualTo(400);
+		// 12 paid by Google Pay on the phone: a manual payment row.
+		JsonNode paid = ok(owner.put(path, "{\"amountPaid\":12,\"method\":\"google_pay\"}"));
+		JsonNode row = paid.get("payments").get(0);
+		assertThat(row.get("provider").asString()).isEqualTo("manual");
+		assertThat(row.get("kind").asString()).isEqualTo("payment");
+		assertThat(row.get("method").asString()).isEqualTo("GOOGLE_PAY");
+		assertThat(row.get("amount").decimalValue()).isEqualByComparingTo("12");
+		assertThat(row.get("dashboardUrl").isNull()).isTrue();
+		assertThat(row.get("recordedBy").get("name").asString()).isNotBlank();
+		assertThat(paid.get("cardText").asString()).doesNotContain("Paid online");
+		String reference = paid.get("reference").asString();
+		assertThat(row(ok(owner.get("/api/bookings?size=50")), reference).get("paymentMethod").asString())
+			.isEqualTo("GOOGLE_PAY");
+		// Down to 5 without a method: a refund of 7, the same method.
+		JsonNode down = ok(owner.put(path, "{\"amountPaid\":5}"));
+		assertThat(down.get("payments").get(0).get("kind").asString()).isEqualTo("refund");
+		assertThat(down.get("payments").get(0).get("amount").decimalValue()).isEqualByComparingTo("7");
+		assertThat(down.get("payments").get(0).get("method").asString()).isEqualTo("GOOGLE_PAY");
+		// An older booking paid by hand (no rows): shown as cash; nothing paid: no method.
+		this.jdbc.update("DELETE FROM booking_payments WHERE booking_id = ?::uuid", id);
+		assertThat(row(ok(owner.get("/api/bookings?size=50")), reference).get("paymentMethod").asString())
+			.isEqualTo("CASH");
+		this.jdbc.update("UPDATE bookings SET amount_paid = 0 WHERE id = ?::uuid", id);
+		assertThat(row(ok(owner.get("/api/bookings?size=50")), reference).get("paymentMethod").isNull()).isTrue();
+	}
+
+	private static JsonNode row(JsonNode page, String reference) {
+		for (JsonNode item : page.get("items")) {
+			if (item.get("reference").asString().equals(reference)) {
+				return item;
+			}
+		}
+		throw new AssertionError("no row " + reference);
+	}
+
 	// ---------------------------------------------------------------- helpers
 
 	private String status(String reference) {

@@ -113,6 +113,26 @@ public class StripeGateway implements PaymentGateway {
 	}
 
 	@Override
+	public PaymentDetails paymentDetails(String intentId) {
+		try {
+			PaymentIntent intent = PaymentIntent.retrieve(intentId,
+					com.stripe.param.PaymentIntentRetrieveParams.builder().addExpand("latest_charge").build(), options());
+			com.stripe.model.Charge charge = intent.getLatestChargeObject();
+			if (charge == null || charge.getPaymentMethodDetails() == null) {
+				return null;
+			}
+			com.stripe.model.Charge.PaymentMethodDetails details = charge.getPaymentMethodDetails();
+			com.stripe.model.Charge.PaymentMethodDetails.Card card = details.getCard();
+			String wallet = (card != null && card.getWallet() != null) ? card.getWallet().getType() : null;
+			return new PaymentDetails(PaymentMethod.fromStripe(details.getType(), wallet),
+					(card != null) ? card.getBrand() : null, (card != null) ? card.getLast4() : null);
+		}
+		catch (StripeException | RuntimeException ex) {
+			return null;
+		}
+	}
+
+	@Override
 	public boolean refund(String intentId) {
 		try {
 			com.stripe.model.Refund.create(com.stripe.param.RefundCreateParams.builder().setPaymentIntent(intentId).build(),

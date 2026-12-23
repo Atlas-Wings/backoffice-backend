@@ -79,7 +79,16 @@ public record BookingInput(UUID productId, UUID optionId, String tripDate, Strin
 	}
 
 	/** @param amountPaid left out: 0, the deposit or the total, from the status */
-	public record PaymentChange(String paymentStatus, java.math.BigDecimal amountPaid) {
+	/**
+	 * @param method batch 16b: how the new money was paid (CARD, GOOGLE_PAY, APPLE_PAY, PAYPAL, CASH); required when the amount paid
+	 * goes up, optional when it goes down (a refund)
+	 */
+	public record PaymentChange(String paymentStatus, java.math.BigDecimal amountPaid, String method) {
+
+		public PaymentChange(String paymentStatus, java.math.BigDecimal amountPaid) {
+			this(paymentStatus, amountPaid, null);
+		}
+
 	}
 
 	/** @param vehicleClassId optional, an active vehicle class */
