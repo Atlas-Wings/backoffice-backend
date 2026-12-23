@@ -134,7 +134,7 @@ class TransferFormIntegrationTests extends IntegrationTestBase {
 		assertThat(publicSettings.get("currency").asString()).isEqualTo("EUR");
 		// Batch 16c: the forms' look (defaults = today's teal, 90 %, Plus Jakarta Sans).
 		assertThat(publicSettings.get("appearance").toString())
-			.isEqualTo("{\"accent\":\"#008768\",\"size\":90,\"font\":\"jakarta\"}");
+			.isEqualTo("{\"accent\":\"#008768\",\"size\":90,\"font\":\"jakarta\",\"header\":\"logo_name\"}");
 		assertThat(publicSettings.get("types").toString()).isEqualTo("[\"airport\",\"cityToCity\",\"inCity\",\"golf\"]");
 		assertThat(publicSettings.get("vehicleClasses")).hasSize(2);
 		assertThat(publicSettings.get("vehicleClasses").get(0).get("name").asString()).isEqualTo("Test T sedan");

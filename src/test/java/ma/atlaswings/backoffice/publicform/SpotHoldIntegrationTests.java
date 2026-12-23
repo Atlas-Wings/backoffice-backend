@@ -330,7 +330,7 @@ class SpotHoldIntegrationTests extends IntegrationTestBase {
 		Client owner = loggedIn("owner@example.com");
 		// Defaults: what the forms use today.
 		assertThat(ok(owner.get("/api/config/form-settings")).get("appearance").toString())
-			.isEqualTo("{\"accent\":\"#008768\",\"size\":90,\"font\":\"jakarta\"}");
+			.isEqualTo("{\"accent\":\"#008768\",\"size\":90,\"font\":\"jakarta\",\"header\":\"logo_name\"}");
 		String base = settings(15);
 		java.util.function.Function<String, String> with = (look) -> base.substring(0, base.length() - 1)
 				+ ",\"appearance\":" + look + "}";
@@ -350,7 +350,7 @@ class SpotHoldIntegrationTests extends IntegrationTestBase {
 		JsonNode saved = ok(owner.put("/api/config/form-settings",
 				with.apply("{\"accent\":\"#1D4ED8\",\"size\":110,\"font\":\"inter\"}")));
 		assertThat(saved.get("appearance").toString())
-			.isEqualTo("{\"accent\":\"#1d4ed8\",\"size\":110,\"font\":\"inter\"}");
+			.isEqualTo("{\"accent\":\"#1d4ed8\",\"size\":110,\"font\":\"inter\",\"header\":\"logo_name\"}");
 		assertThat(ok(client().get("/api/public/form?brand=" + BRAND + "&product=" + this.productId)).get("formSettings")
 			.get("appearance").get("accent").asString()).isEqualTo("#1d4ed8");
 		// Size: 50 to 150 in steps of 5; the transfer form reads the same settings.
@@ -364,11 +364,18 @@ class SpotHoldIntegrationTests extends IntegrationTestBase {
 			assertThat(ok(client().get("/api/public/form?brand=" + BRAND + "&product=" + this.productId))
 				.get("formSettings").get("appearance").get("size").asInt()).isEqualTo(size);
 		}
+		// Header: logo_name (default) or logo_only, on the public form too.
+		assertThat(owner.put("/api/config/form-settings", with.apply("{\"header\":\"banner\"}")).body())
+			.contains("appearance.header: logo_name or logo_only");
+		assertThat(ok(owner.put("/api/config/form-settings", with.apply("{\"header\":\"logo_only\"}")))
+			.get("appearance").get("header").asString()).isEqualTo("logo_only");
+		assertThat(ok(client().get("/api/public/form?brand=" + BRAND + "&product=" + this.productId))
+			.get("formSettings").get("appearance").get("header").asString()).isEqualTo("logo_only");
 		// Left out on a save (or one field of it): kept.
 		ok(owner.put("/api/config/form-settings", base));
 		ok(owner.put("/api/config/form-settings", with.apply("{\"size\":100}")));
 		assertThat(ok(owner.get("/api/config/form-settings")).get("appearance").toString())
-			.isEqualTo("{\"accent\":\"#1d4ed8\",\"size\":100,\"font\":\"inter\"}");
+			.isEqualTo("{\"accent\":\"#1d4ed8\",\"size\":100,\"font\":\"inter\",\"header\":\"logo_only\"}");
 	}
 
 	// ---------------------------------------------------------------- helpers

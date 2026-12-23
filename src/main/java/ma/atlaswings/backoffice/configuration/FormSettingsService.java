@@ -241,7 +241,7 @@ public class FormSettingsService {
 			reasons.add("appearance: required object");
 			return before;
 		}
-		keys(node, "appearance.", Set.of("accent", "size", "font"), reasons);
+		keys(node, "appearance.", Set.of("accent", "size", "font", "header"), reasons);
 		String accent = before.accent();
 		if (node.has("accent")) {
 			JsonNode value = node.get("accent");
@@ -280,7 +280,18 @@ public class FormSettingsService {
 				font = text;
 			}
 		}
-		return new FormSettings.Appearance(accent, size, font);
+		// Owner, 2026-12-23: the header shows the logo and the brand name, or the logo only.
+		String header = before.header();
+		if (node.has("header")) {
+			String text = node.get("header").isString() ? node.get("header").asString() : "";
+			if (!FormSettings.Appearance.HEADERS.contains(text)) {
+				reasons.add("appearance.header: logo_name or logo_only");
+			}
+			else {
+				header = text;
+			}
+		}
+		return new FormSettings.Appearance(accent, size, font, header);
 	}
 
 	/**
@@ -318,9 +329,11 @@ public class FormSettingsService {
 		String accent = node.path("accent").asString(d.accent());
 		int size = node.path("size").asInt(d.size());
 		String font = node.path("font").asString(d.font());
+		String header = node.path("header").asString(d.header());
 		return new FormSettings.Appearance(accent.matches("#[0-9a-fA-F]{6}") ? accent : d.accent(),
 				FormSettings.Appearance.validSize(size) ? size : d.size(),
-				FormSettings.Appearance.FONTS.contains(font) ? font : d.font());
+				FormSettings.Appearance.FONTS.contains(font) ? font : d.font(),
+				FormSettings.Appearance.HEADERS.contains(header) ? header : d.header());
 	}
 
 	/** The stored payment section; missing (older saves) = off, no deposit, 30 minutes. */
@@ -452,8 +465,16 @@ public class FormSettingsService {
 		 * @param accent "#rrggbb", white text on it at least 4.5:1
 		 * @param size 50 to 150 (%), in steps of 5 (owner, 2026-12-23)
 		 * @param font one of FONTS
+		 * @param header logo_name (the logo and the brand name, default) or logo_only
 		 */
-		public record Appearance(String accent, int size, String font) {
+		public record Appearance(String accent, int size, String font, String header) {
+
+			/** The header styles (owner, 2026-12-23). */
+			public static final List<String> HEADERS = List.of("logo_name", "logo_only");
+
+			public Appearance(String accent, int size, String font) {
+				this(accent, size, font, "logo_name");
+			}
 
 			/** The fonts the forms offer (ids); jakarta = Plus Jakarta Sans. Add one here. */
 			public static final List<String> FONTS = List.of("jakarta", "inter", "dm-sans", "manrope", "poppins",
