@@ -171,6 +171,10 @@ public class BookingService {
 
 	private final ma.atlaswings.backoffice.promo.PromoService promos;
 
+	/** Batch 23: receipts and invoices. */
+	@org.springframework.beans.factory.annotation.Autowired
+	private ma.atlaswings.backoffice.billing.Billing billing;
+
 	public BookingService(JdbcTemplate jdbc, JsonMapper json, ProductCalendarService calendar,
 			FormSettingsService formSettings, AuditLog auditLog, Clock clock,
 			@Value("${app.time-zone}") String timeZone, ma.atlaswings.backoffice.payment.PaymentGateway gateway,
@@ -439,6 +443,8 @@ public class BookingService {
 				vehicleId(d), zoneJson(d.dropoffZone), write(d.safety));
 		this.jdbc.update("UPDATE bookings SET pickup_later = ? WHERE id = ?", d.pickupLater, id);
 		customPriceSaved(actorId, id, d, null);
+		// Batch 23: the booking's receipt (its number in the same transaction).
+		this.billing.issueReceipt(id, actorId);
 		Stored created = load(id);
 		this.auditLog.record(AuditAction.BOOKING_CREATED, actorId, TARGET, id, null, view(created));
 		return details(created);
@@ -513,6 +519,7 @@ public class BookingService {
 				json(d.guide), json(d.dropoff), d.optionPrivacy, vehicleId(d), zoneJson(d.dropoffZone), json(d.promo),
 				(d.promo != null) ? d.promo.promoCodeId() : null, write(d.safety));
 		this.jdbc.update("UPDATE bookings SET pickup_later = ? WHERE id = ?", d.pickupLater, id);
+		this.billing.issueReceipt(id, null);
 		this.auditLog.record(AuditAction.BOOKING_CREATED, null, TARGET, id, null, view(load(id)));
 		return new FormOutcome(reference, List.of(), false, 0);
 	}
@@ -1723,7 +1730,8 @@ public class BookingService {
 				ref(s.updatedBy(), s.updatedByName()), cardText(s) + transferCard(transfer) + paidOnlineCard(payments),
 				(day.brandStopped() && !"CANCELLED".equals(s.status())) ? List.of("brand_stopped") : List.of(),
 				s.formDetails(), history(s.id()), s.pickupZone(), s.guide(), s.dropoff(), s.optionPrivacy(), transfer,
-				payments, this.onlinePayments.openLink(s.id()), s.dropoffZone(), s.pickupLater());
+				payments, this.onlinePayments.openLink(s.id()), s.dropoffZone(), s.pickupLater(),
+				this.billing.documents(s.id()));
 	}
 
 	/** Batch 11: the online payments and refunds of a booking, newest first. */

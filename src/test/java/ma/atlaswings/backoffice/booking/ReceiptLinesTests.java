@@ -84,7 +84,7 @@ class ReceiptLinesTests {
 				LocalDate.of(2027, 1, 9), "09:00", 2, List.of(), 2, null, null, null, null, "Emma Laurent",
 				"+33612345678", null, price, price.total(), "EUR", "NEW", "UNPAID", false, "FORM", null, null, null,
 				null, null, null, null, false, false, null, false, null, null, "", List.of(), null, List.of(), null,
-				null, null, "shared", null, List.of(), null, null, pickupLater);
+				null, null, "shared", null, List.of(), null, null, pickupLater, null);
 	}
 
 	private static ReceiptEmail.Receipt receipt(BookingResponse.Booking b, List<ReceiptEmail.Line> lines,

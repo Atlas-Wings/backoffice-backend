@@ -93,6 +93,10 @@ public class TransferService {
 
 	private final ma.atlaswings.backoffice.promo.PromoService promos;
 
+	/** Batch 23: receipts. */
+	@org.springframework.beans.factory.annotation.Autowired
+	private ma.atlaswings.backoffice.billing.Billing billing;
+
 	public TransferService(JdbcTemplate jdbc, TransferSettingsService settings, TransferRouter router,
 			TransferCatalog catalog, AuditLog auditLog, JsonMapper json, Clock clock,
 			@Value("${app.time-zone}") String timeZone, FormSettingsService formSettings,
@@ -452,6 +456,8 @@ public class TransferService {
 		logged.put("startTime", pickup.toLocalTime().toString());
 		logged.put("total", total.toPlainString());
 		this.auditLog.record(AuditAction.BOOKING_CREATED, null, "BOOKING", id, null, logged);
+		// Batch 23: each leg is a booking, with its own receipt.
+		this.billing.issueReceipt(id, null);
 		return reference;
 	}
 

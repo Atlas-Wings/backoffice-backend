@@ -171,7 +171,8 @@ public final class BookingResponse {
 			ma.atlaswings.backoffice.product.ProductRequest.OptionDropoff dropoff, String optionPrivacy,
 			tools.jackson.databind.JsonNode transfer, List<PaymentRecord> payments,
 			ma.atlaswings.backoffice.payment.OnlinePaymentService.Link paymentLink,
-			ma.atlaswings.backoffice.product.PickupZones.Zone dropoffZone, boolean pickupLater) {
+			ma.atlaswings.backoffice.product.PickupZones.Zone dropoffZone, boolean pickupLater,
+			ma.atlaswings.backoffice.billing.Billing.BookingDocs billing) {
 	}
 
 	/**

@@ -55,6 +55,12 @@
 			<artifactId>flyway-database-postgresql</artifactId>
 		</dependency>
 		<dependency>
+			<!-- Batch 23: receipts and invoices, HTML to PDF (LGPL-2.1, used as an unchanged jar). -->
+			<groupId>io.github.openhtmltopdf</groupId>
+			<artifactId>openhtmltopdf-pdfbox</artifactId>
+			<version>1.3.2</version>
+		</dependency>
+		<dependency>
 			<!-- Batch 22: the email templates' HTML is cleaned with its Safelist cleaner. -->
 			<groupId>org.jsoup</groupId>
 			<artifactId>jsoup</artifactId>
