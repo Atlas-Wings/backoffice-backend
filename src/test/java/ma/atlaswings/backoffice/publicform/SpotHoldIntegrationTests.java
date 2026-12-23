@@ -335,9 +335,9 @@ class SpotHoldIntegrationTests extends IntegrationTestBase {
 		java.util.function.Function<String, String> with = (look) -> base.substring(0, base.length() - 1)
 				+ ",\"appearance\":" + look + "}";
 		HttpResponse<String> bad = owner.put("/api/config/form-settings",
-				with.apply("{\"accent\":\"#00a37b\",\"size\":95,\"font\":\"comic-sans\"}"));
+				with.apply("{\"accent\":\"#00a37b\",\"size\":92,\"font\":\"comic-sans\"}"));
 		assertThat(bad.statusCode()).isEqualTo(400);
-		assertThat(bad.body()).contains("appearance.accent: low_contrast", "appearance.size: one of 90, 100, 110",
+		assertThat(bad.body()).contains("appearance.accent: low_contrast", "appearance.size: 50 to 150, in steps of 5",
 				"appearance.font: one of jakarta, inter, dm-sans, manrope, poppins, outfit");
 		assertThat(owner.put("/api/config/form-settings", with.apply("{\"accent\":\"teal\"}")).body())
 			.contains("appearance.accent: a colour like #008768");
@@ -353,6 +353,17 @@ class SpotHoldIntegrationTests extends IntegrationTestBase {
 			.isEqualTo("{\"accent\":\"#1d4ed8\",\"size\":110,\"font\":\"inter\"}");
 		assertThat(ok(client().get("/api/public/form?brand=" + BRAND + "&product=" + this.productId)).get("formSettings")
 			.get("appearance").get("accent").asString()).isEqualTo("#1d4ed8");
+		// Size: 50 to 150 in steps of 5; the transfer form reads the same settings.
+		for (int size : new int[] { 45, 155, 92 }) {
+			assertThat(owner.put("/api/config/form-settings", with.apply("{\"size\":" + size + "}")).body())
+				.contains("appearance.size: 50 to 150, in steps of 5");
+		}
+		for (int size : new int[] { 50, 150, 95 }) {
+			assertThat(ok(owner.put("/api/config/form-settings", with.apply("{\"size\":" + size + "}")))
+				.get("appearance").get("size").asInt()).isEqualTo(size);
+			assertThat(ok(client().get("/api/public/form?brand=" + BRAND + "&product=" + this.productId))
+				.get("formSettings").get("appearance").get("size").asInt()).isEqualTo(size);
+		}
 		// Left out on a save (or one field of it): kept.
 		ok(owner.put("/api/config/form-settings", base));
 		ok(owner.put("/api/config/form-settings", with.apply("{\"size\":100}")));

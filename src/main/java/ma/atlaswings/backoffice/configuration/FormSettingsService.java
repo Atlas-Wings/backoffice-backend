@@ -262,8 +262,8 @@ public class FormSettingsService {
 		int size = before.size();
 		if (node.has("size")) {
 			JsonNode value = node.get("size");
-			if (!value.isIntegralNumber() || !FormSettings.Appearance.SIZES.contains(value.asInt())) {
-				reasons.add("appearance.size: one of 90, 100, 110");
+			if (!value.isIntegralNumber() || !FormSettings.Appearance.validSize(value.asInt())) {
+				reasons.add("appearance.size: 50 to 150, in steps of 5");
 			}
 			else {
 				size = value.asInt();
@@ -319,7 +319,7 @@ public class FormSettingsService {
 		int size = node.path("size").asInt(d.size());
 		String font = node.path("font").asString(d.font());
 		return new FormSettings.Appearance(accent.matches("#[0-9a-fA-F]{6}") ? accent : d.accent(),
-				FormSettings.Appearance.SIZES.contains(size) ? size : d.size(),
+				FormSettings.Appearance.validSize(size) ? size : d.size(),
 				FormSettings.Appearance.FONTS.contains(font) ? font : d.font());
 	}
 
@@ -450,7 +450,7 @@ public class FormSettingsService {
 		 * The look of both public forms (batch 16c). Defaults = what the forms use today: teal #008768, 90 %, Plus
 		 * Jakarta Sans.
 		 * @param accent "#rrggbb", white text on it at least 4.5:1
-		 * @param size 90, 100 or 110 (%)
+		 * @param size 50 to 150 (%), in steps of 5 (owner, 2026-12-23)
 		 * @param font one of FONTS
 		 */
 		public record Appearance(String accent, int size, String font) {
@@ -459,7 +459,10 @@ public class FormSettingsService {
 			public static final List<String> FONTS = List.of("jakarta", "inter", "dm-sans", "manrope", "poppins",
 					"outfit");
 
-			public static final List<Integer> SIZES = List.of(90, 100, 110);
+			/** 50, 55, … 150 (%). */
+			public static boolean validSize(int size) {
+				return size >= 50 && size <= 150 && size % 5 == 0;
+			}
 
 			public static final Appearance DEFAULT = new Appearance("#008768", 90, "jakarta");
 
