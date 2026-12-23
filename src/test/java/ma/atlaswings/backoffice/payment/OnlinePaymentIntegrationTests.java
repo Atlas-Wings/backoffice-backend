@@ -342,7 +342,11 @@ class OnlinePaymentIntegrationTests extends IntegrationTestBase {
 		}
 		JsonNode list = ok(owner.get("/api/bookings?size=50"));
 		for (int i = 0; i < 3; i++) {
-			assertThat(row(list, references[i]).get("paymentMethod").asString()).isEqualTo(cases[i][0]);
+			JsonNode r = row(list, references[i]);
+			assertThat(r.get("paymentMethod").asString()).isEqualTo(cases[i][0]);
+			assertThat(r.get("paymentCardBrand").asString()).isEqualTo(cases[i][1]);
+			assertThat(r.get("paymentLast4").asString()).isEqualTo(cases[i][2]);
+			assertThat(r.get("paymentRecordedBy").isNull()).isTrue();
 		}
 		// Stripe's details map: a wallet pays with a card.
 		assertThat(PaymentMethod.fromStripe("card", null)).isEqualTo(PaymentMethod.CARD);
@@ -378,8 +382,10 @@ class OnlinePaymentIntegrationTests extends IntegrationTestBase {
 		assertThat(row.get("recordedBy").get("name").asString()).isNotBlank();
 		assertThat(paid.get("cardText").asString()).doesNotContain("Paid online");
 		String reference = paid.get("reference").asString();
-		assertThat(row(ok(owner.get("/api/bookings?size=50")), reference).get("paymentMethod").asString())
-			.isEqualTo("GOOGLE_PAY");
+		JsonNode listRow = row(ok(owner.get("/api/bookings?size=50")), reference);
+		assertThat(listRow.get("paymentMethod").asString()).isEqualTo("GOOGLE_PAY");
+		assertThat(listRow.get("paymentRecordedBy").get("name").asString()).isNotBlank();
+		assertThat(listRow.get("paymentLast4").isNull()).isTrue();
 		// Down to 5 without a method: a refund of 7, the same method.
 		JsonNode down = ok(owner.put(path, "{\"amountPaid\":5}"));
 		assertThat(down.get("payments").get(0).get("kind").asString()).isEqualTo("refund");

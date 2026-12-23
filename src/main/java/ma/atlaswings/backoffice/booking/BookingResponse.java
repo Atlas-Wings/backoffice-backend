@@ -39,7 +39,17 @@ public final class BookingResponse {
 	public record Row(UUID id, String reference, Instant createdAt, ProductRef product, String optionName,
 			LocalDate tripDate, String startTime, String customerName, String customerPhone, int peopleCount,
 			List<PeopleCount> people, FleetRef assignedTo, String status, String paymentStatus, BigDecimal total,
-			String currency, boolean seen, boolean locked, boolean toCheck, String paymentMethod, String promoCode) {
+			String currency, boolean seen, boolean locked, boolean toCheck, String paymentMethod, String promoCode,
+			String paymentCardBrand, String paymentLast4, Ref paymentRecordedBy) {
+
+		public Row(UUID id, String reference, Instant createdAt, ProductRef product, String optionName,
+				LocalDate tripDate, String startTime, String customerName, String customerPhone, int peopleCount,
+				List<PeopleCount> people, FleetRef assignedTo, String status, String paymentStatus, BigDecimal total,
+				String currency, boolean seen, boolean locked, boolean toCheck, String paymentMethod, String promoCode) {
+			this(id, reference, createdAt, product, optionName, tripDate, startTime, customerName, customerPhone,
+					peopleCount, people, assignedTo, status, paymentStatus, total, currency, seen, locked, toCheck,
+					paymentMethod, promoCode, null, null, null);
+		}
 
 		public Row(UUID id, String reference, Instant createdAt, ProductRef product, String optionName,
 				LocalDate tripDate, String startTime, String customerName, String customerPhone, int peopleCount,

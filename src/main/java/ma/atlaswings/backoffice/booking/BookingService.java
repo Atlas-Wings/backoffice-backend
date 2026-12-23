@@ -348,10 +348,10 @@ public class BookingService {
 		pageArgs.add((long) page * size);
 		List<Stored> stored = this.jdbc.query(SELECT + where + " ORDER BY " + SORTS.get(sort) + " LIMIT ? OFFSET ?",
 				this::stored, pageArgs.toArray());
-		Map<UUID, String> methods = latestMethods(stored.stream().map(Stored::id).toList());
+		Map<UUID, LatestPayment> latest = latestPayments(stored.stream().map(Stored::id).toList());
 		List<Row> rows = stored.stream()
-			.map((s) -> row(s, today, methods.getOrDefault(s.id(),
-					(s.amountPaid().signum() > 0 && !s.paidBySystem()) ? "CASH" : null)))
+			.map((s) -> row(s, today, latest.getOrDefault(s.id(), (s.amountPaid().signum() > 0 && !s.paidBySystem())
+					? new LatestPayment("CASH", null, null, null) : null)))
 			.toList();
 		long totalItems = (total != null) ? total : 0;
 		return new BookingResponse.Page(rows, page, size, totalItems, (int) ((totalItems + size - 1) / size), counts);
@@ -1510,30 +1510,40 @@ public class BookingService {
 		throw new IllegalStateException("No free booking reference");
 	}
 
-	private Row row(Stored s, LocalDate today, String paymentMethod) {
+	private Row row(Stored s, LocalDate today, LatestPayment pay) {
 		return new Row(s.id(), s.reference(), s.createdAt(), productRef(s), s.optionName(), s.tripDate(),
 				s.startTime(), s.customerName(), s.customerPhone(), s.peopleCount(), peopleCounts(s), fleetRef(s),
 				s.status(), s.paymentStatus(), s.total(), CURRENCY, s.seenAt() != null, locked(s, today),
-				toCheck(s, today), paymentMethod, (s.promo() != null) ? s.promo().code() : null);
+				toCheck(s, today), (pay != null) ? pay.method() : null, (s.promo() != null) ? s.promo().code() : null,
+				(pay != null) ? pay.cardBrand() : null, (pay != null) ? pay.last4() : null,
+				(pay != null) ? pay.recordedBy() : null);
+	}
+
+	/** Batch 17: the latest payment of a booking for the list (method, card, who entered it). */
+	private record LatestPayment(String method, String cardBrand, String last4, Ref recordedBy) {
 	}
 
 	/**
 	 * Batch 16b: the method of each booking's latest payment (not refunds); an older online payment without one is a
 	 * card. Bookings without payment rows are left out (the caller: CASH when money was set by hand).
 	 */
-	private Map<UUID, String> latestMethods(List<UUID> ids) {
-		Map<UUID, String> methods = new HashMap<>();
+	private Map<UUID, LatestPayment> latestPayments(List<UUID> ids) {
+		Map<UUID, LatestPayment> latest = new HashMap<>();
 		if (ids.isEmpty()) {
-			return methods;
+			return latest;
 		}
 		this.jdbc.query("""
-				SELECT DISTINCT ON (booking_id) booking_id,
-				       coalesce(method, CASE WHEN provider = 'manual' THEN 'CASH' ELSE 'CARD' END) AS m
-				FROM booking_payments WHERE kind = 'payment' AND booking_id = ANY (?)
-				ORDER BY booking_id, created_at DESC, id DESC""", (rs) -> {
-			methods.put(rs.getObject("booking_id", UUID.class), rs.getString("m"));
+				SELECT DISTINCT ON (p.booking_id) p.booking_id,
+				       coalesce(p.method, CASE WHEN p.provider = 'manual' THEN 'CASH' ELSE 'CARD' END) AS m,
+				       p.card_brand, p.last4, p.created_by, u.display_name AS created_by_name
+				FROM booking_payments p LEFT JOIN users u ON u.id = p.created_by
+				WHERE p.kind = 'payment' AND p.booking_id = ANY (?)
+				ORDER BY p.booking_id, p.created_at DESC, p.id DESC""", (rs) -> {
+			latest.put(rs.getObject("booking_id", UUID.class), new LatestPayment(rs.getString("m"),
+					rs.getString("card_brand"), rs.getString("last4"),
+					ref(rs.getObject("created_by", UUID.class), rs.getString("created_by_name"))));
 		}, (Object) ids.toArray(new UUID[0]));
-		return methods;
+		return latest;
 	}
 
 	private Booking details(Stored s) {
