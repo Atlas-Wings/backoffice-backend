@@ -77,6 +77,7 @@ class SpotHoldIntegrationTests extends IntegrationTestBase {
 	@AfterEach
 	void clean() {
 		this.jdbc.update("DELETE FROM booking_holds");
+		this.jdbc.update("DELETE FROM booking_leads");
 		this.jdbc.update("DELETE FROM bookings");
 		this.jdbc.update("DELETE FROM payment_checkouts");
 		this.jdbc.update("DELETE FROM products WHERE system_key IS NULL");
@@ -270,6 +271,48 @@ class SpotHoldIntegrationTests extends IntegrationTestBase {
 		assertThat(status(reference)).isEqualTo("CONFIRMED");
 		assertThat(this.mails.awaitTo("emma@example.com", 1).get(0).subject()).contains(reference, "confirmed");
 		assertThat(this.paymentGateway.refunds).isEmpty();
+	}
+
+	@Test
+	void anUnpaidCancelledBookingOpensItsLeadAgainAPaidOneKeepsItConverted() throws Exception {
+		Client owner = loggedIn("owner@example.com");
+		ok(owner.put("/api/config/form-settings", settings(15).replace("\"onlineEnabled\":false", "\"onlineEnabled\":true")));
+		Client alice = visitor("10.0.8.1");
+		String lead = JSON.readTree(alice.post("/api/public/leads?brand=" + BRAND, hold(2, null)).body()).get("token")
+			.asString();
+		ok204(alice.put("/api/public/leads/" + lead, "{\"fullName\":\"Emma Laurent\",\"step\":3}"));
+		JsonNode held = created(alice.post("/api/public/holds?brand=" + BRAND, hold(2, null)));
+		JsonNode sent = created(alice.post("/api/public/requests", request(2, held.get("token").asString())
+			.replace("\"website\"", "\"payment\":\"full\",\"leadToken\":\"" + lead + "\",\"website\"")));
+		String reference = sent.get("reference").asString();
+		assertThat(leadStatus(lead)).isEqualTo("CONVERTED");
+		// The client never pays: the booking is cancelled, the lead is open again (its booking kept as history).
+		this.jdbc.update("UPDATE payment_checkouts SET expires_at = now() - interval '1 minute'");
+		this.payments.expireOverdue();
+		assertThat(status(reference)).isEqualTo("CANCELLED");
+		assertThat(leadStatus(lead)).isEqualTo("NEW");
+		assertThat(this.jdbc.queryForObject("SELECT booking_id IS NOT NULL FROM booking_leads WHERE token = ?",
+				Boolean.class, lead)).isTrue();
+
+		// Sent again and paid this time: converted for good.
+		JsonNode held2 = created(alice.post("/api/public/holds?brand=" + BRAND, hold(2, null)));
+		JsonNode sent2 = created(alice.post("/api/public/requests", request(2, held2.get("token").asString())
+			.replace("\"website\"", "\"payment\":\"full\",\"leadToken\":\"" + lead + "\",\"website\"")
+			.replace("emma@example.com", "emma2@example.com")));
+		String intent = this.paymentGateway.intents.get(this.paymentGateway.intents.size() - 1).id();
+		assertThat(webhook(intent, 4000).statusCode()).isEqualTo(200);
+		assertThat(status(sent2.get("reference").asString())).isEqualTo("CONFIRMED");
+		assertThat(leadStatus(lead)).isEqualTo("CONVERTED");
+		this.payments.expireOverdue();
+		assertThat(leadStatus(lead)).isEqualTo("CONVERTED");
+	}
+
+	private String leadStatus(String token) {
+		return this.jdbc.queryForObject("SELECT status FROM booking_leads WHERE token = ?", String.class, token);
+	}
+
+	private static void ok204(HttpResponse<String> response) {
+		assertThat(response.statusCode()).as(response.body()).isEqualTo(204);
 	}
 
 	@Test

@@ -430,7 +430,16 @@ public class PublicFormService {
 	public record LeadRequest(String productId, String optionId, String date, String time,
 			Map<String, Object> tickets, List<PublicRequest.Extra> extras, List<PublicRequest.Safety> safety,
 			String pickup, java.math.BigDecimal estimatedTotal, String fullName, String email,
-			PublicRequest.Phone phone, String language, Integer step) {
+			PublicRequest.Phone phone, String language, Integer step, String vehicleClassId) {
+
+		public LeadRequest(String productId, String optionId, String date, String time, Map<String, Object> tickets,
+				List<PublicRequest.Extra> extras, List<PublicRequest.Safety> safety, String pickup,
+				java.math.BigDecimal estimatedTotal, String fullName, String email, PublicRequest.Phone phone,
+				String language, Integer step) {
+			this(productId, optionId, date, time, tickets, extras, safety, pickup, estimatedTotal, fullName, email,
+					phone, language, step, null);
+		}
+
 	}
 
 	/** @param created false = the visitor's open lead for this product and day was updated (same token) */
@@ -503,7 +512,17 @@ public class PublicFormService {
 					reasons.putIfAbsent("extras", "invalid");
 					continue;
 				}
-				extras.add(Map.of("id", e.id().strip(), "quantity", e.quantity()));
+				// Batch 21 fix: the name at capture time (the add-on may be renamed or removed later).
+				ProductRequest.Extra known = (product.extras() == null) ? null : product.extras()
+					.stream()
+					.filter((x) -> x.id() != null && x.id().toString().equals(e.id().strip()))
+					.findFirst()
+					.orElse(null);
+				if (known == null) {
+					reasons.putIfAbsent("extras", "invalid");
+					continue;
+				}
+				extras.add(Map.of("id", e.id().strip(), "name", known.name(), "quantity", e.quantity()));
 			}
 			choices.put("extras", extras);
 		}
@@ -516,7 +535,8 @@ public class PublicFormService {
 					reasons.putIfAbsent("safety", "invalid");
 					continue;
 				}
-				safety.add(Map.of("kind", s.kind(), "quantity", s.quantity()));
+				safety.add(Map.of("kind", s.kind(), "name", ma.atlaswings.backoffice.product.SafetyKinds.name(s.kind()),
+						"quantity", s.quantity()));
 			}
 			choices.put("safety", safety);
 		}
@@ -528,7 +548,23 @@ public class PublicFormService {
 				choices.put("pickup", in.pickup());
 			}
 		}
-		if (choices.size() > 3 || (in.extras() != null && in.extras().size() > 30)
+		if (in.vehicleClassId() != null) {
+			UUID vehicleId = null;
+			try {
+				vehicleId = UUID.fromString(in.vehicleClassId().strip());
+			}
+			catch (IllegalArgumentException ex) {
+				vehicleId = null;
+			}
+			String name = (vehicleId != null) ? vehicleNames().get(vehicleId) : null;
+			if (name == null) {
+				reasons.put("vehicleClassId", "invalid");
+			}
+			else {
+				choices.put("vehicle", Map.of("vehicleClassId", vehicleId.toString(), "name", name));
+			}
+		}
+		if (choices.size() > 4 || (in.extras() != null && in.extras().size() > 30)
 				|| (in.safety() != null && in.safety().size() > 10)) {
 			reasons.putIfAbsent("extras", "invalid");
 		}

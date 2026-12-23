@@ -136,7 +136,7 @@ public class BookingLeads {
 			return;
 		}
 		this.jdbc.update("""
-				UPDATE booking_leads SET status = 'CONVERTED', booking_id = ?, updated_at = ?
+				UPDATE booking_leads SET previous_status = status, status = 'CONVERTED', booking_id = ?, updated_at = ?
 				WHERE token = ? AND status <> 'CONVERTED'""", bookingId, Timestamp.from(this.clock.instant()),
 				token.strip());
 	}

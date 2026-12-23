@@ -880,6 +880,10 @@ public class OnlinePaymentService {
 		if (changed > 0) {
 			this.auditLog.record(AuditAction.BOOKING_CANCELLED, null, TARGET, id, Map.of("status", "AWAITING_PAYMENT"),
 					Map.of("status", "CANCELLED", "reason", reason));
+			// Batch 21: nothing was paid, so its unfinished booking is open again (the booking id stays as history).
+			this.jdbc.update("""
+					UPDATE booking_leads SET status = coalesce(previous_status, 'NEW'), previous_status = NULL,
+					       updated_at = ? WHERE booking_id = ? AND status = 'CONVERTED'""", Timestamp.from(now), id);
 		}
 	}
 

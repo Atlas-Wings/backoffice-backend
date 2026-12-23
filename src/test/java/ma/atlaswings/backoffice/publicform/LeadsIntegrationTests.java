@@ -57,16 +57,27 @@ class LeadsIntegrationTests extends IntegrationTestBase {
 	@AfterEach
 	void clean() {
 		this.jdbc.update("DELETE FROM booking_leads");
+		this.jdbc.update("DELETE FROM vehicle_classes WHERE name = 'Lead van'");
 		this.jdbc.update("DELETE FROM bookings");
 		this.jdbc.update("DELETE FROM products WHERE system_key IS NULL");
 		this.jdbc.update("DELETE FROM categories WHERE name = 'Test leads'");
 		this.jdbc.update("DELETE FROM brands WHERE public_id = ?", BRAND);
 	}
 
+	private String extraId;
+
+	private UUID vehicleId;
+
 	private void product() throws Exception {
-		JsonNode created = created(loggedIn("owner@example.com").post("/api/products", product("null")));
+		JsonNode created = created(loggedIn("owner@example.com").post("/api/products", product("null")
+			.replace("\"faqs\":[]", "\"faqs\":[],\"extras\":[{\"name\":\"Quad ride\",\"type\":\"other\","
+					+ "\"pricing\":\"perPerson\",\"price\":25}]")));
 		this.productId = created.get("id").asString();
 		this.optionId = created.get("options").get(0).get("id").asString();
+		this.extraId = created.get("extras").get(0).get("id").asString();
+		this.vehicleId = UUID.randomUUID();
+		this.jdbc.update("INSERT INTO vehicle_classes (id, name, capacity, display_order, active, created_at, updated_at) "
+				+ "VALUES (?, 'Lead van', 8, 99, true, now(), now())", this.vehicleId);
 	}
 
 	@Test
@@ -87,8 +98,13 @@ class LeadsIntegrationTests extends IntegrationTestBase {
 		assertThat(client().put("/api/public/leads/" + token, """
 				{"fullName":"Emma Laurent","email":"emma@example.com","step":3}""").statusCode()).isEqualTo(204);
 		assertThat(client().put("/api/public/leads/" + token, """
-				{"phone":{"country":"FR","e164":"+33612345678"},"language":"FR","pickup":"later"}""").statusCode())
+				{"phone":{"country":"FR","e164":"+33612345678"},"language":"FR","pickup":"later",
+				 "extras":[{"id":"%s","quantity":2}],"safety":[{"kind":"child_seat","quantity":1}],
+				 "vehicleClassId":"%s"}""".formatted(this.extraId, this.vehicleId)).statusCode())
 			.isEqualTo(204);
+		assertThat(client().put("/api/public/leads/" + token, "{\"extras\":[{\"id\":\"" + UUID.randomUUID()
+				+ "\",\"quantity\":1}],\"vehicleClassId\":\"" + UUID.randomUUID() + "\"}").body())
+			.contains("\"extras\":\"invalid\"", "\"vehicleClassId\":\"invalid\"");
 		assertThat(client().put("/api/public/leads/nope", "{\"fullName\":\"X\"}").statusCode()).isEqualTo(404);
 
 		JsonNode page = ok(owner.get("/api/bookings/leads"));
@@ -107,6 +123,12 @@ class LeadsIntegrationTests extends IntegrationTestBase {
 		assertThat(row.get("language").asString()).isEqualTo("fr");
 		assertThat(row.get("lastStep").asInt()).isEqualTo(3);
 		assertThat(row.get("choices").get("pickup").asString()).isEqualTo("later");
+		// Names kept at capture time: add-ons, safety items, the vehicle.
+		JsonNode choices = row.get("choices");
+		assertThat(choices.get("extras").get(0).get("name").asString()).isEqualTo("Quad ride");
+		assertThat(choices.get("extras").get(0).get("quantity").asInt()).isEqualTo(2);
+		assertThat(choices.get("safety").get(0).get("name").asString()).isEqualTo("Child seat");
+		assertThat(choices.get("vehicle").get("name").asString()).isEqualTo("Lead van");
 		assertThat(row.get("status").asString()).isEqualTo("NEW");
 
 		// The request with the token: the lead is converted and leaves the table; a bad token never fails a booking.
