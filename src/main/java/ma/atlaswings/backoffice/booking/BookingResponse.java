@@ -39,7 +39,16 @@ public final class BookingResponse {
 	public record Row(UUID id, String reference, Instant createdAt, ProductRef product, String optionName,
 			LocalDate tripDate, String startTime, String customerName, String customerPhone, int peopleCount,
 			List<PeopleCount> people, FleetRef assignedTo, String status, String paymentStatus, BigDecimal total,
-			String currency, boolean seen, boolean locked, boolean toCheck, String paymentMethod) {
+			String currency, boolean seen, boolean locked, boolean toCheck, String paymentMethod, String promoCode) {
+
+		public Row(UUID id, String reference, Instant createdAt, ProductRef product, String optionName,
+				LocalDate tripDate, String startTime, String customerName, String customerPhone, int peopleCount,
+				List<PeopleCount> people, FleetRef assignedTo, String status, String paymentStatus, BigDecimal total,
+				String currency, boolean seen, boolean locked, boolean toCheck, String paymentMethod) {
+			this(id, reference, createdAt, product, optionName, tripDate, startTime, customerName, customerPhone,
+					peopleCount, people, assignedTo, status, paymentStatus, total, currency, seen, locked, toCheck,
+					paymentMethod, null);
+		}
 
 		/** Without the payment method (batch 16b). */
 		public Row(UUID id, String reference, Instant createdAt, ProductRef product, String optionName,
@@ -47,7 +56,8 @@ public final class BookingResponse {
 				List<PeopleCount> people, FleetRef assignedTo, String status, String paymentStatus, BigDecimal total,
 				String currency, boolean seen, boolean locked, boolean toCheck) {
 			this(id, reference, createdAt, product, optionName, tripDate, startTime, customerName, customerPhone,
-					peopleCount, people, assignedTo, status, paymentStatus, total, currency, seen, locked, toCheck, null);
+					peopleCount, people, assignedTo, status, paymentStatus, total, currency, seen, locked, toCheck, null,
+					null);
 		}
 
 	}
@@ -74,7 +84,16 @@ public final class BookingResponse {
 	 */
 	public record Price(List<PeopleLine> people, List<ExtraLine> extras, BigDecimal total, BigDecimal depositDue,
 			BigDecimal amountPaid, BigDecimal leftToPay, Payment paymentRule, BigDecimal pickupPrice,
-			BigDecimal guidePrice, BigDecimal dropoffPrice) {
+			BigDecimal guidePrice, BigDecimal dropoffPrice, PromoCopy promo, BigDecimal totalBeforePromo) {
+
+		/** Without a promo (batch 17: promo = the code taken off; totalBeforePromo = total when none). */
+		public Price(List<PeopleLine> people, List<ExtraLine> extras, BigDecimal total, BigDecimal depositDue,
+				BigDecimal amountPaid, BigDecimal leftToPay, Payment paymentRule, BigDecimal pickupPrice,
+				BigDecimal guidePrice, BigDecimal dropoffPrice) {
+			this(people, extras, total, depositDue, amountPaid, leftToPay, paymentRule, pickupPrice, guidePrice,
+					dropoffPrice, null, total);
+		}
+
 	}
 
 	/**

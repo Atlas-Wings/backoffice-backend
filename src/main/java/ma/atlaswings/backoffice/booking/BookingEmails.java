@@ -262,6 +262,10 @@ public class BookingEmails {
 			lines.add(new ReceiptEmail.Line(extra.name(), (extra.quantity() > 1) ? "× " + extra.quantity() : null,
 					extra.amount()));
 		}
+		// Batch 17: the promo, taken off before the total.
+		if (price.promo() != null) {
+			lines.add(new ReceiptEmail.Line(price.promo().label(), null, price.promo().discount().negate()));
+		}
 		return lines;
 	}
 
@@ -272,6 +276,10 @@ public class BookingEmails {
 			BigDecimal count = (p.unitPrice().compareTo(p.amount()) == 0 && p.count() > 1) ? BigDecimal.ONE
 					: BigDecimal.valueOf(p.count());
 			off = off.add(p.basePrice().subtract(p.unitPrice()).multiply(count));
+		}
+		// Batch 17: the promo too (the total is after it).
+		if (price.promo() != null) {
+			off = off.add(price.promo().discount());
 		}
 		return (off.signum() > 0) ? price.total().add(off).setScale(2, RoundingMode.HALF_UP) : null;
 	}

@@ -91,11 +91,15 @@ public class TransferService {
 
 	private final ma.atlaswings.backoffice.booking.BookingEmails bookingEmails;
 
+	private final ma.atlaswings.backoffice.promo.PromoService promos;
+
 	public TransferService(JdbcTemplate jdbc, TransferSettingsService settings, TransferRouter router,
 			TransferCatalog catalog, AuditLog auditLog, JsonMapper json, Clock clock,
 			@Value("${app.time-zone}") String timeZone, FormSettingsService formSettings,
 			ma.atlaswings.backoffice.payment.OnlinePaymentService payments,
-			ma.atlaswings.backoffice.booking.BookingEmails bookingEmails) {
+			ma.atlaswings.backoffice.booking.BookingEmails bookingEmails,
+			ma.atlaswings.backoffice.promo.PromoService promos) {
+		this.promos = promos;
 		this.bookingEmails = bookingEmails;
 		this.formSettings = formSettings;
 		this.payments = payments;
@@ -303,16 +307,43 @@ public class TransferService {
 		UUID returnId = trip.roundTrip() ? UUID.randomUUID() : null;
 		// The deposit rule (default resolved) and the deposit due per leg, split like the totals (batch 11).
 		ma.atlaswings.backoffice.product.ProductRequest.Payment rule = rule(s);
-		BigDecimal[] deposits = legDeposits(rule, legTotal(price.outbound(), price.extraLines()),
-				trip.roundTrip() ? legTotal(price.returnLeg(), List.of()) : null);
+		BigDecimal outTotal = legTotal(price.outbound(), price.extraLines());
+		BigDecimal backTotal = trip.roundTrip() ? legTotal(price.returnLeg(), List.of()) : null;
+		// Batch 17: a promo code on the whole trip (one use), split over the legs in proportion to their totals.
+		ma.atlaswings.backoffice.booking.PromoCopy outPromo = null;
+		ma.atlaswings.backoffice.booking.PromoCopy backPromo = null;
+		BigDecimal payTotal = price.total();
+		if (!blank(in.promoCode())) {
+			ma.atlaswings.backoffice.promo.PromoService.Applied applied;
+			try {
+				applied = this.promos.evaluate(in.promoCode(), "transfer", null, price.total(), email, true);
+			}
+			catch (ma.atlaswings.backoffice.promo.PromoService.Rejected ex) {
+				throw ma.atlaswings.backoffice.promo.PublicPromoController.invalid(ex);
+			}
+			BigDecimal tripTotal = price.total();
+			BigDecimal outOff = (backTotal == null || tripTotal.signum() == 0) ? applied.discount()
+					: applied.discount().multiply(outTotal).divide(tripTotal, 2, RoundingMode.HALF_UP);
+			BigDecimal backOff = applied.discount().subtract(outOff);
+			outPromo = new ma.atlaswings.backoffice.booking.PromoCopy(applied.id(), applied.code(), applied.type(),
+					applied.value(), outOff, outTotal);
+			outTotal = outTotal.subtract(outOff);
+			if (backTotal != null) {
+				backPromo = new ma.atlaswings.backoffice.booking.PromoCopy(applied.id(), applied.code(), applied.type(),
+						applied.value(), backOff, backTotal);
+				backTotal = backTotal.subtract(backOff);
+			}
+			payTotal = applied.newTotal();
+		}
+		BigDecimal[] deposits = legDeposits(rule, outTotal, backTotal);
 		String outboundReference = insertLeg(outboundId, returnId, "outbound", trip, trip.outbound(), trip.from(),
 				trip.to(), trip.pickup(), flight, car, price.outbound(), price.extraLines(), productId, option, brand,
-				channelId, details, contact, note, rule, deposits[0]);
+				channelId, details, contact, note, rule, deposits[0], outPromo, true);
 		String returnReference = null;
 		if (trip.roundTrip()) {
 			returnReference = insertLeg(returnId, outboundId, "return", trip, trip.returnLeg(), trip.to(), trip.from(),
 					trip.returnPickup(), returnFlight, car, price.returnLeg(), List.of(), productId, option, brand,
-					channelId, details, contact, note, rule, deposits[1]);
+					channelId, details, contact, note, rule, deposits[1], backPromo, false);
 		}
 		if (choice == null) {
 			// Batch 15: "New booking" to the staff (the outbound leg; a "Pay" booking tells them when it is paid).
@@ -325,7 +356,7 @@ public class TransferService {
 			.findFirst()
 			.orElse("https://transfer.atlaswings.ma");
 		ma.atlaswings.backoffice.payment.OnlinePaymentService.Start start = this.payments.start(ids, outboundReference,
-				choice, rule(s), price.total(), email, "Transfer " + option.name() + " (" + outboundReference + ")",
+				choice, rule(s), payTotal, email, "Transfer " + option.name() + " (" + outboundReference + ")",
 				formUrl, this.formSettings.current().payment().timeToPayMinutes());
 		return new TransferResponse.Created(outboundReference, returnReference, start);
 	}
@@ -361,8 +392,11 @@ public class TransferService {
 			Point to, LocalDateTime pickup, String flight, Car car, LegAmount amount, List<Map<String, Object>> extras,
 			UUID productId, TransferCatalog.Option option, Brand brand, UUID channelId, Map<String, Object> details,
 			Contact contact, String note, ma.atlaswings.backoffice.product.ProductRequest.Payment rule,
-			BigDecimal depositDue) {
+			BigDecimal depositDue, ma.atlaswings.backoffice.booking.PromoCopy promo, boolean countsAsUse) {
 		BigDecimal total = legTotal(amount, extras);
+		if (promo != null) {
+			total = total.subtract(promo.discount());
+		}
 		int people = trip.adults() + trip.children();
 		Map<String, Object> line = new LinkedHashMap<>();
 		line.put("code", "traveler");
@@ -398,16 +432,17 @@ public class TransferService {
 				INSERT INTO bookings (id, reference, product_id, option_id, option_name, trip_date, start_time, status,
 				       payment_status, people, people_count, seats, extras, payment_rule, total, deposit_due, amount_paid,
 				       pickup_address, flight, vehicle_class_id, customer_name, customer_phone, customer_email, source,
-				       brand_id, channel_id, form_details, created_at, updated_at, dropoff, transfer)
+				       brand_id, channel_id, form_details, created_at, updated_at, dropoff, transfer, promo, promo_code_id)
 				VALUES (?, ?, ?, ?, ?, ?, ?, 'NEW', 'UNPAID', ?::jsonb, ?, ?, ?::jsonb, ?::jsonb, ?, ?, 0, ?, ?, ?, ?, ?, ?,
-				        'FORM', ?, ?, ?::jsonb, ?, ?, ?::jsonb, ?::jsonb)""", id, reference, productId, option.id(),
+				        'FORM', ?, ?, ?::jsonb, ?, ?, ?::jsonb, ?::jsonb, ?::jsonb, ?)""", id, reference, productId, option.id(),
 				option.name(), Date.valueOf(pickup.toLocalDate()), pickup.toLocalTime().toString(),
 				this.json.writeValueAsString(List.of(line)), people, people, this.json.writeValueAsString(extras),
 				this.json.writeValueAsString(rule), total, depositDue,
 				cut(from.label(), 200), flight, car.id(), contact.name(), contact.phone(), contact.email(), brand.id(),
 				channelId, this.json.writeValueAsString(details), now, now,
 				this.json.writeValueAsString(Map.of("mode", "other", "address", cut(to.label(), 200))),
-				this.json.writeValueAsString(transfer));
+				this.json.writeValueAsString(transfer), (promo != null) ? this.json.writeValueAsString(promo) : null,
+				(promo != null && countsAsUse) ? promo.promoCodeId() : null);
 		Map<String, Object> logged = new LinkedHashMap<>();
 		logged.put("reference", reference);
 		logged.put("product", "Transfer");

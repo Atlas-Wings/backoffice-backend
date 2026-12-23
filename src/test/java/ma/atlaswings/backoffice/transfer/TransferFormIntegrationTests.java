@@ -66,6 +66,7 @@ class TransferFormIntegrationTests extends IntegrationTestBase {
 	@AfterEach
 	void clean() {
 		this.jdbc.update("DELETE FROM bookings");
+		this.jdbc.update("DELETE FROM promo_codes");
 		this.jdbc.update("DELETE FROM brands WHERE public_id = ?", BRAND);
 		this.jdbc.update("DELETE FROM vehicle_classes WHERE name LIKE 'Test T %'");
 		if (this.original != null) {
@@ -277,6 +278,31 @@ class TransferFormIntegrationTests extends IntegrationTestBase {
 		HttpResponse<String> spam = visitor.post(requests(), body.replace("\"website\":\"\"", "\"website\":\"x\""));
 		assertThat(spam.statusCode()).isEqualTo(201);
 		assertThat(this.jdbc.queryForObject("SELECT count(*) FROM bookings", Integer.class)).isEqualTo(before);
+	}
+
+	@Test
+	void aPromoCodeIsTakenOffTheWholeTripAndCountsOnce() throws Exception {
+		user("owner@example.com", Role.OWNER);
+		Client owner = loggedIn("owner@example.com");
+		ok(owner.put("/api/config/transfer-settings", settings(true, prices(), false, 10, extras())));
+		this.jdbc.update("""
+				INSERT INTO promo_codes (id, code, type, value, applies_to, transfers, active, created_at, updated_at)
+				VALUES (gen_random_uuid(), 'AIRPORT10', 'percent', 10, 'none', true, true, now(), now()),
+				       (gen_random_uuid(), 'TOURS10', 'percent', 10, 'all', false, true, now(), now())""");
+		// A code for tours only: refused on a transfer.
+		HttpResponse<String> notHere = client().post(requests(), request(trip("roundTrip", 2, 2, "10:00", "18:00", ""),
+				this.sedan, "\"flight\":\"AT 805\",\"promoCode\":\"TOURS10\","));
+		assertThat(notHere.statusCode()).isEqualTo(409);
+		assertThat(notHere.body()).contains("promo_invalid", "not_for_this_trip");
+		// The round trip (27 + 27 = 54): 10 % = 5.40, split 2.70 per leg; one use.
+		created(client().post(requests(), request(trip("roundTrip", 2, 2, "10:00", "18:00", ""), this.sedan,
+				"\"flight\":\"AT 805\",\"promoCode\":\"airport10\",")));
+		assertThat(this.jdbc.queryForList("SELECT total || ' ' || (promo->>'discount') || ' ' || (promo_code_id IS NOT NULL) "
+				+ "FROM bookings ORDER BY trip_date, start_time", String.class))
+			.containsExactly("24.30 2.70 true", "24.30 2.70 false");
+		assertThat(this.jdbc.queryForObject("""
+				SELECT count(*) FROM bookings b JOIN promo_codes p ON p.id = b.promo_code_id WHERE p.code = 'AIRPORT10'""",
+				Integer.class)).isEqualTo(1);
 	}
 
 	@Test

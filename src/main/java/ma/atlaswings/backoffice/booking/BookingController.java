@@ -57,9 +57,9 @@ public class BookingController {
 			@RequestParam(required = false) UUID channelId, @RequestParam(required = false) String assignedTo,
 			@RequestParam(required = false) Integer page, @RequestParam(required = false) Integer size,
 			@RequestParam(required = false) String sort, @RequestParam(required = false) String type,
-			@RequestParam(required = false) Boolean archived) {
+			@RequestParam(required = false) Boolean archived, @RequestParam(required = false) String promoCode) {
 		return this.bookings.list(new BookingService.Filters(search, status, toCheck, paymentStatus, from, to,
-				productId, categoryId, brandId, channelId, assignedTo, page, size, sort, type, archived));
+				productId, categoryId, brandId, channelId, assignedTo, page, size, sort, type, archived, promoCode));
 	}
 
 	@Operation(summary = "The Assign dialog", description = "Active drivers and cars, with their trips that day.")

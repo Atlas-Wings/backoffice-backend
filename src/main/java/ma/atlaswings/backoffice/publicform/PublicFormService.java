@@ -649,7 +649,14 @@ public class PublicFormService {
 		BookingInput booking = new BookingInput(found.id(), option.id(), date.toString(), time, people, extras, pickup,
 				null, new BookingInput.Customer(fullName, phone, email), brand.id(), channel(tracking), "NEW", null,
 				pickupPoint, Boolean.TRUE.equals(in.guide()), vehicleClassId, dropoffPoint);
-		FormOutcome outcome = this.bookings.createFromForm(booking, details);
+		FormOutcome outcome;
+		try {
+			outcome = this.bookings.createFromForm(booking, details, in.promoCode());
+		}
+		catch (ma.atlaswings.backoffice.promo.PromoService.Rejected ex) {
+			// Batch 17: 409 promo_invalid {reason, min?}, the same as the check.
+			throw ma.atlaswings.backoffice.promo.PublicPromoController.invalid(ex);
+		}
 		if (outcome.reference() != null && hold != null) {
 			this.holds.convert(hold.token(), this.jdbc.queryForObject("SELECT id FROM bookings WHERE reference = ?",
 					UUID.class, outcome.reference()));

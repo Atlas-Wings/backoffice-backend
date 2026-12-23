@@ -63,10 +63,13 @@ public final class ReceiptEmail {
 			String helpWhatsapp, Staff staff) {
 	}
 
-	/** €90 or €90.50. */
+	/** €90, €90.50, or −€7.44 (a promo). */
 	static String money(BigDecimal value) {
 		if (value == null) {
 			return "—";
+		}
+		if (value.signum() < 0) {
+			return "−" + money(value.negate());
 		}
 		BigDecimal v = value.setScale(2, RoundingMode.HALF_UP);
 		String text = (v.stripTrailingZeros().scale() <= 0) ? v.setScale(0, RoundingMode.UNNECESSARY).toPlainString()

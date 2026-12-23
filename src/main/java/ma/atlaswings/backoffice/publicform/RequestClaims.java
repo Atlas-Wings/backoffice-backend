@@ -72,7 +72,8 @@ class RequestClaims {
 				strip(in.optionId()), strip(in.date()), strip(in.time()),
 				(in.tickets() != null) ? new TreeMap<>(in.tickets()) : null, in.extras(), in.pickupAddress(),
 				in.fullName(), in.phone(), lower(in.email()), in.messaging(), in.language(), null, null, null,
-				in.pickup(), in.guide(), in.vehicleClassId(), in.payment(), in.dropoff(), null, in.note());
+				in.pickup(), in.guide(), in.vehicleClassId(), in.payment(), in.dropoff(), null, in.note(),
+				(in.promoCode() != null) ? in.promoCode().strip().toUpperCase(java.util.Locale.ROOT) : null);
 		String text = same.toString();
 		try {
 			byte[] hash = MessageDigest.getInstance("SHA-256").digest(text.getBytes(StandardCharsets.UTF_8));

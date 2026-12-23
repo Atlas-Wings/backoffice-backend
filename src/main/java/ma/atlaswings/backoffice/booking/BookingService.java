@@ -169,10 +169,14 @@ public class BookingService {
 
 	private final BookingEmails bookingEmails;
 
+	private final ma.atlaswings.backoffice.promo.PromoService promos;
+
 	public BookingService(JdbcTemplate jdbc, JsonMapper json, ProductCalendarService calendar,
 			FormSettingsService formSettings, AuditLog auditLog, Clock clock,
 			@Value("${app.time-zone}") String timeZone, ma.atlaswings.backoffice.payment.PaymentGateway gateway,
-			ma.atlaswings.backoffice.payment.OnlinePaymentService onlinePayments, BookingEmails bookingEmails) {
+			ma.atlaswings.backoffice.payment.OnlinePaymentService onlinePayments, BookingEmails bookingEmails,
+			ma.atlaswings.backoffice.promo.PromoService promos) {
+		this.promos = promos;
 		this.bookingEmails = bookingEmails;
 		this.gateway = gateway;
 		this.onlinePayments = onlinePayments;
@@ -279,6 +283,11 @@ public class BookingService {
 		if (f.brandId() != null) {
 			where.append(" AND b.brand_id = ?");
 			args.add(f.brandId());
+		}
+		// Batch 17: "See its bookings" of a promo code.
+		if (f.promoCode() != null && !f.promoCode().isBlank()) {
+			where.append(" AND upper(b.promo ->> 'code') = ?");
+			args.add(f.promoCode().strip().toUpperCase(Locale.ROOT));
 		}
 		if (f.channelId() != null) {
 			where.append(" AND b.channel_id = ?");
@@ -437,6 +446,16 @@ public class BookingService {
 	 */
 	@Transactional
 	public FormOutcome createFromForm(BookingInput in, Map<String, Object> formDetails) {
+		return createFromForm(in, formDetails, null);
+	}
+
+	/**
+	 * Batch 17: with a promo code, checked again here with the code's row locked (its last use can't be taken twice)
+	 * and taken off the total before the deposit is worked out.
+	 * @throws ma.atlaswings.backoffice.promo.PromoService.Rejected the code can't be used (nothing saved)
+	 */
+	@Transactional
+	public FormOutcome createFromForm(BookingInput in, Map<String, Object> formDetails, String promoCode) {
 		// Batch 16: the same lock as the spot holds (SpotHolds.lockDay): a hold and a booking for the last spots wait
 		// for each other.
 		if (in.productId() != null && in.optionId() != null && in.tripDate() != null) {
@@ -458,6 +477,14 @@ public class BookingService {
 			return new FormOutcome(null, List.copyOf(d.reasons), d.seatProblem != null,
 					(d.day != null && d.day.seatsLimit() != null) ? Math.max(0, d.day.seatsLimit() - d.taken) : 0);
 		}
+		if (promoCode != null && !promoCode.isBlank()) {
+			ma.atlaswings.backoffice.promo.PromoService.Applied applied = this.promos.evaluate(promoCode, "booking",
+					d.productId, d.total, d.customerEmail, true);
+			d.promo = new PromoCopy(applied.id(), applied.code(), applied.type(), applied.value(), applied.discount(),
+					applied.totalBefore());
+			d.total = applied.newTotal();
+			d.depositDue = BookingPricing.depositDue(d.paymentRule, d.total);
+		}
 		UUID id = UUID.randomUUID();
 		Timestamp now = now();
 		String reference = newReference();
@@ -466,13 +493,14 @@ public class BookingService {
 				       payment_status, people, people_count, seats, extras, payment_rule, total, deposit_due, amount_paid,
 				       pickup_address, flight, customer_name, customer_phone, customer_email, source, brand_id,
 				       channel_id, form_details, created_at, updated_at, pickup_zone, guide, dropoff, option_privacy,
-				       vehicle_class_id, dropoff_zone)
+				       vehicle_class_id, dropoff_zone, promo, promo_code_id)
 				VALUES (?, ?, ?, ?, ?, ?, ?, 'NEW', 'UNPAID', ?::jsonb, ?, ?, ?::jsonb, ?::jsonb, ?, ?, 0, ?, ?, ?, ?, ?,
-				        'FORM', ?, ?, ?::jsonb, ?, ?, ?::jsonb, ?::jsonb, ?::jsonb, ?, ?, ?::jsonb)""", id, reference, d.productId, d.option.id(), d.option.name(),
+				        'FORM', ?, ?, ?::jsonb, ?, ?, ?::jsonb, ?::jsonb, ?::jsonb, ?, ?, ?::jsonb, ?::jsonb, ?)""", id, reference, d.productId, d.option.id(), d.option.name(),
 				Date.valueOf(d.tripDate), d.startTime, write(d.people), d.peopleCount, d.seats, write(d.extras),
 				write(d.paymentRule), d.total, d.depositDue, d.pickupAddress, d.flight, d.customerName, d.customerPhone,
 				d.customerEmail, d.brandId, d.channelId, write(formDetails), now, now, zoneJson(d.pickupZone),
-				json(d.guide), json(d.dropoff), d.optionPrivacy, vehicleId(d), zoneJson(d.dropoffZone));
+				json(d.guide), json(d.dropoff), d.optionPrivacy, vehicleId(d), zoneJson(d.dropoffZone), json(d.promo),
+				(d.promo != null) ? d.promo.promoCodeId() : null);
 		this.auditLog.record(AuditAction.BOOKING_CREATED, null, TARGET, id, null, view(load(id)));
 		return new FormOutcome(reference, List.of(), false, 0);
 	}
@@ -516,13 +544,13 @@ public class BookingService {
 				       customer_name = ?, customer_phone = ?, customer_email = ?, brand_id = ?, channel_id = ?,
 				       internal_note = ?, pickup_zone = ?::jsonb, guide = ?::jsonb, dropoff = ?::jsonb,
 				       dropoff_zone = ?::jsonb, option_privacy = ?,
-				       vehicle_class_id = coalesce(?, vehicle_class_id)
+				       vehicle_class_id = coalesce(?, vehicle_class_id), promo = ?::jsonb
 				WHERE id = ?""", d.productId, d.option.id(), d.option.name(), Date.valueOf(d.tripDate), d.startTime,
 				write(d.people), d.peopleCount, d.seats, write(d.extras), write(d.paymentRule), d.total, d.depositDue,
 				d.total, d.pickupAddress, d.flight, d.customerName, d.customerPhone, d.customerEmail, d.brandId,
 				d.channelId, d.internalNote, zoneJson(d.pickupZone), json(d.guide), json(d.dropoff),
 				zoneJson(d.dropoffZone), d.optionPrivacy,
-				vehicleId(d), id);
+				vehicleId(d), json(d.promo), id);
 		rederivePayment(id);
 		return logChange(actorId, AuditAction.BOOKING_UPDATED, before);
 	}
@@ -1062,6 +1090,11 @@ public class BookingService {
 		if (d.guide != null && d.guide.price() != null) {
 			d.total = d.total.add(d.guide.price());
 		}
+		// Batch 17: an edited booking keeps its promo (percent again on the new total; fixed: the same €).
+		if (existing != null && existing.promo() != null) {
+			d.promo = existing.promo().on(d.total);
+			d.total = d.total.subtract(d.promo.discount());
+		}
 		d.depositDue = BookingPricing.depositDue(d.paymentRule, d.total);
 		d.peopleCount = peopleCount;
 		d.seats = BookingPricing.seats(d.people, this.formSettings.current().tickets().infantsCountTowardMax());
@@ -1481,7 +1514,7 @@ public class BookingService {
 		return new Row(s.id(), s.reference(), s.createdAt(), productRef(s), s.optionName(), s.tripDate(),
 				s.startTime(), s.customerName(), s.customerPhone(), s.peopleCount(), peopleCounts(s), fleetRef(s),
 				s.status(), s.paymentStatus(), s.total(), CURRENCY, s.seenAt() != null, locked(s, today),
-				toCheck(s, today), paymentMethod);
+				toCheck(s, today), paymentMethod, (s.promo() != null) ? s.promo().code() : null);
 	}
 
 	/**
@@ -1632,7 +1665,8 @@ public class BookingService {
 				leftToPay(s), s.paymentRule(),
 				(s.pickupZone() != null) ? s.pickupZone().price() : null,
 				(s.guide() != null) ? s.guide().price() : null,
-				(s.dropoffZone() != null) ? s.dropoffZone().price() : null);
+				(s.dropoffZone() != null) ? s.dropoffZone().price() : null, s.promo(),
+				(s.promo() != null) ? s.promo().totalBeforePromo() : s.total());
 	}
 
 	private List<HistoryEntry> history(UUID id) {
@@ -1685,6 +1719,10 @@ public class BookingService {
 		}
 		if (s.flight() != null) {
 			card.append("Flight: ").append(s.flight()).append('\n');
+		}
+		if (s.promo() != null) {
+			card.append(s.promo().label()).append(": −").append(s.promo().discount().toPlainString()).append(' ')
+				.append(CURRENCY).append('\n');
 		}
 		card.append("Customer: ").append(s.customerName()).append(' ').append(s.customerPhone()).append('\n');
 		if (!"CANCELLED".equals(s.status())) {
@@ -1819,7 +1857,8 @@ public class BookingService {
 						? this.json.readValue(rs.getString("dropoff"), ProductRequest.OptionDropoff.class) : null,
 				rs.getString("option_privacy"),
 				(rs.getString("dropoff_zone") != null)
-						? this.json.readValue(rs.getString("dropoff_zone"), PickupZones.Zone.class) : null);
+						? this.json.readValue(rs.getString("dropoff_zone"), PickupZones.Zone.class) : null,
+				(rs.getString("promo") != null) ? this.json.readValue(rs.getString("promo"), PromoCopy.class) : null);
 	}
 
 	private static Instant instant(ResultSet rs, String column) throws SQLException {
@@ -1831,7 +1870,14 @@ public class BookingService {
 	/** @param type "transfer" = transfer form bookings only (V51); null = all */
 	public record Filters(String search, String status, Boolean toCheck, String paymentStatus, String from, String to,
 			UUID productId, UUID categoryId, UUID brandId, UUID channelId, String assignedTo, Integer page,
-			Integer size, String sort, String type, Boolean archived) {
+			Integer size, String sort, String type, Boolean archived, String promoCode) {
+
+		public Filters(String search, String status, Boolean toCheck, String paymentStatus, String from, String to,
+				UUID productId, UUID categoryId, UUID brandId, UUID channelId, String assignedTo, Integer page,
+				Integer size, String sort, String type, Boolean archived) {
+			this(search, status, toCheck, paymentStatus, from, to, productId, categoryId, brandId, channelId, assignedTo,
+					page, size, sort, type, archived, null);
+		}
 
 		/** Before the archive (the normal list). */
 		public Filters(String search, String status, Boolean toCheck, String paymentStatus, String from, String to,
@@ -1863,7 +1909,7 @@ public class BookingService {
 			Instant seenAt, Instant lockedAt, Instant createdAt, UUID createdBy, String createdByName,
 			Instant updatedAt, UUID updatedBy, String updatedByName, JsonNode formDetails,
 			PickupZones.Zone pickupZone, GuideCopy guide, ProductRequest.OptionDropoff dropoff, String optionPrivacy,
-			PickupZones.Zone dropoffZone) {
+			PickupZones.Zone dropoffZone, PromoCopy promo) {
 
 		/** People per type code, in order. */
 		Map<String, Integer> counts() {
@@ -1881,6 +1927,9 @@ public class BookingService {
 
 		/** Allowed, but the user should know (owner: a brand stop and a manual booking). */
 		final List<String> warnings = new ArrayList<>();
+
+		/** Batch 17: the promo code (the total is after it). */
+		PromoCopy promo;
 
 		String seatProblem;
 

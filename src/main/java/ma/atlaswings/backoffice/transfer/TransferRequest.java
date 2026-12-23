@@ -17,7 +17,18 @@ public record TransferRequest(String type, String tripType, End from, End to, Wh
 		@JsonProperty("return") When returnTrip, Integer adults, Integer children, Integer bags, Integer golfBags,
 		List<ExtraChoice> extras, String vehicleClassId, String flight, String returnFlight, String fullName,
 		Phone phone, String email, Messaging messaging, String language, String note, String website, String startedAt,
-		Map<String, Object> channel, Map<String, Object> browser, String payment) {
+		Map<String, Object> channel, Map<String, Object> browser, String payment, String promoCode) {
+
+	/** Without a promo code (batch 17: optional, checked again by the server). */
+	public TransferRequest(String type, String tripType, End from, End to, When pickup, When returnTrip, Integer adults,
+			Integer children, Integer bags, Integer golfBags, List<ExtraChoice> extras, String vehicleClassId,
+			String flight, String returnFlight, String fullName, Phone phone, String email, Messaging messaging,
+			String language, String note, String website, String startedAt, Map<String, Object> channel,
+			Map<String, Object> browser, String payment) {
+		this(type, tripType, from, to, pickup, returnTrip, adults, children, bags, golfBags, extras, vehicleClassId,
+				flight, returnFlight, fullName, phone, email, messaging, language, note, website, startedAt, channel,
+				browser, payment, null);
+	}
 
 	/** @param kind airport (airportId), golf (golfCourseId) or address (label, lat, lng, placeId) */
 	public record End(String kind, String airportId, String golfCourseId, String label, Double lat, Double lng,
