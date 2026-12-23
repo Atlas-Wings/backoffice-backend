@@ -480,7 +480,8 @@ public class BookingService {
 			d.reasons.add("tripDate: this day is stopped");
 		}
 		// The form must send the pickup point when the option has pickup zones (contract).
-		if (d.option != null && PickupZones.offered(d.option.pickup()) && in.pickup() == null) {
+		if (d.option != null && PickupZones.offered(d.option.pickup()) && in.pickup() == null
+				&& !Boolean.TRUE.equals(in.pickupLater())) {
 			d.reasons.add("pickup: required");
 		}
 		if (!d.reasons.isEmpty() || d.seatProblem != null) {
@@ -1179,13 +1180,17 @@ public class BookingService {
 	/**
 	 * The pickup zone of an option with zones (pickup zones contract). A point sent: checked again
 	 * here (places: the place must exist; radius: haversine from the center, first ring that
-	 * reaches it). None sent on an edit of the same option: the stored zone stays (a snapshot).
+	 * reaches it). None sent on an edit of the same option: the stored zone and its address stay (a snapshot).
 	 */
 	private void pickupZone(BookingInput.PickupPoint point, Option option, Stored existing, Draft d) {
 		OptionPickup zones = PickupZones.of(option.pickup());
 		if (point == null) {
 			if (existing != null && option.id().equals(existing.optionId())) {
 				d.pickupZone = existing.pickupZone();
+				// The address of a zone pickup comes with its point: kept with the zone when none is sent.
+				if (d.pickupAddress == null && existing.pickupZone() != null) {
+					d.pickupAddress = existing.pickupAddress();
+				}
 			}
 			return;
 		}

@@ -92,6 +92,40 @@ class PickupLaterIntegrationTests extends IntegrationTestBase {
 		assertThat(ok(owner.get("/api/bookings?pickupLater=true")).get("totalItems").asLong()).isZero();
 	}
 
+	@Test
+	void decideLaterWorksOnAnOptionWithPickupZones() throws Exception {
+		Client owner = loggedIn("owner@example.com");
+		JsonNode zoned = created(owner.post("/api/products", product(false).replace("\"people\":{\"mode\":\"travelers\"},",
+				"\"people\":{\"mode\":\"travelers\"},\"pickup\":{\"mode\":\"radius\",\"center\":{\"lat\":31.63,\"lng\":-8.0},"
+						+ "\"rings\":[{\"radiusKm\":5,\"price\":10}]},")));
+		String id = zoned.get("id").asString();
+		String optionId = zoned.get("options").get(0).get("id").asString();
+		// Also with lat/lng sent as null next to the mode.
+		HttpResponse<String> sent = client().post("/api/public/requests", request(id, optionId, "later", "z1@")
+			.replace("\"pickup\":{\"mode\":\"later\"}", "\"pickup\":{\"mode\":\"later\",\"lat\":null,\"lng\":null}"));
+		assertThat(sent.statusCode()).as(sent.body()).isEqualTo(201);
+		JsonNode booking = ok(owner.get("/api/bookings/" + this.jdbc.queryForObject(
+				"SELECT id::text FROM bookings WHERE reference = ?", String.class,
+				JSON.readTree(sent.body()).get("reference").asString())));
+		assertThat(booking.get("pickupLater").asBoolean()).isTrue();
+		assertThat(booking.get("price").get("total").decimalValue()).isEqualByComparingTo("40");
+		assertThat(booking.get("price").get("pickupPrice").isNull()).isTrue();
+		// A zone pickup: an edit with pickupAddress null and no point keeps the zone and its address.
+		HttpResponse<String> placed = client().post("/api/public/requests", request(id, optionId, "later", "z3@")
+			.replace("\"pickup\":{\"mode\":\"later\"}",
+					"\"pickup\":{\"lat\":31.631,\"lng\":-8.001,\"address\":\"Riad Atlas\"}"));
+		assertThat(placed.statusCode()).as(placed.body()).isEqualTo(201);
+		String placedId = this.jdbc.queryForObject("SELECT id::text FROM bookings WHERE reference = ?", String.class,
+				JSON.readTree(placed.body()).get("reference").asString());
+		JsonNode edited = ok(owner.put("/api/bookings/" + placedId, manual(id, optionId, "\"pickupAddress\":null,")));
+		assertThat(edited.get("pickupAddress").asString()).isEqualTo("Riad Atlas");
+		assertThat(edited.get("pickupZone").isNull()).isFalse();
+		assertThat(edited.get("price").get("pickupPrice").decimalValue()).isEqualByComparingTo("10");
+		// Without the mode a zones option still needs the point.
+		assertThat(reason(client().post("/api/public/requests", request(id, optionId, "later", "z2@")
+			.replace("\"pickup\":{\"mode\":\"later\"},", "")))).isEqualTo("required");
+	}
+
 	private String manual(String productId, String optionId, String more) {
 		return """
 				{"productId":"%s","optionId":"%s","tripDate":"%s","startTime":"09:00","people":{"traveler":2},

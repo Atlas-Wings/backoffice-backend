@@ -586,7 +586,8 @@ public class PublicFormService {
 		if (in.safety() != null && option != null) {
 			java.util.Set<String> seen = new java.util.HashSet<>();
 			for (PublicRequest.Safety s : in.safety()) {
-				if (s == null || s.kind() == null || s.quantity() == null || s.quantity() < 1 || !seen.add(s.kind())) {
+				if (s == null || s.kind() == null || s.quantity() == null || s.quantity() < 1 || !seen.add(s.kind())
+						|| !ma.atlaswings.backoffice.product.SafetyKinds.NAMES.containsKey(s.kind())) {
 					reasons.putIfAbsent("safety", "invalid");
 					continue;
 				}

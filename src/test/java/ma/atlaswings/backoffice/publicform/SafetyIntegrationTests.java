@@ -107,6 +107,9 @@ class SafetyIntegrationTests extends IntegrationTestBase {
 		assertThat(line.get("amount").decimalValue()).isEqualByComparingTo("10");
 		assertThat(booking.get("cardText").asString()).contains("Child seat × 2: 10.00 EUR");
 
+		// An unknown kind = invalid.
+		assertThat(reason(client().post("/api/public/requests", request(id, optionId,
+				"[{\"kind\":\"bogus\",\"quantity\":1}]").replace("emma@", "e0@")))).isEqualTo("invalid");
 		// Not offered (inactive), over the limit, twice.
 		assertThat(reason(client().post("/api/public/requests", request(id, optionId,
 				"[{\"kind\":\"booster\",\"quantity\":1}]").replace("emma@", "e1@")))).isEqualTo("not_offered");
