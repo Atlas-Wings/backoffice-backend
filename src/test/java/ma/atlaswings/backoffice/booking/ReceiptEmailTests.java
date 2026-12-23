@@ -15,9 +15,9 @@ import org.junit.jupiter.api.Test;
  * The receipt email itself: content, escaping, money, and the preview files (target/receipt-previews, for the
  * screenshots: a travelers booking with pickup and an add-on, deposit paid). Made-up data.
  */
-class ReceiptEmailTests {
+public class ReceiptEmailTests {
 
-	static ReceiptEmail.Receipt sample(boolean staff, String image) {
+	public static ReceiptEmail.Receipt sample(boolean staff, String image) {
 		return new ReceiptEmail.Receipt(staff ? "New booking AW-7KQ2M" : "Your booking is confirmed",
 				staff ? "Paid online on the booking form." : "Thank you, Emma. Here is your booking.", "Atlas Wings",
 				"https://atlaswings.ma", null, "Agafay desert sunset, camel ride & dinner", image, "AW-7KQ2M",

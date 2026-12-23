@@ -55,6 +55,12 @@
 			<artifactId>flyway-database-postgresql</artifactId>
 		</dependency>
 		<dependency>
+			<!-- Batch 22: the email templates' HTML is cleaned with its Safelist cleaner. -->
+			<groupId>org.jsoup</groupId>
+			<artifactId>jsoup</artifactId>
+			<version>1.19.1</version>
+		</dependency>
+		<dependency>
 			<!-- Online payment (batch 11): Stripe Checkout and webhook signatures. Keys only from the env. -->
 			<groupId>com.stripe</groupId>
 			<artifactId>stripe-java</artifactId>

@@ -67,9 +67,25 @@ public class OnlinePaymentService {
 
 	private final org.springframework.beans.factory.ObjectProvider<ma.atlaswings.backoffice.product.ProductCalendarService> calendar;
 
+	/** Batch 22: the owner's email templates. */
+	private final org.springframework.beans.factory.ObjectProvider<ma.atlaswings.backoffice.mail.templates.EmailTemplateService> templates;
+
+	/** Batch 22: the owner's version of an email when there is one (it never stops the email). */
+	private MailMessage templated(String key, Map<String, String> values, MailMessage standard) {
+		ma.atlaswings.backoffice.mail.templates.EmailTemplateService t = this.templates.getIfAvailable();
+		if (t == null) {
+			return standard;
+		}
+		return t.override(key, values, Map.of())
+			.map((r) -> new MailMessage(standard.to(), r.subject(), r.html(), r.text()))
+			.orElse(standard);
+	}
+
 	public OnlinePaymentService(JdbcTemplate jdbc, PaymentGateway gateway, AuditLog auditLog, MailSender mail,
 			Clock clock, ma.atlaswings.backoffice.booking.BookingEmails bookingEmails,
-			org.springframework.beans.factory.ObjectProvider<ma.atlaswings.backoffice.product.ProductCalendarService> calendar) {
+			org.springframework.beans.factory.ObjectProvider<ma.atlaswings.backoffice.product.ProductCalendarService> calendar,
+			org.springframework.beans.factory.ObjectProvider<ma.atlaswings.backoffice.mail.templates.EmailTemplateService> templates) {
+		this.templates = templates;
 		this.calendar = calendar;
 		this.bookingEmails = bookingEmails;
 		this.jdbc = jdbc;
@@ -552,25 +568,55 @@ public class OnlinePaymentService {
 	}
 
 	/** The customer: "we could not keep your spot, full refund"; the staff: what happened. */
+	/** The payment link email's HTML (batch 22: also its default template). */
+	public static String paymentLinkHtml(String name, String amount, String reference, String product, String url,
+			String expiresAt) {
+		return """
+				<p>Hello %s,</p>
+				<p>Here is the link to pay <b>%s EUR</b> for your booking <b>%s</b> (%s):</p>
+				<p><a href="%s">Pay now</a></p>
+				<p>The link works until %s (UTC).</p>
+				<p>Thank you,<br>Atlas Wings</p>
+				""".formatted(HtmlUtils.htmlEscape(name), amount, reference, HtmlUtils.htmlEscape(product),
+				HtmlUtils.htmlEscape(url), expiresAt);
+	}
+
+	/** The late-payment email to the customer (text; the HTML is made from it). Batch 22: also its default template. */
+	public static String lateCustomerText(String reference) {
+		return """
+				Hello,
+
+				Your payment for booking %s arrived just after the time to pay ended, and the spots were 						taken in the meantime. We could not keep your booking, so we refunded your payment in full. 						The refund can take 5 to 10 days to show on your card.
+
+				We are sorry. You can book again on our website.
+				""".formatted(reference);
+	}
+
+	/** The late-payment note to the staff. */
+	public static String lateStaffNote(String reference, boolean refunded) {
+		return "Booking " + reference + " was paid after its time to pay ended and its seats were taken. "
+				+ lateRefundSentence(refunded);
+	}
+
+	public static String lateRefundSentence(boolean refunded) {
+		return refunded ? "The payment was refunded in full automatically."
+				: "The automatic refund FAILED: refund it in Stripe now.";
+	}
+
 	private void lateMails(String reference, String email, boolean refunded) {
 		try {
 			if (email != null && !email.isBlank()) {
-				String text = """
-						Hello,
-
-						Your payment for booking %s arrived just after the time to pay ended, and the spots were 						taken in the meantime. We could not keep your booking, so we refunded your payment in full. 						The refund can take 5 to 10 days to show on your card.
-
-						We are sorry. You can book again on our website.
-						""".formatted(reference);
-				this.mail.send(new MailMessage(email, "We could not keep your booking " + reference,
-						"<p>" + HtmlUtils.htmlEscape(text).replace("\n\n", "</p><p>") + "</p>", text));
+				String text = lateCustomerText(reference);
+				this.mail.send(templated("late_payment_customer", Map.of("booking.reference", reference),
+						new MailMessage(email, "We could not keep your booking " + reference,
+								"<p>" + HtmlUtils.htmlEscape(text).replace("\n\n", "</p><p>") + "</p>", text)));
 			}
-			String note = "Booking " + reference + " was paid after its time to pay ended and its seats were taken. "
-					+ (refunded ? "The payment was refunded in full automatically."
-							: "The automatic refund FAILED: refund it in Stripe now.");
+			String note = lateStaffNote(reference, refunded);
 			for (String to : this.bookingEmails.staffEmails()) {
-				this.mail.send(new MailMessage(to, "Late payment " + (refunded ? "refunded" : "to refund") + ": " + reference,
-						"<p>" + HtmlUtils.htmlEscape(note) + "</p>", note));
+				this.mail.send(templated("late_payment_staff", Map.of("booking.reference", reference, "refund.status",
+						refunded ? "refunded" : "to refund", "refund.sentence", lateRefundSentence(refunded)),
+						new MailMessage(to, "Late payment " + (refunded ? "refunded" : "to refund") + ": " + reference,
+								"<p>" + HtmlUtils.htmlEscape(note) + "</p>", note)));
 			}
 		}
 		catch (RuntimeException ex) {
@@ -732,16 +778,17 @@ public class OnlinePaymentService {
 				Atlas Wings
 				""".formatted(b.get("customer_name"), link.amount().toPlainString(), reference, b.get("product"),
 				link.url(), link.expiresAt());
-		String html = """
-				<p>Hello %s,</p>
-				<p>Here is the link to pay <b>%s EUR</b> for your booking <b>%s</b> (%s):</p>
-				<p><a href="%s">Pay now</a></p>
-				<p>The link works until %s (UTC).</p>
-				<p>Thank you,<br>Atlas Wings</p>
-				""".formatted(HtmlUtils.htmlEscape(String.valueOf(b.get("customer_name"))), link.amount().toPlainString(),
-				reference, HtmlUtils.htmlEscape(String.valueOf(b.get("product"))), HtmlUtils.htmlEscape(link.url()),
-				link.expiresAt());
-		MailMessage message = new MailMessage(to, "Payment link for your Atlas Wings booking " + reference, html, text);
+		String html = paymentLinkHtml(String.valueOf(b.get("customer_name")), link.amount().toPlainString(), reference,
+				String.valueOf(b.get("product")), link.url(), String.valueOf(link.expiresAt()));
+		Map<String, String> values = new java.util.LinkedHashMap<>();
+		values.put("customer.name", String.valueOf(b.get("customer_name")));
+		values.put("payment.amount", link.amount().toPlainString());
+		values.put("booking.reference", reference);
+		values.put("booking.product", String.valueOf(b.get("product")));
+		values.put("payment.url", link.url());
+		values.put("payment.expiresAt", String.valueOf(link.expiresAt()));
+		MailMessage message = templated("payment_link", values,
+				new MailMessage(to, "Payment link for your Atlas Wings booking " + reference, html, text));
 		afterCommit(() -> {
 			try {
 				this.mail.send(message);

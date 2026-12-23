@@ -5,6 +5,7 @@ import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
+import java.util.Map;
 import java.util.Locale;
 
 import org.springframework.web.util.HtmlUtils;
@@ -80,32 +81,76 @@ public final class ReceiptEmail {
 	// ---------------------------------------------------------------- HTML
 
 	public static String html(Receipt r) {
+		Map<String, String> blocks = blocks(r);
 		StringBuilder h = new StringBuilder(16_000);
+		shellStart(h, e(r.heading()), e(r.intro()));
+		h.append(blocks.get("block.brand")).append(blocks.get("block.intro")).append(blocks.get("block.card"))
+			.append(blocks.get("block.staff")).append(blocks.get("block.help"));
+		h.append(SHELL_END);
+		return h.toString();
+	}
+
+	/** Batch 22: the end of the email (closes the card column and the page). */
+	static final String SHELL_END = "</table></td></tr></table></body></html>";
+
+	/**
+	 * Batch 22: the receipt's default template: today's email with its parts as blocks, so a reset (or no override)
+	 * sends exactly today's email.
+	 */
+	public static final String DEFAULT_TEMPLATE = defaultTemplate();
+
+	private static String defaultTemplate() {
+		StringBuilder h = new StringBuilder();
+		shellStart(h, "{{email.heading}}", "{{email.intro}}");
+		h.append("{{block.brand}}{{block.intro}}{{block.card}}{{block.staff}}{{block.help}}").append(SHELL_END);
+		return h.toString();
+	}
+
+	/**
+	 * Batch 22: the ready-made parts: block.brand (logo or name), block.intro (heading and line), block.card (photo,
+	 * trip, lines, totals, reference), block.staff (customer contact, back office button; empty for the customer),
+	 * block.help (WhatsApp button, brand name). Each is one row of the 560 px column.
+	 */
+	public static Map<String, String> blocks(Receipt r) {
+		Map<String, String> blocks = new java.util.LinkedHashMap<>();
+		StringBuilder h = new StringBuilder();
+		brand(h, r);
+		blocks.put("block.brand", h.toString());
+		h.setLength(0);
+		intro(h, r);
+		blocks.put("block.intro", h.toString());
+		h.setLength(0);
+		card(h, r);
+		blocks.put("block.card", h.toString());
+		h.setLength(0);
+		if (r.staff() != null) {
+			staff(h, r.staff());
+		}
+		blocks.put("block.staff", h.toString());
+		h.setLength(0);
+		help(h, r);
+		blocks.put("block.help", h.toString());
+		return blocks;
+	}
+
+	/** The document, the head, the page and the 560 px column (heading and intro already escaped). */
+	private static void shellStart(StringBuilder h, String heading, String intro) {
 		h.append("<!DOCTYPE html><html lang=\"en\" xmlns=\"http://www.w3.org/1999/xhtml\"><head>")
 			.append("<meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">")
 			.append("<meta name=\"color-scheme\" content=\"light\"><meta name=\"supported-color-schemes\" content=\"light\">")
-			.append("<title>").append(e(r.heading())).append("</title>")
+			.append("<title>").append(heading).append("</title>")
 			.append("<style>:root{color-scheme:light;supported-color-schemes:light}")
 			.append("@media (max-width:600px){.aw-pad{padding-left:12px!important;padding-right:12px!important}")
 			.append(".aw-card{width:100%!important}}</style></head>")
 			.append("<body style=\"margin:0;padding:0;background:").append(PAGE).append(";\">");
 		// Preheader (inbox preview), hidden.
-		h.append("<div style=\"display:none;max-height:0;overflow:hidden;opacity:0;\">").append(e(r.intro()))
+		h.append("<div style=\"display:none;max-height:0;overflow:hidden;opacity:0;\">").append(intro)
 			.append("</div>");
 		h.append("<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\" bgcolor=\"")
 			.append(PAGE).append("\" style=\"background:").append(PAGE).append(";\"><tr><td align=\"center\" class=\"aw-pad\" ")
 			.append("style=\"padding:28px 16px 36px;\">");
 		h.append("<table role=\"presentation\" class=\"aw-card\" width=\"560\" cellpadding=\"0\" cellspacing=\"0\" ")
 			.append("border=\"0\" style=\"width:560px;max-width:560px;\">");
-		brand(h, r);
-		intro(h, r);
-		card(h, r);
-		if (r.staff() != null) {
-			staff(h, r.staff());
-		}
-		help(h, r);
-		h.append("</table></td></tr></table></body></html>");
-		return h.toString();
 	}
 
 	private static void brand(StringBuilder h, Receipt r) {

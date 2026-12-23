@@ -1,6 +1,7 @@
 package ma.atlaswings.backoffice.mail;
 
 import java.time.Duration;
+import java.util.Map;
 
 import ma.atlaswings.backoffice.config.AppProperties;
 
@@ -31,7 +32,12 @@ public class AuthMails {
 
 	private final Duration inviteTokenTtl;
 
-	public AuthMails(MailSender sender, AppProperties properties) {
+	/** Batch 22: the owner's email templates (lazy: the templates service sends test emails too). */
+	private final org.springframework.beans.factory.ObjectProvider<ma.atlaswings.backoffice.mail.templates.EmailTemplateService> templates;
+
+	public AuthMails(MailSender sender, AppProperties properties,
+			org.springframework.beans.factory.ObjectProvider<ma.atlaswings.backoffice.mail.templates.EmailTemplateService> templates) {
+		this.templates = templates;
 		this.sender = sender;
 		this.baseUrl = stripTrailingSlash(properties.baseUrl());
 		this.resetTokenTtl = properties.auth().resetTokenTtl();
@@ -52,15 +58,19 @@ public class AuthMails {
 
 				If you did not ask for this, you can ignore this email. Your password stays the same.
 				""".formatted(expires, link);
-		String safeLink = HtmlUtils.htmlEscape(link);
-		String html = """
+		String html = resetHtml(link, expires);
+		send("password_reset", Map.of("link.url", link, "link.expiresIn", expires), new MailMessage(to, subject, html, text));
+	}
+
+	/** The reset email's HTML (batch 22: also its default template, with {{link.url}} and {{link.expiresIn}}). */
+	public static String resetHtml(String link, String expires) {
+		return """
 				<p>Hello,</p>
 				<p>Someone asked to reset the password of your Atlas Wings back office account.</p>
 				<p><a href="%s">Choose a new password</a></p>
 				<p>This link works once and expires in %s.</p>
 				<p>If you did not ask for this, you can ignore this email. Your password stays the same.</p>
-				""".formatted(safeLink, expires);
-		sendAfterCommit(new MailMessage(to, subject, html, text));
+				""".formatted(HtmlUtils.htmlEscape(link), expires);
 	}
 
 	/**
@@ -81,7 +91,14 @@ public class AuthMails {
 
 				If you did not expect this email, you can ignore it.
 				""".formatted(displayName, inviterName, expires, link);
-		String html = """
+		String html = inviteHtml(displayName, inviterName, link, expires);
+		send("user_invite", Map.of("user.name", displayName, "inviter.name", inviterName, "link.url", link,
+				"link.expiresIn", expires), new MailMessage(to, subject, html, text));
+	}
+
+	/** The invite's HTML (batch 22: also its default template). */
+	public static String inviteHtml(String displayName, String inviterName, String link, String expires) {
+		return """
 				<p>Hello %s,</p>
 				<p>%s invited you to the Atlas Wings back office.</p>
 				<p><a href="%s">Choose your password</a></p>
@@ -89,7 +106,6 @@ public class AuthMails {
 				<p>If you did not expect this email, you can ignore it.</p>
 				""".formatted(HtmlUtils.htmlEscape(displayName), HtmlUtils.htmlEscape(inviterName),
 				HtmlUtils.htmlEscape(link), expires);
-		sendAfterCommit(new MailMessage(to, subject, html, text));
 	}
 
 	String resetLink(String rawToken) {
@@ -110,14 +126,32 @@ public class AuthMails {
 
 				If you did not expect this, contact the owner.
 				""".formatted(displayName, oldEmail, newEmail);
-		String html = """
+		String html = emailChangedHtml(displayName, oldEmail, newEmail);
+		send("login_email_changed", Map.of("user.name", displayName, "email.old", oldEmail, "email.new", newEmail),
+				new MailMessage(to, subject, html, text));
+	}
+
+	/** The email-changed HTML (batch 22: also its default template). */
+	public static String emailChangedHtml(String displayName, String oldEmail, String newEmail) {
+		return """
 				<p>Hello %s,</p>
 				<p>The owner changed the email you use to log in to the Atlas Wings back office
 				from <b>%s</b> to <b>%s</b>. You were signed out; log in again with the new email.</p>
 				<p>If you did not expect this, contact the owner.</p>
 				""".formatted(HtmlUtils.htmlEscape(displayName), HtmlUtils.htmlEscape(oldEmail),
 				HtmlUtils.htmlEscape(newEmail));
-		sendAfterCommit(new MailMessage(to, subject, html, text));
+	}
+
+	/** Batch 22: the owner's version of the email when there is one (it never stops the email). */
+	private void send(String key, Map<String, String> values, MailMessage standard) {
+		MailMessage message = standard;
+		ma.atlaswings.backoffice.mail.templates.EmailTemplateService templates = this.templates.getIfAvailable();
+		if (templates != null) {
+			message = templates.override(key, values, Map.of())
+				.map((r) -> new MailMessage(standard.to(), r.subject(), r.html(), r.text()))
+				.orElse(standard);
+		}
+		sendAfterCommit(message);
 	}
 
 	private void sendAfterCommit(MailMessage message) {

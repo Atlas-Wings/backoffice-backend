@@ -83,6 +83,9 @@ public enum AuditAction {
 	BOOKING_FORM_DEACTIVATED(AuditCategory.CONFIG),
 	BOOKING_FORM_DELETED(AuditCategory.CONFIG),
 	// Legal pages (target LEGAL_PAGE): title, slug, kind (V56), brand, active; contentChanged on edits.
+	// Email templates (batch 22, target EMAIL_TEMPLATE, the key).
+	EMAIL_TEMPLATE_SAVED(AuditCategory.CONFIG),
+	EMAIL_TEMPLATE_RESET(AuditCategory.CONFIG),
 	LEGAL_PAGE_CREATED(AuditCategory.CONFIG),
 	LEGAL_PAGE_UPDATED(AuditCategory.CONFIG),
 	LEGAL_PAGE_DELETED(AuditCategory.CONFIG),

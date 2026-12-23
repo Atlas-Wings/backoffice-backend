@@ -77,10 +77,15 @@ public class BookingEmails {
 				return thread;
 			});
 
+	/** Batch 22: the owner's email templates. */
+	private final ObjectProvider<ma.atlaswings.backoffice.mail.templates.EmailTemplateService> templates;
+
 	public BookingEmails(ApplicationEventPublisher events, ObjectProvider<BookingService> bookings, JdbcTemplate jdbc,
 			MailSender mail, FormSettingsService formSettings, ProductImageService images,
 			@Value("${app.public-form.base-url:https://book.atlaswings.ma}") String formBaseUrl,
-			@Value("${app.base-url}") String backOfficeUrl, @Value("${app.time-zone}") String timeZone) {
+			@Value("${app.base-url}") String backOfficeUrl, @Value("${app.time-zone}") String timeZone,
+			ObjectProvider<ma.atlaswings.backoffice.mail.templates.EmailTemplateService> templates) {
+		this.templates = templates;
 		this.events = events;
 		this.bookings = bookings;
 		this.jdbc = jdbc;
@@ -143,14 +148,14 @@ public class BookingEmails {
 			if (request.customer() && b.customer() != null && b.customer().email() != null
 					&& !b.customer().email().isBlank()) {
 				ReceiptEmail.Receipt r = receipt(b, false);
-				sendOne(b.customer().email(), "Your booking " + b.reference() + " is confirmed", r);
+				sendOne("booking_confirmed", b, b.customer().email(), "Your booking " + b.reference() + " is confirmed", r);
 			}
 			if (request.staff()) {
 				ReceiptEmail.Receipt r = receipt(b, true);
 				String subject = "New booking " + b.reference() + ": " + b.product().name() + ", "
 						+ b.tripDate().format(DateTimeFormatter.ofPattern("EEE d MMM", Locale.UK));
 				for (String to : staffEmails()) {
-					sendOne(to, subject, r);
+					sendOne("booking_new_staff", b, to, subject, r);
 				}
 			}
 		}
@@ -159,8 +164,16 @@ public class BookingEmails {
 		}
 	}
 
-	private void sendOne(String to, String subject, ReceiptEmail.Receipt r) {
+	private void sendOne(String key, BookingResponse.Booking b, String to, String subject, ReceiptEmail.Receipt r) {
 		try {
+			// Batch 22: the owner's version when there is one; else (or if it fails) today's email.
+			ma.atlaswings.backoffice.mail.templates.EmailTemplateService t = this.templates.getIfAvailable();
+			java.util.Optional<ma.atlaswings.backoffice.mail.templates.EmailTemplateService.Rendered> own = (t != null)
+					? t.override(key, values(b, r), ReceiptEmail.blocks(r)) : java.util.Optional.empty();
+			if (own.isPresent()) {
+				this.mail.send(new MailMessage(to, own.get().subject(), own.get().html(), own.get().text()));
+				return;
+			}
 			this.mail.send(new MailMessage(to, subject, ReceiptEmail.html(r), ReceiptEmail.text(r)));
 		}
 		catch (RuntimeException ex) {
@@ -211,6 +224,44 @@ public class BookingEmails {
 
 	private static boolean paid(BookingResponse.Price price) {
 		return price.amountPaid() != null && price.amountPaid().signum() > 0;
+	}
+
+	/** Batch 22: a receipt's template values. */
+	Map<String, String> values(BookingResponse.Booking b, ReceiptEmail.Receipt r) {
+		Map<String, String> v = new java.util.LinkedHashMap<>();
+		v.put("email.heading", r.heading());
+		v.put("email.intro", r.intro());
+		v.put("brand.name", r.brandName());
+		v.put("brand.website", r.brandWebsite());
+		v.put("customer.name", (b.customer() != null) ? b.customer().fullName() : b.customerName());
+		v.put("customer.firstName", firstName((b.customer() != null) ? b.customer().fullName() : b.customerName()));
+		v.put("customer.email", (b.customer() != null) ? b.customer().email() : null);
+		v.put("customer.phone", (b.customer() != null) ? b.customer().phone() : b.customerPhone());
+		v.put("booking.reference", r.reference());
+		v.put("booking.product", r.productName());
+		v.put("booking.option", r.optionName());
+		v.put("booking.date", (r.tripDate() != null)
+				? r.tripDate().format(DateTimeFormatter.ofPattern("EEEE d MMMM yyyy", Locale.UK)) : null);
+		v.put("booking.shortDate",
+				(r.tripDate() != null) ? r.tripDate().format(DateTimeFormatter.ofPattern("EEE d MMM", Locale.UK)) : null);
+		v.put("booking.time", r.timeText());
+		v.put("booking.people", r.peopleText());
+		v.put("booking.pickup", r.pickupText());
+		v.put("booking.dropoff", r.dropoffText());
+		v.put("booking.freeCancellationUntil", r.freeUntil());
+		v.put("price.total", (r.total() != null) ? ReceiptEmail.money(r.total()) : null);
+		v.put("price.paid", (r.paid() != null && r.paid().signum() > 0) ? ReceiptEmail.money(r.paid()) : null);
+		v.put("price.leftToPay", (r.left() != null && r.left().signum() > 0) ? ReceiptEmail.money(r.left()) : null);
+		v.put("help.whatsappUrl", (r.helpWhatsapp() != null) ? "https://wa.me/" + r.helpWhatsapp() : null);
+		v.put("backOffice.url", (r.staff() != null) ? r.staff().backOfficeUrl() : null);
+		return v;
+	}
+
+	/** Batch 22: a booking's values and blocks for a template preview. */
+	public ma.atlaswings.backoffice.mail.templates.EmailTemplateService.Data templateData(UUID bookingId, boolean staff) {
+		BookingResponse.Booking b = this.bookings.getObject().forEmail(bookingId);
+		ReceiptEmail.Receipt r = receipt(b, staff);
+		return new ma.atlaswings.backoffice.mail.templates.EmailTemplateService.Data(values(b, r), ReceiptEmail.blocks(r));
 	}
 
 	private static String firstName(String name) {
