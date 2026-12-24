@@ -82,9 +82,13 @@ class OsrmRouteClientTests {
 	void atMostOneCallPerSecond() {
 		OsrmRouteClient client = client();
 		List<Point> points = List.of(new Point(31.6, -7.9), new Point(31.3, -7.7));
+		// The client waits 1 s between the STARTS of its calls. Timed on the client side: the fake server's receive
+		// times can come closer when the first call is slow to connect (seen under load in a full run).
+		long start = System.currentTimeMillis();
 		client.route(points);
 		client.route(points);
-		assertThat(this.times.get(1) - this.times.get(0)).isGreaterThanOrEqualTo(950);
+		assertThat(System.currentTimeMillis() - start).isGreaterThanOrEqualTo(990);
+		assertThat(this.times).hasSize(2);
 	}
 
 	@Test
