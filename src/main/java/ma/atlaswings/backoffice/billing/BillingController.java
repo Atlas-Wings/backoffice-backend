@@ -67,6 +67,7 @@ public class BillingController {
 	@Operation(summary = "Create the invoice of a booking (OWNER)", description = "201 {id, type, number, issuedAt, "
 			+ "issuedBy}. 409 invoice_exists (reasons: number), 404 booking_not_found.")
 	@PreAuthorize("hasRole('OWNER')")
+	@RequiresPermission(ownerOnly = true)
 	@PostMapping("/api/bookings/{id}/invoice")
 	public ResponseEntity<Billing.Doc> invoice(@AuthenticationPrincipal AuthUser actor, @PathVariable UUID id) {
 		this.billing.createInvoice(actor.id(), id);

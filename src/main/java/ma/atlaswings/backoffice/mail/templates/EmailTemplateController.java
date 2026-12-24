@@ -7,6 +7,7 @@ import java.util.Map;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import ma.atlaswings.backoffice.auth.AuthUser;
+import ma.atlaswings.backoffice.permission.RequiresPermission;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -37,6 +38,7 @@ public class EmailTemplateController {
 
 	@Operation(summary = "Every email", description = "key, name, audience (customer | staff | user), trigger, "
 			+ "customised, updatedAt, updatedBy.")
+	@RequiresPermission(ownerOnly = true)
 	@GetMapping
 	public List<EmailTemplateService.Summary> list() {
 		return this.templates.list();
@@ -44,6 +46,7 @@ public class EmailTemplateController {
 
 	@Operation(summary = "One email", description = "The default (today's email), the saved version or null, the "
 			+ "variables and blocks, sample data. 404 email_template_not_found.")
+	@RequiresPermission(ownerOnly = true)
 	@GetMapping("/{key}")
 	public EmailTemplateService.Details get(@PathVariable String key) {
 		return this.templates.get(key);
@@ -51,6 +54,7 @@ public class EmailTemplateController {
 
 	@Operation(summary = "Save the owner's version", description = "{subject, html}. The HTML is cleaned (no "
 			+ "scripts, event attributes, javascript: links). 400 invalid_template {reasons, allowed}.")
+	@RequiresPermission(ownerOnly = true)
 	@PutMapping("/{key}")
 	public EmailTemplateService.Details save(@AuthenticationPrincipal AuthUser actor, @PathVariable String key,
 			@RequestBody(required = false) EmailTemplateService.Content body) {
@@ -58,6 +62,7 @@ public class EmailTemplateController {
 	}
 
 	@Operation(summary = "Reset to the default", description = "204.")
+	@RequiresPermission(ownerOnly = true)
 	@DeleteMapping("/{key}")
 	@ResponseStatus(HttpStatus.NO_CONTENT)
 	public void reset(@AuthenticationPrincipal AuthUser actor, @PathVariable String key) {
@@ -66,6 +71,7 @@ public class EmailTemplateController {
 
 	@Operation(summary = "Preview", description = "{subject?, html?, bookingId?} → {subject, html, text}: the draft "
 			+ "(or the saved version, else the default) with the sample data, or a booking's (receipt emails).")
+	@RequiresPermission(ownerOnly = true)
 	@PostMapping("/{key}/preview")
 	public EmailTemplateService.Rendered preview(@PathVariable String key,
 			@RequestBody(required = false) EmailTemplateService.PreviewRequest body) {
@@ -74,6 +80,7 @@ public class EmailTemplateController {
 
 	@Operation(summary = "Send me a test", description = "The preview, sent to your own email (subject starts "
 			+ "\"[Test] \"). 204.")
+	@RequiresPermission(ownerOnly = true)
 	@PostMapping("/{key}/test")
 	@ResponseStatus(HttpStatus.NO_CONTENT)
 	public void test(@AuthenticationPrincipal AuthUser actor, @PathVariable String key,
