@@ -272,7 +272,7 @@ class PerksIntegrationTests extends IntegrationTestBase {
 		return """
 				{"name":"Agafay dinner","categoryId":"%s",
 				 "peopleTypes":[{"code":"adult","enabled":true,"minAge":18,"maxAge":99}],
-				 "options":[{"name":"Shared","privacy":"shared","startTimes":["09:00"],
+				 "options":[{"name":"Shared","tier":"CLASSIC","privacy":"shared","startTimes":["09:00"],
 				             "prices":[{"peopleType":"adult","price":20}],
 				             "capacity":{"minPeople":1,"maxPeople":10,"seatsPerDay":30}}],
 				 "extras":%s,"faqs":[]}""".formatted(this.categoryId, extras);

@@ -172,9 +172,9 @@ class UnlimitedSeatsIntegrationTests extends IntegrationTestBase {
 	// ---------------------------------------------------------------- helpers
 
 	private static final String OPTIONS = """
-			[{"name":"Open bus","privacy":"shared","startTimes":["09:00"],"prices":[{"peopleType":"adult","price":20}],
+			[{"name":"Open bus","tier":"CLASSIC","privacy":"shared","startTimes":["09:00"],"prices":[{"peopleType":"adult","price":20}],
 			  "capacity":{"minPeople":1,"maxPeople":6,"seatsPerDay":null}},
-			 {"name":"Small group","privacy":"private","startTimes":["09:00"],"prices":[{"peopleType":"adult","price":50}],
+			 {"name":"Small group","tier":"CLASSIC","privacy":"private","startTimes":["09:00"],"prices":[{"peopleType":"adult","price":50}],
 			  "capacity":{"minPeople":1,"maxPeople":3,"seatsPerDay":3}}]""";
 
 	private String product(String options) {

@@ -52,7 +52,7 @@ class TimeSlotsIntegrationTests extends IntegrationTestBase {
 		return """
 				{"name":"Slots tour","categoryId":"%s",
 				 "peopleTypes":[{"code":"adult","enabled":true,"minAge":18,"maxAge":99}],
-				 "options":[{%s"name":"Morning","privacy":"shared","schedule":%s,
+				 "options":[{%s"name":"Morning","tier":"CLASSIC","privacy":"shared","schedule":%s,
 				             "people":{"mode":"travelers"},"prices":[{"peopleType":"traveler","price":20}],
 				             "capacity":{"minPeople":1,"maxPeople":10,"seatsPerDay":40}}],"faqs":[]}"""
 			.formatted(this.category, (optionId != null) ? "\"id\":\"" + optionId + "\"," : "", schedule);

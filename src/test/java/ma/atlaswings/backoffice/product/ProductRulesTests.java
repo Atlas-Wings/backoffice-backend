@@ -245,7 +245,7 @@ class ProductRulesTests {
 
 	private static Option option(String name, List<String> times, OptionPrice... prices) {
 		return new Option(null, name, null, null, times, null, null, List.of(prices), null, null, null, null,
-				"shared", null);
+				"shared", null, null, null, null, true, null, "CLASSIC");
 	}
 
 	private static ProductRequest withPayment(Payment payment) {

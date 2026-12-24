@@ -127,10 +127,10 @@ class PickupZonesIntegrationTests extends IntegrationTestBase {
 	void badZonesGiveReasonsWithTheirPath() throws Exception {
 		Client owner = loggedIn("owner@example.com");
 		HttpResponse<String> bad = owner.post("/api/products", product("""
-				[{"name":"Group tour","privacy":"shared","startTimes":["09:00"],"prices":[{"peopleType":"adult","price":20}],
+				[{"name":"Group tour","tier":"CLASSIC","privacy":"shared","startTimes":["09:00"],"prices":[{"peopleType":"adult","price":20}],
 				  "pickup":{"mode":"radius","center":{"lat":31.63,"lng":-8.0},
 				            "rings":[{"radiusKm":5},{"radiusKm":5},{"radiusKm":0},{"radiusKm":8,"price":10.555}]}},
-				 {"name":"Private","privacy":"shared","startTimes":["09:00"],"prices":[{"peopleType":"adult","price":20}],
+				 {"name":"Private","tier":"CLASSIC","privacy":"shared","startTimes":["09:00"],"prices":[{"peopleType":"adult","price":20}],
 				  "pickup":{"mode":"places","places":[{"name":"","lat":100,"lng":-8.0}]}}]"""));
 		assertError(bad, 400, "invalid_product");
 		assertThat(bad.body()).contains("options[0].pickup.rings[1].radiusKm: must be bigger than the ring before",
@@ -245,11 +245,11 @@ class PickupZonesIntegrationTests extends IntegrationTestBase {
 		Client owner = loggedIn("owner@example.com");
 		// The rules: the same as pickup radius, with the dropoff path.
 		HttpResponse<String> bad = owner.post("/api/products", product("""
-				[{"name":"Bad","privacy":"shared","startTimes":["09:00"],"prices":[{"peopleType":"adult","price":20}],
+				[{"name":"Bad","tier":"CLASSIC","privacy":"shared","startTimes":["09:00"],"prices":[{"peopleType":"adult","price":20}],
 				  "dropoff":{"mode":"radius","center":{"lat":91,"lng":-8.0},"rings":[{"radiusKm":10},{"radiusKm":5}]}},
-				 {"name":"No center","privacy":"shared","startTimes":["09:00"],"prices":[{"peopleType":"adult","price":20}],
+				 {"name":"No center","tier":"CLASSIC","privacy":"shared","startTimes":["09:00"],"prices":[{"peopleType":"adult","price":20}],
 				  "dropoff":{"mode":"radius","rings":[]}},
-				 {"name":"Odd","privacy":"shared","startTimes":["09:00"],"prices":[{"peopleType":"adult","price":20}],
+				 {"name":"Odd","tier":"CLASSIC","privacy":"shared","startTimes":["09:00"],"prices":[{"peopleType":"adult","price":20}],
 				  "dropoff":{"mode":"circle"}}]""").replace("Ourika valley", "Bad drops"));
 		assertThat(bad.statusCode()).isEqualTo(400);
 		assertThat(bad.body()).contains("options[0].dropoff.center.lat: -90 to 90",
@@ -259,7 +259,7 @@ class PickupZonesIntegrationTests extends IntegrationTestBase {
 
 		// Center 31.63, -8.0: up to 5 km free, up to 10 km 8 EUR.
 		JsonNode product = created(owner.post("/api/products", product("""
-				[{"name":"Drop tour","privacy":"shared","startTimes":["09:00"],"prices":[{"peopleType":"adult","price":20}],
+				[{"name":"Drop tour","tier":"CLASSIC","privacy":"shared","startTimes":["09:00"],"prices":[{"peopleType":"adult","price":20}],
 				  "dropoff":{"mode":"radius","center":{"lat":31.63,"lng":-8.0,"label":"Jemaa el-Fna"},
 				             "rings":[{"radiusKm":5,"price":0},{"radiusKm":10,"price":8}]}}]""").replace("Ourika valley",
 				"Drop tour")));
@@ -332,15 +332,15 @@ class PickupZonesIntegrationTests extends IntegrationTestBase {
 	// ---------------------------------------------------------------- helpers
 
 	private static final String OPTIONS = """
-			[{"name":"Group tour","privacy":"shared","startTimes":["09:00"],"prices":[{"peopleType":"adult","price":20}],
+			[{"name":"Group tour","tier":"CLASSIC","privacy":"shared","startTimes":["09:00"],"prices":[{"peopleType":"adult","price":20}],
 			  "pickup":{"mode":"places","note":" We wait at the gate ",
 			            "places":[{"name":"Medina","lat":31.6258,"lng":-7.9892},
 			                      {"name":"Airport","lat":31.6069,"lng":-8.0363,"price":50}],
 			            "rings":[{"radiusKm":5}]}},
-			 {"name":"Private tour","privacy":"shared","startTimes":["09:00"],"prices":[{"peopleType":"adult","price":20}],
+			 {"name":"Private tour","tier":"CLASSIC","privacy":"shared","startTimes":["09:00"],"prices":[{"peopleType":"adult","price":20}],
 			  "pickup":{"mode":"radius","center":{"lat":31.63,"lng":-8.0,"label":"Hotel X"},
 			            "rings":[{"radiusKm":5,"price":null},{"radiusKm":8,"price":100}]}},
-			 {"name":"Self drive","privacy":"shared","startTimes":["09:00"],"prices":[{"peopleType":"adult","price":20}],
+			 {"name":"Self drive","tier":"CLASSIC","privacy":"shared","startTimes":["09:00"],"prices":[{"peopleType":"adult","price":20}],
 			  "pickup":{"mode":"none","places":[{"name":"X","lat":1,"lng":1}],"center":{"lat":1,"lng":1}}}]""";
 
 	private String product(String options) {

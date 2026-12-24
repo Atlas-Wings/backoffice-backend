@@ -293,7 +293,7 @@ class PromoCodesIntegrationTests extends IntegrationTestBase {
 		return """
 				{"name":"%s","categoryId":"%s",
 				 "peopleTypes":[{"code":"adult","enabled":true,"minAge":18,"maxAge":99}],
-				 "options":[{"name":"Morning","privacy":"shared","startTimes":["09:00"],
+				 "options":[{"name":"Morning","tier":"CLASSIC","privacy":"shared","startTimes":["09:00"],
 				             "people":{"mode":"travelers"},"prices":[{"peopleType":"traveler","price":20}],
 				             "capacity":{"minPeople":1,"maxPeople":10,"seatsPerDay":20}}],"faqs":[]}"""
 			.formatted(name, this.category);

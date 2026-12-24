@@ -218,7 +218,7 @@ class ProductsIntegrationTests extends IntegrationTestBase {
 		// An edit: one option left, free cancellation and pickup off, payment and active left out.
 		ObjectNodeEdit edit = new ObjectNodeEdit(product);
 		edit.set("options", """
-				[{"id":"%s","name":"Group tour","privacy":"shared","startTimes":["08:00"],
+				[{"id":"%s","name":"Group tour","tier":"CLASSIC","privacy":"shared","startTimes":["08:00"],
 				  "prices":[{"peopleType":"adult","price":18.5},{"peopleType":"child","price":0}]}]"""
 			.formatted(group.get("id").asString()));
 		edit.set("freeCancellationHours", "null");
@@ -260,9 +260,9 @@ class ProductsIntegrationTests extends IntegrationTestBase {
 				 "peopleTypes":[{"code":"adult","enabled":true,"minAge":12,"maxAge":99,"minCount":2,"maxCount":1},
 				                {"code":"child","enabled":true,"minAge":2,"maxAge":12},
 				                {"code":"senior","enabled":true}],
-				 "options":[{"name":"Group","durationMinutes":2,"privacy":"shared","startTimes":["8:00","14:00","14:00"],
+				 "options":[{"name":"Group","durationMinutes":2,"tier":"CLASSIC","privacy":"shared","startTimes":["8:00","14:00","14:00"],
 				             "prices":[{"peopleType":"adult","price":20,"oldPrice":20},{"peopleType":"infant","price":5}]},
-				            {"name":"group","privacy":"shared","startTimes":[]}],
+				            {"name":"group","tier":"CLASSIC","privacy":"shared","startTimes":[]}],
 				 "freeCancellationHours":12,
 				 "capacity":{"minPeople":4,"maxPeople":2,"seatsPerDay":3},
 				 "payment":{"depositType":"percent","depositValue":0},
@@ -633,7 +633,7 @@ class ProductsIntegrationTests extends IntegrationTestBase {
 		return """
 				{"name":"%s","categoryId":"%s",
 				 "peopleTypes":[{"code":"adult","enabled":true,"minAge":18,"maxAge":99}],
-				 "options":[{"name":"Group tour","privacy":"shared","startTimes":["09:00"],"prices":[{"peopleType":"adult","price":%d}]}],
+				 "options":[{"name":"Group tour","tier":"CLASSIC","privacy":"shared","startTimes":["09:00"],"prices":[{"peopleType":"adult","price":%d}]}],
 				 "capacity":{"minPeople":1,"maxPeople":8,"seatsPerDay":30}}""".formatted(name, categoryId, adultPrice);
 	}
 
@@ -649,10 +649,10 @@ class ProductsIntegrationTests extends IntegrationTestBase {
 				 "peopleTypes":[{"code":"adult","enabled":true,"minAge":18,"maxAge":99,"minCount":1,"maxCount":10},
 				                {"code":"child","enabled":true,"minAge":10,"maxAge":17,"maxCount":9}],
 				 "options":[
-				   {"name":"Group tour","description":"Shared minivan","durationMinutes":480,"privacy":"shared","startTimes":["09:30","08:00"],
+				   {"name":"Group tour","description":"Shared minivan","durationMinutes":480,"tier":"CLASSIC","privacy":"shared","startTimes":["09:30","08:00"],
 				    "notIncluded":["Private vehicle"],
 				    "prices":[{"peopleType":"child","price":10},{"peopleType":"adult","price":20,"oldPrice":24}]},
-				   {"name":"Private tour","durationMinutes":600,"privacy":"shared","startTimes":["08:00"],"included":["Private vehicle"],
+				   {"name":"Private tour","durationMinutes":600,"tier":"CLASSIC","privacy":"shared","startTimes":["08:00"],"included":["Private vehicle"],
 				    "prices":[{"peopleType":"adult","price":60},{"peopleType":"child","price":30}]}],
 				 "freeCancellationHours":24,
 				 "pickup":{"available":true,"note":"We pick you up at your hotel"},

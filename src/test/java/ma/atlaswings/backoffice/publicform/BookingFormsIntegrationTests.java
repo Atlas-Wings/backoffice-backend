@@ -139,7 +139,7 @@ class BookingFormsIntegrationTests extends IntegrationTestBase {
 		String productId = created(owner.post("/api/products", """
 				{"name":"Ourika valley","categoryId":"%s",
 				 "peopleTypes":[{"code":"adult","enabled":true,"minAge":18,"maxAge":99}],
-				 "options":[{"name":"Group","privacy":"shared","startTimes":["09:00"],"prices":[{"peopleType":"adult","price":20}]}],
+				 "options":[{"name":"Group","tier":"CLASSIC","privacy":"shared","startTimes":["09:00"],"prices":[{"peopleType":"adult","price":20}]}],
 				 "capacity":{"minPeople":1,"maxPeople":8,"seatsPerDay":30}}""".formatted(tours)))
 			.get("id").asString();
 

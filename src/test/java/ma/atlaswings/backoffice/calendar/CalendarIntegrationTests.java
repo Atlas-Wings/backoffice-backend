@@ -318,8 +318,8 @@ class CalendarIntegrationTests extends IntegrationTestBase {
 		JsonNode desert = created(client.post("/api/products", """
 				{"name":"Desert trip","categoryId":"%s",
 				 "peopleTypes":[{"code":"adult","enabled":true,"minAge":18,"maxAge":99}],
-				 "options":[{"name":"Standard","privacy":"shared","startTimes":["08:00"],"prices":[{"peopleType":"adult","price":20}]},
-				            {"name":"Sunset camel ride","privacy":"shared","startTimes":["08:00","17:00"],"prices":[{"peopleType":"adult","price":30}]}],
+				 "options":[{"name":"Standard","tier":"CLASSIC","privacy":"shared","startTimes":["08:00"],"prices":[{"peopleType":"adult","price":20}]},
+				            {"name":"Sunset camel ride","tier":"CLASSIC","privacy":"shared","startTimes":["08:00","17:00"],"prices":[{"peopleType":"adult","price":30}]}],
 				 "capacity":{"minPeople":1,"maxPeople":10,"seatsPerDay":10}}""".formatted(this.dayTrips)));
 		String id = desert.get("id").asString();
 		Product standard = new Product(id, desert.get("options").get(0).get("id").asString());
@@ -379,7 +379,7 @@ class CalendarIntegrationTests extends IntegrationTestBase {
 		JsonNode product = created(client.post("/api/products", """
 				{"name":"%s","categoryId":"%s",
 				 "peopleTypes":[{"code":"adult","enabled":true,"minAge":18,"maxAge":99}],
-				 "options":[{"name":"Standard","privacy":"shared","startTimes":["08:00","09:30"],"prices":[{"peopleType":"adult","price":20}]}],
+				 "options":[{"name":"Standard","tier":"CLASSIC","privacy":"shared","startTimes":["08:00","09:30"],"prices":[{"peopleType":"adult","price":20}]}],
 				 "capacity":{"minPeople":1,"maxPeople":10,"seatsPerDay":%d}}""".formatted(name, categoryId, seats)));
 		return new Product(product.get("id").asString(), product.get("options").get(0).get("id").asString());
 	}

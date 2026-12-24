@@ -37,7 +37,7 @@ class SchedulePeopleInfoIntegrationTests extends IntegrationTestBase {
 
 	/** Weekdays only, 08:00-09:00 and 15:00-16:00 every 30 min; travelers at 30. */
 	private static final String WEEKDAY_TRAVELERS = """
-			{"name":"Weekday tour","privacy":"shared",
+			{"name":"Weekday tour","tier":"CLASSIC","privacy":"shared",
 			 "schedule":{"weekdays":["fri","mon","tue","wed","thu","mon"],"mode":"repeating",
 			             "windows":[{"from":"15:00","to":"16:00"},{"from":"08:00","to":"09:00"}],"everyMinutes":30},
 			 "people":{"mode":"travelers"},"prices":[{"peopleType":"traveler","price":30,"oldPrice":40}],
@@ -45,7 +45,7 @@ class SchedulePeopleInfoIntegrationTests extends IntegrationTestBase {
 
 	/** Every day at 10:00; adult, senior, child. */
 	private static final String BY_TYPE = """
-			{"name":"Family tour","privacy":"both",
+			{"name":"Family tour","tier":"CLASSIC","privacy":"both",
 			 "schedule":{"weekdays":["mon","tue","wed","thu","fri","sat","sun"],"mode":"fixed","times":["10:00"]},
 			 "people":{"mode":"byType","types":[{"code":"child"},{"code":"adult","minAge":18,"maxAge":64},
 			           {"code":"senior","minAge":65,"maxAge":99}]},
@@ -136,12 +136,12 @@ class SchedulePeopleInfoIntegrationTests extends IntegrationTestBase {
 	void badSchedulesGiveReasons() throws Exception {
 		Client owner = loggedIn("owner@example.com");
 		HttpResponse<String> bad = owner.post("/api/products", product("""
-				{"name":"A","privacy":"shared","schedule":{"weekdays":["mon","funday"],"mode":"repeating",
+				{"name":"A","tier":"CLASSIC","privacy":"shared","schedule":{"weekdays":["mon","funday"],"mode":"repeating",
 				 "windows":[{"from":"08:00","to":"10:00"},{"from":"09:30","to":"11:00"},{"from":"12:00","to":"11:00"}],
 				 "everyMinutes":20},"prices":[{"peopleType":"adult","price":5}]},
-				{"name":"B","privacy":"shared","schedule":{"weekdays":[],"mode":"fixed","times":[]},
+				{"name":"B","tier":"CLASSIC","privacy":"shared","schedule":{"weekdays":[],"mode":"fixed","times":[]},
 				 "prices":[{"peopleType":"adult","price":5}]},
-				{"name":"D","privacy":"shared","schedule":{"weekdays":["sun"],"mode":"sometimes"},
+				{"name":"D","tier":"CLASSIC","privacy":"shared","schedule":{"weekdays":["sun"],"mode":"sometimes"},
 				 "prices":[{"peopleType":"adult","price":5}]}""", null));
 		assertError(bad, 400, "invalid_product");
 		assertThat(bad.body()).contains("options[0].schedule.weekdays: each one of mon, tue, wed, thu, fri, sat, sun",
@@ -185,12 +185,12 @@ class SchedulePeopleInfoIntegrationTests extends IntegrationTestBase {
 			.body()).get("reasons").get("tickets").asString()).isEqualTo("invalid");
 
 		HttpResponse<String> bad = owner.post("/api/products", product("""
-				{"name":"A","privacy":"shared","startTimes":["09:00"],
+				{"name":"A","tier":"CLASSIC","privacy":"shared","startTimes":["09:00"],
 				 "people":{"mode":"byType","types":[{"code":"senior","minAge":60},{"code":"youth","minAge":13,"maxAge":70},
 				           {"code":"pet"},{"code":"senior"}]},"prices":[{"peopleType":"youth","price":5}]},
-				{"name":"B","privacy":"shared","startTimes":["09:00"],"people":{"mode":"travelers"},
+				{"name":"B","tier":"CLASSIC","privacy":"shared","startTimes":["09:00"],"people":{"mode":"travelers"},
 				 "prices":[{"peopleType":"adult","price":5}]},
-				{"name":"C","privacy":"shared","startTimes":["09:00"],"people":{"mode":"groups"},
+				{"name":"C","tier":"CLASSIC","privacy":"shared","startTimes":["09:00"],"people":{"mode":"groups"},
 				 "prices":[{"peopleType":"traveler","price":5}]}""", null));
 		assertError(bad, 400, "invalid_product");
 		assertThat(bad.body()).contains("options[0].people.types[2].code: one of adult, senior, youth, child, infant",

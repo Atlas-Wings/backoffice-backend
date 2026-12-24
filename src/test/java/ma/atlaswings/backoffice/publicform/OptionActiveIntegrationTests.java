@@ -123,10 +123,10 @@ class OptionActiveIntegrationTests extends IntegrationTestBase {
 		return """
 				{"name":"Two times","categoryId":"%s",
 				 "peopleTypes":[{"code":"adult","enabled":true,"minAge":18,"maxAge":99}],
-				 "options":[{"name":"Morning","privacy":"shared","startTimes":["09:00"],"active":%s,
+				 "options":[{"name":"Morning","tier":"CLASSIC","privacy":"shared","startTimes":["09:00"],"active":%s,
 				             "people":{"mode":"travelers"},"prices":[{"peopleType":"traveler","price":20}],
 				             "capacity":{"minPeople":1,"maxPeople":10,"seatsPerDay":20}},
-				            {"name":"Evening","privacy":"shared","startTimes":["18:00"],"active":%s,
+				            {"name":"Evening","tier":"CLASSIC","privacy":"shared","startTimes":["18:00"],"active":%s,
 				             "people":{"mode":"travelers"},"prices":[{"peopleType":"traveler","price":30}],
 				             "capacity":{"minPeople":1,"maxPeople":10,"seatsPerDay":20}}],"faqs":[]}"""
 			.formatted(this.category, morningOn, eveningOn);

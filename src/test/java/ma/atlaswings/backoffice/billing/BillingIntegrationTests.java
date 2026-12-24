@@ -52,7 +52,7 @@ class BillingIntegrationTests extends IntegrationTestBase {
 		JsonNode product = created(loggedIn("owner@example.com").post("/api/products", """
 				{"name":"Billing tour","categoryId":"%s",
 				 "peopleTypes":[{"code":"adult","enabled":true,"minAge":18,"maxAge":99}],
-				 "options":[{"name":"Morning","privacy":"shared","startTimes":["09:00"],
+				 "options":[{"name":"Morning","tier":"CLASSIC","privacy":"shared","startTimes":["09:00"],
 				             "people":{"mode":"travelers"},"prices":[{"peopleType":"traveler","price":20}],
 				             "capacity":{"minPeople":1,"maxPeople":10,"seatsPerDay":40}}],"faqs":[]}"""
 			.formatted(this.category)));

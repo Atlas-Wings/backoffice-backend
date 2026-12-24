@@ -73,9 +73,9 @@ class PerksVehiclesOpenHoursIntegrationTests extends IntegrationTestBase {
 	void eachOptionOffersOnlyItsPerks() throws Exception {
 		Client owner = loggedIn("owner@example.com");
 		JsonNode product = created(owner.post("/api/products", product("""
-				[{"name":"Group","privacy":"shared","startTimes":["09:00"],"people":{"mode":"travelers"},"prices":[{"peopleType":"traveler","price":20}],
+				[{"name":"Group","tier":"CLASSIC","privacy":"shared","startTimes":["09:00"],"people":{"mode":"travelers"},"prices":[{"peopleType":"traveler","price":20}],
 				  "capacity":{"minPeople":1,"maxPeople":10,"seatsPerDay":null}},
-				 {"name":"Private","privacy":"private","startTimes":["09:00"],"people":{"mode":"travelers"},"prices":[{"peopleType":"traveler","price":50}],
+				 {"name":"Private","tier":"CLASSIC","privacy":"private","startTimes":["09:00"],"people":{"mode":"travelers"},"prices":[{"peopleType":"traveler","price":50}],
 				  "capacity":{"minPeople":1,"maxPeople":10,"seatsPerDay":null}}]""", PERKS)));
 		String id = product.get("id").asString();
 		String lunch = product.get("extras").get(0).get("id").asString();
@@ -86,9 +86,9 @@ class PerksVehiclesOpenHoursIntegrationTests extends IntegrationTestBase {
 
 		// Group: lunch only (an unknown id is dropped); Private: none.
 		String options = """
-				[{"id":"%s","name":"Group","privacy":"shared","startTimes":["09:00"],"people":{"mode":"travelers"},"prices":[{"peopleType":"traveler","price":20}],
+				[{"id":"%s","name":"Group","tier":"CLASSIC","privacy":"shared","startTimes":["09:00"],"people":{"mode":"travelers"},"prices":[{"peopleType":"traveler","price":20}],
 				  "capacity":{"minPeople":1,"maxPeople":10,"seatsPerDay":null},"perkIds":["%s","%s"]},
-				 {"id":"%s","name":"Private","privacy":"private","startTimes":["09:00"],"people":{"mode":"travelers"},"prices":[{"peopleType":"traveler","price":50}],
+				 {"id":"%s","name":"Private","tier":"CLASSIC","privacy":"private","startTimes":["09:00"],"people":{"mode":"travelers"},"prices":[{"peopleType":"traveler","price":50}],
 				  "capacity":{"minPeople":1,"maxPeople":10,"seatsPerDay":null},"perkIds":[]}]"""
 			.formatted(product.get("options").get(0).get("id").asString(), lunch, UUID.randomUUID(),
 					product.get("options").get(1).get("id").asString());
@@ -249,7 +249,7 @@ class PerksVehiclesOpenHoursIntegrationTests extends IntegrationTestBase {
 
 		// Other modes still need a time.
 		JsonNode fixed = created(owner.post("/api/products", product("""
-				[{"name":"Fixed","privacy":"shared","startTimes":["09:00"],"prices":[{"peopleType":"traveler","price":20}],
+				[{"name":"Fixed","tier":"CLASSIC","privacy":"shared","startTimes":["09:00"],"prices":[{"peopleType":"traveler","price":20}],
 				  "people":{"mode":"travelers"},"capacity":{"minPeople":1,"maxPeople":10}}]""", "[]")
 			.replace("Agafay", "Fixed tour")));
 		assertThat(owner.post("/api/bookings/quote", manual(fixed.get("id").asString(),
@@ -363,7 +363,7 @@ class PerksVehiclesOpenHoursIntegrationTests extends IntegrationTestBase {
 	/** One travelers option with these ranges, max people, and a single price 999 (ignored with ranges). */
 	private String rangeOption(String ranges, int maxPeople) {
 		return """
-				[{"name":"Group","privacy":"shared","startTimes":["09:00"],
+				[{"name":"Group","tier":"CLASSIC","privacy":"shared","startTimes":["09:00"],
 				  "people":{"mode":"travelers","priceRanges":%s},"prices":[{"peopleType":"traveler","price":999}],
 				  "capacity":{"minPeople":1,"maxPeople":%d}}]""".formatted(ranges, maxPeople);
 	}
@@ -387,9 +387,9 @@ class PerksVehiclesOpenHoursIntegrationTests extends IntegrationTestBase {
 				 {"type":"experience","item":"quad","pricing":"perGroup","price":40},
 				 {"type":"experience","item":"buggy","pricing":"perGroup","price":60}]""";
 		String twoOptions = """
-				[{"name":"Morning","privacy":"shared","startTimes":["09:00"],"people":{"mode":"travelers"},
+				[{"name":"Morning","tier":"CLASSIC","privacy":"shared","startTimes":["09:00"],"people":{"mode":"travelers"},
 				  "prices":[{"peopleType":"traveler","price":20}],"capacity":{"minPeople":1,"maxPeople":10}},
-				 {"name":"Evening","privacy":"shared","startTimes":["18:00"],"people":{"mode":"travelers"},
+				 {"name":"Evening","tier":"CLASSIC","privacy":"shared","startTimes":["18:00"],"people":{"mode":"travelers"},
 				  "prices":[{"peopleType":"traveler","price":20}],"capacity":{"minPeople":1,"maxPeople":10}}]""";
 		JsonNode created = created(owner.post("/api/products", product(twoOptions, three)));
 		String id = created.get("id").asString();
@@ -568,13 +568,13 @@ class PerksVehiclesOpenHoursIntegrationTests extends IntegrationTestBase {
 
 	private String vehicleOption(String rows) {
 		return """
-				[{"name":"Transfer","privacy":"private","startTimes":["09:00"],
+				[{"name":"Transfer","tier":"CLASSIC","privacy":"private","startTimes":["09:00"],
 				  "people":{"mode":"byVehicle","vehicles":%s},"capacity":{"minPeople":1,"maxPeople":20}}]""".formatted(rows);
 	}
 
 	private String openOption(String windows) {
 		return """
-				[{"name":"Garden","privacy":"shared","people":{"mode":"travelers"},"prices":[{"peopleType":"traveler","price":15}],
+				[{"name":"Garden","tier":"CLASSIC","privacy":"shared","people":{"mode":"travelers"},"prices":[{"peopleType":"traveler","price":15}],
 				  "schedule":{"weekdays":["mon","tue","wed","thu","fri","sat","sun"],"mode":"open","windows":%s},
 				  "capacity":{"minPeople":1,"maxPeople":10}}]""".formatted(windows);
 	}

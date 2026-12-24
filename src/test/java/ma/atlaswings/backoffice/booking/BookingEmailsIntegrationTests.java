@@ -71,7 +71,7 @@ class BookingEmailsIntegrationTests extends IntegrationTestBase {
 				{"name":"Agafay sunset","categoryId":"%s","freeCancellationHours":24,
 				 "peopleTypes":[{"code":"adult","enabled":true,"minAge":18,"maxAge":99}],
 				 "extras":[{"type":"experience","item":"quad","name":"Quad bike","pricing":"perGroup","price":40}],
-				 "options":[{"name":"Sunset with dinner","privacy":"shared","startTimes":["16:00"],
+				 "options":[{"name":"Sunset with dinner","tier":"CLASSIC","privacy":"shared","startTimes":["16:00"],
 				             "people":{"mode":"travelers"},"prices":[{"peopleType":"traveler","price":45}],
 				             "capacity":{"minPeople":1,"maxPeople":10,"seatsPerDay":20}}],"faqs":[]}""".formatted(category));
 		assertThat(product.statusCode()).as(product.body()).isEqualTo(201);

@@ -84,7 +84,7 @@ class PublicFormIntegrationTests extends IntegrationTestBase {
 		assertThat(product.get("currency").asString()).isEqualTo("EUR");
 		assertThat(product.get("priceFrom").decimalValue()).isEqualByComparingTo("20");
 		assertThat(product.get("options")).hasSize(2);
-		assertThat(product.get("options").get(0).get("tier").isNull()).isTrue();
+		assertThat(product.get("options").get(0).get("tier").asString()).isEqualTo("CLASSIC");
 		assertThat(product.get("options").get(0).get("startTimes").toString()).isEqualTo("[\"08:00\",\"09:30\"]");
 		assertThat(product.get("options").get(0).get("prices").get(0).get("price").decimalValue())
 			.isEqualByComparingTo("20");
@@ -494,9 +494,9 @@ class PublicFormIntegrationTests extends IntegrationTestBase {
 				 "peopleTypes":[{"code":"adult","enabled":true,"minAge":18,"maxAge":99,"minCount":1,"maxCount":16},
 				                {"code":"child","enabled":true,"minAge":10,"maxAge":17}],
 				 "options":[
-				   {"name":"Group tour","privacy":"shared","startTimes":["08:00","09:30"],
+				   {"name":"Group tour","tier":"CLASSIC","privacy":"shared","startTimes":["08:00","09:30"],
 				    "prices":[{"peopleType":"adult","price":20},{"peopleType":"child","price":10}]},
-				   {"name":"Private tour","privacy":"shared","startTimes":["08:00"],
+				   {"name":"Private tour","tier":"CLASSIC","privacy":"shared","startTimes":["08:00"],
 				    "prices":[{"peopleType":"adult","price":60},{"peopleType":"child","price":30}]}],
 				 "pickup":{"available":true},
 				 "capacity":{"minPeople":1,"maxPeople":%d,"seatsPerDay":%d},

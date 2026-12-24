@@ -276,7 +276,7 @@ class PrivacyAccessibilityItineraryIntegrationTests extends IntegrationTestBase 
 		return """
 				{"name":"Group tour",%s"startTimes":["09:00"],"prices":[{"peopleType":"adult","price":20}],
 				 "capacity":{"minPeople":1,"maxPeople":8,"seatsPerDay":20}%s}""".formatted(
-				(privacy != null) ? "\"privacy\":" + privacy + "," : "",
+				(privacy != null) ? "\"tier\":\"CLASSIC\",\"privacy\":" + privacy + "," : "",
 				(stops != null) ? ",\"itinerary\":{\"stops\":" + stops + "}" : "");
 	}
 

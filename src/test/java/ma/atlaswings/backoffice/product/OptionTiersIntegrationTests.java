@@ -14,7 +14,7 @@ import org.junit.jupiter.api.Test;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
-/** Design t6e: a tier per product option. */
+/** Design t6e: a tier per product option; required on every save (owner, 2026-12-24). */
 class OptionTiersIntegrationTests extends IntegrationTestBase {
 
 	private static final JsonMapper JSON = JsonMapper.builder().build();
@@ -56,28 +56,32 @@ class OptionTiersIntegrationTests extends IntegrationTestBase {
 	@Test
 	void eachOptionHasAnOptionalTier() throws Exception {
 		Client owner = loggedIn("owner@example.com");
+		// Every option needs one: left out, null or "" is refused.
+		HttpResponse<String> none = owner.post("/api/products", product(option(null, "A", "\"PREMIUM\""),
+				option(null, "C", null), option(null, "D", "\"\""), option(null, "E", "null")));
+		assertThat(none.statusCode()).isEqualTo(400);
+		assertThat(none.body()).contains("options[1].tier: choose a tier", "options[2].tier: choose a tier",
+				"options[3].tier: choose a tier").doesNotContain("options[0].tier");
 		HttpResponse<String> made = owner.post("/api/products", product(option(null, "A", "\"PREMIUM\""),
-				option(null, "B", "\"PREMIUM\""), option(null, "C", null), option(null, "D", "\"\"")));
+				option(null, "B", "\"PREMIUM\"")));
 		assertThat(made.statusCode()).as(made.body()).isEqualTo(201);
 		JsonNode p = JSON.readTree(made.body());
 		String id = p.get("id").asString();
 		JsonNode o = p.get("options");
-		// Two options may share a tier; left out or "" = none.
+		// Two options may share a tier.
 		assertThat(o.get(0).get("tier").asString()).isEqualTo("PREMIUM");
 		assertThat(o.get(1).get("tier").asString()).isEqualTo("PREMIUM");
-		assertThat(o.get(2).get("tier").isNull()).isTrue();
-		assertThat(o.get(3).get("tier").isNull()).isTrue();
 		assertThat(JSON.readTree(owner.get("/api/products/" + id).body()).get("options").get(0).get("tier").asString())
 			.isEqualTo("PREMIUM");
 
 		// Changed: saved and in the action log like the other option fields.
 		HttpResponse<String> edited = owner.put("/api/products/" + id, product(
 				option(o.get(0).get("id").asString(), "A", "\"MOST_POPULAR\""),
-				option(o.get(1).get("id").asString(), "B", null)));
+				option(o.get(1).get("id").asString(), "B", "\"STARTER\"")));
 		assertThat(edited.statusCode()).as(edited.body()).isEqualTo(200);
 		JsonNode e = JSON.readTree(edited.body()).get("options");
 		assertThat(e.get(0).get("tier").asString()).isEqualTo("MOST_POPULAR");
-		assertThat(e.get(1).get("tier").isNull()).isTrue();
+		assertThat(e.get(1).get("tier").asString()).isEqualTo("STARTER");
 		assertThat(this.jdbc.queryForObject("""
 				SELECT count(*) FROM audit_log WHERE action = 'PRODUCT_UPDATED' AND target_id = ?
 				  AND old_value -> 'options' -> 0 ->> 'tier' = 'PREMIUM'
@@ -87,7 +91,14 @@ class OptionTiersIntegrationTests extends IntegrationTestBase {
 		HttpResponse<String> bad = owner.post("/api/products", product(option(null, "A", "\"GOLD\"")));
 		assertThat(bad.statusCode()).isEqualTo(400);
 		assertThat(bad.body()).contains(
-				"options[0].tier: null or one of STARTER, CLASSIC, MOST_POPULAR, PREMIUM, ULTIMATE");
+				"options[0].tier: one of STARTER, CLASSIC, MOST_POPULAR, PREMIUM, ULTIMATE");
+		// An option stored before the rule keeps null (no data change) and the public form sends null.
+		this.jdbc.update("UPDATE products SET options = jsonb_set(options, '{1,tier}', 'null') WHERE id = ?::uuid", id);
+		assertThat(JSON.readTree(owner.get("/api/products/" + id).body()).get("options").get(1).get("tier").isNull())
+			.isTrue();
+		// Saving it again then needs a tier.
+		assertThat(owner.put("/api/products/" + id, product(option(o.get(0).get("id").asString(), "A", "\"PREMIUM\""),
+				option(o.get(1).get("id").asString(), "B", null))).body()).contains("options[1].tier: choose a tier");
 		// The database refuses one too.
 		assertThatThrownBy(() -> this.jdbc.update("""
 				UPDATE products SET options = jsonb_set(options, '{0,tier}', '"GOLD"') WHERE id = ?::uuid""", id))

@@ -562,9 +562,9 @@ class BookingsIntegrationTests extends IntegrationTestBase {
 				 "peopleTypes":[{"code":"adult","enabled":true,"minAge":18,"maxAge":99,"minCount":1,"maxCount":16},
 				                {"code":"child","enabled":true,"minAge":10,"maxAge":17}],
 				 "options":[
-				   {"name":"Group tour","privacy":"shared","startTimes":["08:00","09:30"],
+				   {"name":"Group tour","tier":"CLASSIC","privacy":"shared","startTimes":["08:00","09:30"],
 				    "prices":[{"peopleType":"adult","price":20},{"peopleType":"child","price":10}]},
-				   {"name":"Private tour","privacy":"shared","startTimes":["08:00"],
+				   {"name":"Private tour","tier":"CLASSIC","privacy":"shared","startTimes":["08:00"],
 				    "prices":[{"peopleType":"adult","price":60},{"peopleType":"child","price":30}]}],
 				 "pickup":{"available":true},
 				 "capacity":{"minPeople":1,"maxPeople":16,"seatsPerDay":30},

@@ -69,7 +69,7 @@ class OnlinePaymentIntegrationTests extends IntegrationTestBase {
 		JsonNode product = created(loggedIn("owner@example.com").post("/api/products", """
 				{"name":"Paid tour","categoryId":"%s",
 				 "peopleTypes":[{"code":"adult","enabled":true,"minAge":18,"maxAge":99}],
-				 "options":[{"name":"Group","privacy":"shared","startTimes":["09:00"],
+				 "options":[{"name":"Group","tier":"CLASSIC","privacy":"shared","startTimes":["09:00"],
 				             "prices":[{"peopleType":"adult","price":20}],
 				             "capacity":{"minPeople":1,"maxPeople":10,"seatsPerDay":4}}],"faqs":[]}""".formatted(category)));
 		this.productId = product.get("id").asString();
