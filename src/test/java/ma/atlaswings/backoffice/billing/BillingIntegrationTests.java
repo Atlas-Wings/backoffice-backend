@@ -163,6 +163,71 @@ class BillingIntegrationTests extends IntegrationTestBase {
 	}
 
 	@Test
+	void aDocumentShowsItsStoredSnapshotAsDetails() throws Exception {
+		Client owner = loggedIn("owner@example.com");
+		String id = book(owner, 2, "Emma Laurent");
+		String docId = ok(owner.get("/api/bookings/" + id)).get("billing").get("receipt").get("id").asString();
+		// Changed after issue: the details keep the snapshot; only booking.status is live.
+		this.jdbc.update("UPDATE bookings SET customer_name = 'Someone Else', status = 'CANCELLED' WHERE id = ?::uuid", id);
+		JsonNode d = ok(owner.get("/api/billing/documents/" + docId));
+		assertThat(d.get("type").asString()).isEqualTo("RECEIPT");
+		assertThat(d.get("number").asString()).isEqualTo("R-" + year() + "-0001");
+		assertThat(d.get("issuedBy").get("name").isNull()).isFalse();
+		assertThat(d.get("booking").get("id").asString()).isEqualTo(id);
+		assertThat(d.get("booking").get("status").asString()).isEqualTo("CANCELLED");
+		assertThat(d.get("customer").get("name").asString()).isEqualTo("Emma Laurent");
+		assertThat(d.get("customer").get("address").isNull()).isTrue();
+		assertThat(d.get("issuer").isNull()).isTrue();
+		assertThat(d.get("trip").get("product").asString()).isEqualTo("Billing tour");
+		assertThat(d.get("trip").get("date").asString()).isEqualTo(this.day.toString());
+		assertThat(d.get("trip").get("people").get(0).get("count").asInt()).isEqualTo(2);
+		JsonNode line = d.get("lines").get(0);
+		assertThat(line.get("label").asString()).isEqualTo("Traveler");
+		assertThat(line.get("quantity").asInt()).isEqualTo(2);
+		assertThat(line.get("unitPrice").decimalValue()).isEqualByComparingTo("20");
+		assertThat(line.get("total").decimalValue()).isEqualByComparingTo("40");
+		assertThat(d.get("subtotal").decimalValue()).isEqualByComparingTo("40");
+		assertThat(d.get("discount").isNull()).isTrue();
+		assertThat(d.get("currency").asString()).isEqualTo("EUR");
+		assertThat(d.get("taxRate").decimalValue()).isEqualByComparingTo("10");
+		assertThat(d.get("tax").decimalValue()).isEqualByComparingTo("3.64");
+		assertThat(d.get("total").decimalValue()).isEqualByComparingTo("40");
+		assertThat(d.get("paid").decimalValue()).isEqualByComparingTo("0");
+		assertThat(d.get("due").decimalValue()).isEqualByComparingTo("40");
+		assertThat(d.get("payments").size()).isZero();
+		assertThat(owner.get("/api/billing/documents/" + UUID.randomUUID()).body()).contains("document_not_found");
+
+		// A snapshot with a promo, a "× N" detail and its own fields (as a future draft may store them); its booking is gone.
+		UUID other = UUID.randomUUID();
+		this.jdbc.update("""
+				INSERT INTO billing_documents (id, type, number, year, seq, booking_id, issued_at, issued_by, snapshot)
+				VALUES (?, 'INVOICE', 'F-2000-0001', 2000, 1, ?, now(), NULL, ?::jsonb)""", other, UUID.randomUUID(), """
+				{"source":"booking","booking":{"reference":"AW-OLD"},"brand":null,
+				 "customer":{"name":"Old","email":null,"phone":null,"address":"1 rue X","country":"FR"},
+				 "issuer":{"name":"Atlas Wings SARL AU"},"taxRate":20,
+				 "trip":{"product":"Transfer","option":null,"date":"2000-01-02","time":null,"people":[]},
+				 "lines":[{"label":"Water","detail":"× 3","amount":9},{"label":"Promo SPRING","detail":null,"amount":-4}],
+				 "total":5,"paid":5,"leftToPay":0,"currency":"MAD",
+				 "payments":[{"at":"2000-01-01T10:00:00Z","method":"CASH","amount":5}]}""");
+		JsonNode o = ok(owner.get("/api/billing/documents/" + other));
+		assertThat(o.get("booking").get("status").isNull()).isTrue();
+		assertThat(o.get("issuedBy").isNull()).isTrue();
+		assertThat(o.get("issuer").get("name").asString()).isEqualTo("Atlas Wings SARL AU");
+		assertThat(o.get("customer").get("country").asString()).isEqualTo("FR");
+		assertThat(o.get("lines").size()).isEqualTo(1);
+		assertThat(o.get("lines").get(0).get("quantity").asInt()).isEqualTo(3);
+		assertThat(o.get("lines").get(0).get("detail").isNull()).isTrue();
+		assertThat(o.get("lines").get(0).get("unitPrice").decimalValue()).isEqualByComparingTo("3");
+		assertThat(o.get("subtotal").decimalValue()).isEqualByComparingTo("9");
+		assertThat(o.get("discount").get("code").asString()).isEqualTo("SPRING");
+		assertThat(o.get("discount").get("amount").decimalValue()).isEqualByComparingTo("4");
+		assertThat(o.get("taxRate").decimalValue()).isEqualByComparingTo("20");
+		assertThat(o.get("tax").decimalValue()).isEqualByComparingTo("0.83");
+		assertThat(o.get("currency").asString()).isEqualTo("MAD");
+		assertThat(o.get("payments").get(0).get("method").asString()).isEqualTo("CASH");
+	}
+
+	@Test
 	void numbersAreGapFreeUnderConcurrencyAndPerTypeAndYear() throws Exception {
 		Client owner = loggedIn("owner@example.com");
 		List<String> ids = new ArrayList<>();
@@ -242,9 +307,11 @@ class BillingIntegrationTests extends IntegrationTestBase {
 		assertThat(manager.get("/api/billing").statusCode()).isEqualTo(200);
 		String doc = ok(manager.get("/api/bookings/" + id)).get("billing").get("receipt").get("id").asString();
 		assertThat(manager.getBytes("/api/billing/documents/" + doc + "/pdf").statusCode()).isEqualTo(200);
+		assertThat(manager.get("/api/billing/documents/" + doc).statusCode()).isEqualTo(200);
 		assertThat(manager.post("/api/bookings/" + id + "/invoice", "{}").statusCode()).isEqualTo(403);
 		ok(owner.put("/api/users/" + this.manager.getId() + "/permissions", "{\"permissions\":[]}"));
 		assertThat(manager.get("/api/billing").statusCode()).isEqualTo(403);
+		assertThat(manager.get("/api/billing/documents/" + doc).statusCode()).isEqualTo(403);
 	}
 
 	private void clean2() {

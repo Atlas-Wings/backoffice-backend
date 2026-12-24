@@ -29,9 +29,12 @@ public class BillingController {
 
 	private final BillingPdf pdf;
 
-	public BillingController(Billing billing, BillingPdf pdf) {
+	private final BillingDocuments documents;
+
+	public BillingController(Billing billing, BillingPdf pdf, BillingDocuments documents) {
 		this.billing = billing;
 		this.pdf = pdf;
+		this.documents = documents;
 	}
 
 	@Operation(summary = "The Billing page", description = "One row per booking, newest first. search (reference, "
@@ -45,6 +48,18 @@ public class BillingController {
 			@RequestParam(required = false) String dateField, @RequestParam(required = false) Boolean hasInvoice,
 			@RequestParam(required = false) Integer page, @RequestParam(required = false) Integer size) {
 		return this.billing.list(search, from, to, dateField, hasInvoice, page, size);
+	}
+
+	@Operation(summary = "A document's details", description = "Read from the stored snapshot only: {id, type, "
+			+ "number, issuedAt, issuedBy|null, source, booking:{id, reference, status|null}, brand|null, issuer|null, "
+			+ "customer:{name, email, phone, address|null, country|null}, trip:{product, option, date, startTime, "
+			+ "people:[{label,count}], pickup, dropoff}, lines:[{label, detail, quantity, unitPrice, total}] (TTC), "
+			+ "currency, subtotal, discount:{code, amount}|null, taxRate|null, tax|null (included in total), total, "
+			+ "paid, due, payments:[]}. 404 document_not_found.")
+	@RequiresPermission("bookings.view")
+	@GetMapping("/api/billing/documents/{id}")
+	public BillingDocuments.View document(@PathVariable UUID id) {
+		return this.documents.view(id);
 	}
 
 	@Operation(summary = "A document's PDF", description = "Inline; download=1 → attachment named by its number. "

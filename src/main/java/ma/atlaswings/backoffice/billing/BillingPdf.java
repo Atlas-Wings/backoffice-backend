@@ -42,9 +42,9 @@ public class BillingPdf {
 
 	private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("dd/MM/yyyy");
 
-	private static final Pattern LABEL_TIMES = Pattern.compile("^(.*\\S)\\s*×\\s*(\\d+)$");
+	static final Pattern LABEL_TIMES = Pattern.compile("^(.*\\S)\\s*×\\s*(\\d+)$");
 
-	private static final Pattern DETAIL_TIMES = Pattern.compile("^×\\s*(\\d+)$");
+	static final Pattern DETAIL_TIMES = Pattern.compile("^×\\s*(\\d+)$");
 
 	private static final Map<String, String> LABELS = Map.of("Pickup", "Prise en charge", "Drop-off", "Dépose",
 			"Price agreed with you", "Ajustement de prix");
