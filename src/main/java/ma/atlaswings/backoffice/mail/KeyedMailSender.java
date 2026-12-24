@@ -18,9 +18,16 @@ class KeyedMailSender implements MailSender {
 
 	private volatile ResendMailSender current;
 
+	private final ResendUsageListener usage;
+
 	KeyedMailSender(Supplier<String> apiKey, String from) {
+		this(apiKey, from, null);
+	}
+
+	KeyedMailSender(Supplier<String> apiKey, String from, ResendUsageListener usage) {
 		this.apiKey = apiKey;
 		this.from = from;
+		this.usage = usage;
 	}
 
 	@Override
@@ -32,7 +39,7 @@ class KeyedMailSender implements MailSender {
 		}
 		ResendMailSender sender = this.current;
 		if (sender == null || !key.equals(this.currentKey)) {
-			sender = new ResendMailSender(key, this.from);
+			sender = new ResendMailSender(key, this.from, this.usage);
 			this.current = sender;
 			this.currentKey = key;
 		}

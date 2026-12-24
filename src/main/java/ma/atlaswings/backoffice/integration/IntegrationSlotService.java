@@ -46,8 +46,14 @@ public class IntegrationSlotService {
 
 	private final Clock clock;
 
+	private final ResendUsage resendUsage;
+
+	/** Where a user's card order is kept (user_table_prefs.column_order, like a table's column order). */
+	static final String ORDER_ID = "integrations";
+
 	public IntegrationSlotService(JdbcTemplate jdbc, IntegrationKeys keys, IntegrationKeyService keyService,
-			KeyChecker checker, AuditLog auditLog, Clock clock) {
+			KeyChecker checker, AuditLog auditLog, Clock clock, ResendUsage resendUsage) {
+		this.resendUsage = resendUsage;
 		this.jdbc = jdbc;
 		this.keys = keys;
 		this.keyService = keyService;
@@ -77,10 +83,18 @@ public class IntegrationSlotService {
 	/**
 	 * A service's card. Slotted: activeSlot + slots {test, live}. Google Maps: keys (its list, as in batch 15).
 	 * @param kinds each kind, with required (a slot needs it before it can be active)
+	 * @param usage Resend only: emails left (see {@link ResendUsage.Usage})
 	 */
 	@JsonInclude(JsonInclude.Include.NON_NULL)
 	public record Card(String service, String label, String logoUrl, boolean slotted, String activeSlot,
-			List<CardKind> kinds, Map<String, Slot> slots, List<IntegrationKeyService.Key> keys) {
+			List<CardKind> kinds, Map<String, Slot> slots, List<IntegrationKeyService.Key> keys,
+			ResendUsage.Usage usage) {
+	}
+
+	public record OrderRequest(List<String> services) {
+	}
+
+	public record Order(List<String> services) {
 	}
 
 	public record CardKind(String kind, String label, boolean secret, boolean showFull, boolean required) {
@@ -94,9 +108,76 @@ public class IntegrationSlotService {
 
 	// ---------------------------------------------------------------- reads
 
+	/** Every card, in the user's order (services they never placed come after, in the default order). */
 	@Transactional(readOnly = true)
-	public List<Card> cards() {
-		return IntegrationCatalog.SERVICES.stream().map(this::card).toList();
+	public List<Card> cards(UUID userId) {
+		return order(userId).services().stream().map((code) -> card(IntegrationCatalog.service(code).orElseThrow()))
+			.toList();
+	}
+
+	/** The user's card order: their saved codes still known, then the rest in the default order. */
+	@Transactional(readOnly = true)
+	public Order order(UUID userId) {
+		List<String> saved = (userId == null) ? List.of() : this.jdbc.queryForList("""
+				SELECT jsonb_array_elements_text(column_order) FROM user_table_prefs WHERE user_id = ? AND table_id = ?""",
+				String.class, userId, ORDER_ID);
+		List<String> out = new ArrayList<>();
+		for (String code : saved) {
+			if (IntegrationCatalog.service(code).isPresent() && !out.contains(code)) {
+				out.add(code);
+			}
+		}
+		for (IntegrationCatalog.Service s : IntegrationCatalog.SERVICES) {
+			if (!out.contains(s.service())) {
+				out.add(s.service());
+			}
+		}
+		return new Order(List.copyOf(out));
+	}
+
+	/**
+	 * Saves the user's card order (no password, not audited). Codes left out keep the default order after these.
+	 * @throws ApiException 400 invalid_order
+	 */
+	@Transactional
+	public Order saveOrder(UUID userId, OrderRequest body) {
+		List<String> reasons = new ArrayList<>();
+		List<String> services = (body != null) ? body.services() : null;
+		if (services == null) {
+			reasons.add("services: a list of service codes");
+		}
+		else {
+			List<String> seen = new ArrayList<>();
+			for (String code : services) {
+				if (code == null || IntegrationCatalog.service(code).isEmpty()) {
+					reasons.add("services: unknown service " + code);
+				}
+				else if (seen.contains(code)) {
+					reasons.add("services: " + code + " is there twice");
+				}
+				else {
+					seen.add(code);
+				}
+			}
+		}
+		if (!reasons.isEmpty()) {
+			throw ApiException.badRequest("invalid_order", "Some fields need a fix", reasons);
+		}
+		this.jdbc.update("""
+				INSERT INTO user_table_prefs (user_id, table_id, column_order, hidden, updated_at)
+				VALUES (?, ?, ?::jsonb, '[]', ?)
+				ON CONFLICT (user_id, table_id) DO UPDATE SET column_order = EXCLUDED.column_order,
+				                                              updated_at = EXCLUDED.updated_at""", userId, ORDER_ID,
+				json(services), now());
+		return order(userId);
+	}
+
+	private static String json(List<String> codes) {
+		StringBuilder out = new StringBuilder("[");
+		for (int i = 0; i < codes.size(); i++) {
+			out.append((i > 0) ? "," : "").append('"').append(codes.get(i)).append('"');
+		}
+		return out.append(']').toString();
 	}
 
 	/** @throws ApiException 400 invalid_key (unknown service) */
@@ -112,14 +193,15 @@ public class IntegrationSlotService {
 				k.showFull(), s.required().contains(k.kind()))).toList();
 		if (!s.slotted()) {
 			return new Card(s.service(), s.label(), logoUrl, false, null, kinds, null,
-					this.keyService.list(s.service()));
+					this.keyService.list(s.service()), null);
 		}
 		String active = activeSlot(s);
 		Map<String, Slot> slots = new LinkedHashMap<>();
 		for (String slot : List.of(IntegrationCatalog.TEST, IntegrationCatalog.LIVE)) {
 			slots.put(slot, slot(s, slot, slot.equals(active)));
 		}
-		return new Card(s.service(), s.label(), logoUrl, true, active, kinds, slots, null);
+		return new Card(s.service(), s.label(), logoUrl, true, active, kinds, slots, null,
+				"resend".equals(s.service()) ? this.resendUsage.usage() : null);
 	}
 
 	private Slot slot(IntegrationCatalog.Service s, String slot, boolean active) {

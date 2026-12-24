@@ -45,10 +45,114 @@ class IntegrationsIntegrationTests extends IntegrationTestBase {
 	@Autowired
 	private AuditLog auditLog;
 
+	@Autowired
+	private ResendUsage resendUsage;
+
 	@BeforeEach
 	void owner() {
 		user("owner@example.com", Role.OWNER);
 		user("manager@example.com", Role.MANAGER);
+		this.jdbc.update("""
+				UPDATE resend_usage SET daily_limit = 100, monthly_limit = 3000, daily_used = NULL, monthly_used = NULL,
+				       used_at = NULL, quota_reached = NULL, quota_at = NULL WHERE id = 1""");
+	}
+
+	@Test
+	void resendShowsTheEmailsLeftFromTheLastCountsAndTheOwnersLimits() throws Exception {
+		Client owner = loggedIn("owner@example.com");
+		// Before any send: only the limits (free plan defaults).
+		JsonNode usage = ok(owner.get("/api/integrations/resend")).get("usage");
+		assertThat(usage.get("dailyLimit").asInt()).isEqualTo(100);
+		assertThat(usage.get("monthlyLimit").asInt()).isEqualTo(3000);
+		assertThat(usage.has("monthlyLeft")).isFalse();
+		assertThat(usage.has("asOf")).isFalse();
+		assertThat(ok(owner.get("/api/integrations/stripe")).has("usage")).isFalse();
+
+		// After a send: Resend's used counts → left today and this month, as of the send.
+		this.resendUsage.used(12, 340);
+		usage = ok(owner.get("/api/integrations/resend")).get("usage");
+		assertThat(usage.get("dailyUsed").asInt()).isEqualTo(12);
+		assertThat(usage.get("dailyLeft").asInt()).isEqualTo(88);
+		assertThat(usage.get("monthlyUsed").asInt()).isEqualTo(340);
+		assertThat(usage.get("monthlyLeft").asInt()).isEqualTo(2660);
+		assertThat(usage.get("asOf").asString()).isNotBlank();
+		assertThat(usage.has("quotaReached")).isFalse();
+
+		// A new UTC day starts from 0 today (the month keeps its count while it lasts).
+		java.time.YearMonth month = java.time.YearMonth.now(java.time.ZoneOffset.UTC);
+		this.clock.advance(java.time.Duration.ofDays(1));
+		owner = loggedIn("owner@example.com"); // a session lasts 12 hours at most
+		usage = ok(owner.get("/api/integrations/resend")).get("usage");
+		assertThat(usage.get("dailyLeft").asInt()).isEqualTo(100);
+		boolean sameMonth = java.time.YearMonth.from(this.clock.instant().atZone(java.time.ZoneOffset.UTC)).equals(month);
+		assertThat(usage.get("monthlyLeft").asInt()).isEqualTo(sameMonth ? 2660 : 3000);
+		// A new month starts from 0.
+		this.clock.advance(java.time.Duration.ofDays(40));
+		owner = loggedIn("owner@example.com");
+		assertThat(ok(owner.get("/api/integrations/resend")).get("usage").get("monthlyLeft").asInt()).isEqualTo(3000);
+
+		// Quota reached: shown until the month ends; the next counted send clears it.
+		this.resendUsage.quotaReached("monthly");
+		assertThat(ok(owner.get("/api/integrations/resend")).get("usage").get("quotaReached").asString())
+			.isEqualTo("monthly");
+		this.resendUsage.used(null, 2999);
+		usage = ok(owner.get("/api/integrations/resend")).get("usage");
+		assertThat(usage.has("quotaReached")).isFalse();
+		assertThat(usage.get("monthlyLeft").asInt()).isEqualTo(1);
+		assertThat(usage.has("dailyLeft")).isFalse(); // no daily count (paid plan)
+		this.resendUsage.quotaReached("daily");
+		this.clock.advance(java.time.Duration.ofDays(1));
+		owner = loggedIn("owner@example.com");
+		assertThat(ok(owner.get("/api/integrations/resend")).get("usage").has("quotaReached")).isFalse();
+
+		// Limits: the owner's (no password), audited; no daily limit = nothing for today.
+		long before = lastAuditId();
+		Client manager = loggedIn("manager@example.com");
+		assertThat(manager.put("/api/integrations/resend/limits", "{\"dailyLimit\":null,\"monthlyLimit\":50000}")
+			.statusCode()).isEqualTo(403);
+		HttpResponse<String> bad = owner.put("/api/integrations/resend/limits", "{\"dailyLimit\":0,\"monthlyLimit\":null}");
+		assertThat(bad.statusCode()).isEqualTo(400);
+		assertThat(bad.body()).contains("invalid_limits", "dailyLimit: empty, or 1 to", "monthlyLimit: 1 to");
+		this.resendUsage.used(5, 700);
+		usage = ok(owner.put("/api/integrations/resend/limits", "{\"dailyLimit\":null,\"monthlyLimit\":50000}"))
+			.get("usage");
+		assertThat(usage.has("dailyLimit")).isFalse();
+		assertThat(usage.has("dailyLeft")).isFalse();
+		assertThat(usage.get("monthlyLeft").asInt()).isEqualTo(49300);
+		assertThat(this.jdbc.queryForObject("""
+				SELECT count(*) FROM audit_log WHERE action = 'INTEGRATION_LIMITS_CHANGED' AND id > ?
+				  AND new_value ->> 'monthlyLimit' = '50000'""", Integer.class, before)).isEqualTo(1);
+	}
+
+	@Test
+	void eachUserKeepsTheirOwnOrderOfTheCards() throws Exception {
+		user("second@example.com", Role.OWNER);
+		Client owner = loggedIn("owner@example.com");
+		JsonNode saved = ok(owner.put("/api/integrations/order", "{\"services\":[\"maps\",\"whatsapp\",\"stripe\"]}"));
+		assertThat(saved.get("services").toString())
+			.isEqualTo("[\"maps\",\"whatsapp\",\"stripe\",\"resend\",\"turnstile\"]");
+		List<String> order = new java.util.ArrayList<>();
+		ok(owner.get("/api/integrations")).forEach((c) -> order.add(c.get("service").asString()));
+		assertThat(order).containsExactly("maps", "whatsapp", "stripe", "resend", "turnstile");
+		// Another user still sees the default order.
+		List<String> other = new java.util.ArrayList<>();
+		ok(loggedIn("second@example.com").get("/api/integrations")).forEach((c) -> other.add(c.get("service").asString()));
+		assertThat(other).containsExactly("stripe", "resend", "turnstile", "maps", "whatsapp");
+		// A code that no longer exists is skipped.
+		this.jdbc.update("UPDATE user_table_prefs SET column_order = '[\"paypal\",\"resend\"]'::jsonb WHERE table_id = 'integrations'");
+		List<String> after = new java.util.ArrayList<>();
+		ok(owner.get("/api/integrations")).forEach((c) -> after.add(c.get("service").asString()));
+		assertThat(after).containsExactly("resend", "stripe", "turnstile", "maps", "whatsapp");
+		// Checked: known codes, no repeats, a list.
+		HttpResponse<String> bad = owner.put("/api/integrations/order", "{\"services\":[\"stripe\",\"paypal\",\"stripe\"]}");
+		assertThat(bad.statusCode()).isEqualTo(400);
+		assertThat(bad.body()).contains("invalid_order", "services: unknown service paypal", "services: stripe is there twice");
+		assertThat(owner.put("/api/integrations/order", "{}").body()).contains("services: a list of service codes");
+		assertThat(loggedIn("manager@example.com").put("/api/integrations/order", "{\"services\":[]}").statusCode())
+			.isEqualTo(403);
+		// Not audited.
+		assertThat(this.jdbc.queryForObject("SELECT count(*) FROM audit_log WHERE action LIKE '%ORDER%'", Integer.class))
+			.isZero();
 	}
 
 	@Test

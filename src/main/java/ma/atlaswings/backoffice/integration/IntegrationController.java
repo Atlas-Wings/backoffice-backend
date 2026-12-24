@@ -36,20 +36,44 @@ public class IntegrationController {
 
 	private final IntegrationSlotService slots;
 
-	public IntegrationController(IntegrationKeyService service, IntegrationSlotService slots) {
+	private final ResendUsage resendUsage;
+
+	public IntegrationController(IntegrationKeyService service, IntegrationSlotService slots, ResendUsage resendUsage) {
 		this.service = service;
 		this.slots = slots;
+		this.resendUsage = resendUsage;
 	}
 
 	// ---------------------------------------------------------------- batch 24: one page, Test/Live slots
 
 	@Operation(summary = "Every service's card (OWNER only)",
-			description = "In page order: stripe, resend, turnstile, maps, whatsapp. Slotted: activeSlot + slots {test, "
-					+ "live}; Google Maps: keys.")
+			description = "In the user's order (default: stripe, resend, turnstile, maps, whatsapp; services they never "
+					+ "placed come last). Slotted: activeSlot + slots {test, live}; Google Maps: keys; Resend: usage.")
 	@RequiresPermission(ownerOnly = true)
 	@GetMapping("/api/integrations")
-	public List<IntegrationSlotService.Card> cards() {
-		return this.slots.cards();
+	public List<IntegrationSlotService.Card> cards(@AuthenticationPrincipal AuthUser actor) {
+		return this.slots.cards(actor.id());
+	}
+
+	@Operation(summary = "Save my order of the cards (OWNER only)",
+			description = "{services: [codes]}: known codes, no repeats; codes left out follow in the default order. No "
+					+ "password, not audited. → {services: the full order}. 400 invalid_order.")
+	@RequiresPermission(ownerOnly = true)
+	@PutMapping("/api/integrations/order")
+	public IntegrationSlotService.Order order(@AuthenticationPrincipal AuthUser actor,
+			@RequestBody(required = false) IntegrationSlotService.OrderRequest body) {
+		return this.slots.saveOrder(actor.id(), body);
+	}
+
+	@Operation(summary = "Set Resend's plan limits (OWNER only)",
+			description = "{dailyLimit: number|null (null = no daily limit, paid plans), monthlyLimit: number}. No "
+					+ "password; audited. → the Resend card. 400 invalid_limits.")
+	@RequiresPermission(ownerOnly = true)
+	@PutMapping("/api/integrations/resend/limits")
+	public IntegrationSlotService.Card resendLimits(@AuthenticationPrincipal AuthUser actor,
+			@RequestBody(required = false) ResendUsage.LimitsRequest body) {
+		this.resendUsage.setLimits(actor.id(), body);
+		return this.slots.card("resend");
 	}
 
 	@Operation(summary = "One service's card (OWNER only)", description = "400 invalid_key (service).")

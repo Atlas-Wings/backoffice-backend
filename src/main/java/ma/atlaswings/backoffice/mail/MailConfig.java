@@ -14,12 +14,12 @@ class MailConfig {
 	 * are only logged (local dev).
 	 */
 	@Bean
-	MailSender mailSender(AppProperties properties, IntegrationKeys keys) {
+	MailSender mailSender(AppProperties properties, IntegrationKeys keys, ResendUsageListener usage) {
 		AppProperties.Mail mail = properties.mail();
 		if (!mail.hasResendApiKey() && mail.requireResend()) {
 			throw new IllegalStateException("RESEND_API_KEY must be set (app.mail.require-resend is true)");
 		}
-		return new KeyedMailSender(() -> keys.activeOr("resend", "api_key", mail.resendApiKey()), mail.from());
+		return new KeyedMailSender(() -> keys.activeOr("resend", "api_key", mail.resendApiKey()), mail.from(), usage);
 	}
 
 }

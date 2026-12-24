@@ -196,7 +196,9 @@ public enum AuditAction {
 	 * values use the INTEGRATION_KEY_* actions above with {service, kind, slot, last4} (source "env" for the startup
 	 * import, by SYSTEM).
 	 */
-	INTEGRATION_MODE_SWITCHED(AuditCategory.CONFIG);
+	INTEGRATION_MODE_SWITCHED(AuditCategory.CONFIG),
+	/** Batch 24: Resend's plan limits on its card ({dailyLimit, monthlyLimit}; target INTEGRATION_SERVICE "resend"). */
+	INTEGRATION_LIMITS_CHANGED(AuditCategory.CONFIG);
 
 	private final AuditCategory category;
 
