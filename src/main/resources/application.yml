@@ -102,6 +102,31 @@ app:
     # Google Maps SERVER key (Routes API) for the transfer form's km and minutes. Set on the server only (never in
     # git). Empty = the straight-line km x 1.3 estimate (dev, tests).
     google-server-key: ${GOOGLE_MAPS_SERVER_KEY:}
+  billing:
+    # Issuer details on the PDFs (batch 23b). Receipts = Atlas Wings LLC, invoices = Atlas Wings SARL AU. Bank numbers
+    # and legal IDs are set on the server only (never in git); an empty value is not printed (no bank box without an
+    # IBAN/RIB). Names, phones and addresses live in BillingIssuers. TVA rate in %, default 10.
+    llc:
+      vat-rate: ${BILLING_LLC_VAT_RATE:10}
+      iban: ${BILLING_LLC_IBAN:}
+      bic: ${BILLING_LLC_BIC:}
+      bank-agency: ${BILLING_LLC_BANK_AGENCY:}
+      # Empty = placeholders on the PDF until the owner sends the real values.
+      ein: ${BILLING_LLC_EIN:}
+      state: ${BILLING_LLC_STATE:}
+      file-number: ${BILLING_LLC_FILE_NUMBER:}
+      address: ${BILLING_LLC_ADDRESS:}
+    sarl:
+      vat-rate: ${BILLING_SARL_VAT_RATE:10}
+      rib: ${BILLING_SARL_RIB:}
+      iban: ${BILLING_SARL_IBAN:}
+      bic: ${BILLING_SARL_BIC:}
+      bank-agency: ${BILLING_SARL_BANK_AGENCY:}
+      ice: ${BILLING_SARL_ICE:}
+      if-number: ${BILLING_SARL_IF:}
+      rc: ${BILLING_SARL_RC:}
+      tp: ${BILLING_SARL_TP:}
+      cnss: ${BILLING_SARL_CNSS:}
   # Frontend address. Password reset links point to <base-url>/reset-password?token=...
   base-url: ${APP_BASE_URL:http://localhost:3000}
   mail:

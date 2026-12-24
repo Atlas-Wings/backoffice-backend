@@ -336,37 +336,22 @@ public class Billing {
 	}
 
 	/** A stored document, for its PDF. */
-	public record Stored(UUID id, String type, String number, Instant issuedAt, JsonNode snapshot, String bookingStatus,
-			UUID brandId) {
+	public record Stored(UUID id, String type, String number, Instant issuedAt, JsonNode snapshot, String bookingStatus) {
 	}
 
 	/** @throws ApiException 404 document_not_found */
 	@Transactional(readOnly = true)
 	public Stored stored(UUID id) {
 		List<Stored> found = this.jdbc.query("""
-				SELECT d.id, d.type, d.number, d.issued_at, d.snapshot::text AS snapshot, b.status, b.brand_id
+				SELECT d.id, d.type, d.number, d.issued_at, d.snapshot::text AS snapshot, b.status
 				FROM billing_documents d LEFT JOIN bookings b ON b.id = d.booking_id WHERE d.id = ?""",
 				(rs, n) -> new Stored(rs.getObject("id", UUID.class), rs.getString("type"), rs.getString("number"),
 						rs.getTimestamp("issued_at").toInstant(), JSON.readTree(rs.getString("snapshot")),
-						rs.getString("status"), rs.getObject("brand_id", UUID.class)), id);
+						rs.getString("status")), id);
 		if (found.isEmpty()) {
 			throw new ApiException(HttpStatus.NOT_FOUND, "document_not_found", "Document not found");
 		}
 		return found.get(0);
-	}
-
-	/** The brand's uploaded logo as a data: URL (PNG or JPEG only), else null. */
-	String logo(UUID brandId) {
-		if (brandId == null) {
-			return null;
-		}
-		return this.jdbc.query("SELECT content_type, bytes FROM brand_logos WHERE brand_id = ?", (rs, n) -> {
-			String type = rs.getString("content_type");
-			if (!"image/png".equals(type) && !"image/jpeg".equals(type)) {
-				return null;
-			}
-			return "data:" + type + ";base64," + java.util.Base64.getEncoder().encodeToString(rs.getBytes("bytes"));
-		}, brandId).stream().filter(java.util.Objects::nonNull).findFirst().orElse(null);
 	}
 
 	ZoneId zone() {
