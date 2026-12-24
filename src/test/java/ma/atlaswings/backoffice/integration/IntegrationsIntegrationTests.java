@@ -126,6 +126,7 @@ class IntegrationsIntegrationTests extends IntegrationTestBase {
 
 	@Test
 	void eachUserKeepsTheirOwnOrderOfTheCards() throws Exception {
+		long before = lastAuditId();
 		user("second@example.com", Role.OWNER);
 		Client owner = loggedIn("owner@example.com");
 		JsonNode saved = ok(owner.put("/api/integrations/order", "{\"services\":[\"maps\",\"whatsapp\",\"stripe\"]}"));
@@ -150,9 +151,9 @@ class IntegrationsIntegrationTests extends IntegrationTestBase {
 		assertThat(owner.put("/api/integrations/order", "{}").body()).contains("services: a list of service codes");
 		assertThat(loggedIn("manager@example.com").put("/api/integrations/order", "{\"services\":[]}").statusCode())
 			.isEqualTo(403);
-		// Not audited.
-		assertThat(this.jdbc.queryForObject("SELECT count(*) FROM audit_log WHERE action LIKE '%ORDER%'", Integer.class))
-			.isZero();
+		// Not audited (audit_log is append-only: other test classes leave *_REORDERED rows, so count only new rows).
+		assertThat(this.jdbc.queryForObject("SELECT count(*) FROM audit_log WHERE action LIKE '%ORDER%' AND id > ?",
+				Integer.class, before)).isZero();
 	}
 
 	@Test
