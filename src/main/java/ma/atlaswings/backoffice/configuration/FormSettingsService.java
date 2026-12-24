@@ -128,6 +128,14 @@ public class FormSettingsService {
 	public FormSettingsResponse update(UUID actorId, JsonNode body) {
 		FormSettings before = current();
 		FormSettings next = parse(body, before);
+		if (!before.dates().firstSlot().equals(next.dates().firstSlot())
+				|| !before.dates().lastSlot().equals(next.dates().lastSlot())
+				|| before.dates().slotStepMinutes() != next.dates().slotStepMinutes()) {
+			List<SlotConflict> conflicts = slotConflicts(next.dates());
+			if (!conflicts.isEmpty()) {
+				throw new TimeSlotsConflict(conflicts);
+			}
+		}
 		Instant now = this.clock.instant();
 		this.jdbc.update("UPDATE form_settings SET settings = ?::jsonb, updated_at = ?, updated_by = ? WHERE id = 1",
 				this.json.writeValueAsString(next), Timestamp.from(now), actorId);
@@ -135,6 +143,51 @@ public class FormSettingsService {
 			this.auditLog.record(AuditAction.FORM_SETTINGS_CHANGED, actorId, TARGET, null, before, next);
 		}
 		return get();
+	}
+
+	/** A product option whose times do not fit new time slots. */
+	public record SlotConflict(UUID productId, String productName, UUID optionId, String optionName,
+			List<String> times) {
+	}
+
+	/** 409 time_slots_conflict: the new time slots leave out times products use; nothing is saved. */
+	public static final class TimeSlotsConflict extends RuntimeException {
+
+		private final List<SlotConflict> conflicts;
+
+		TimeSlotsConflict(List<SlotConflict> conflicts) {
+			super("Some products use times outside these time slots. Change them first, then save again.");
+			this.conflicts = List.copyOf(conflicts);
+		}
+
+		public List<SlotConflict> conflicts() {
+			return this.conflicts;
+		}
+
+	}
+
+	/**
+	 * Every product option (on or off) with start times or open-hours windows outside the slots. System products (the
+	 * transfer form's, open all day) are left out: they are not edited here and have their own service hours.
+	 */
+	List<SlotConflict> slotConflicts(FormSettings.Dates dates) {
+		List<SlotConflict> out = new ArrayList<>();
+		this.jdbc.query("SELECT id, name, options::text AS options FROM products WHERE system_key IS NULL ORDER BY lower(name), id", (rs) -> {
+			JsonNode options = this.json.readTree(rs.getString("options"));
+			if (options == null || !options.isArray()) {
+				return;
+			}
+			for (JsonNode node : options) {
+				ma.atlaswings.backoffice.product.ProductRequest.Option option = this.json.treeToValue(node,
+						ma.atlaswings.backoffice.product.ProductRequest.Option.class);
+				List<String> times = ma.atlaswings.backoffice.product.TimeSlots.outside(option, dates);
+				if (!times.isEmpty()) {
+					out.add(new SlotConflict(rs.getObject("id", UUID.class), rs.getString("name"), option.id(),
+							option.name(), times));
+				}
+			}
+		});
+		return out;
 	}
 
 	private FormSettings parse(JsonNode body, FormSettings before) {

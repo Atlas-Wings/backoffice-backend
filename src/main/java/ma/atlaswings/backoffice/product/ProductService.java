@@ -133,7 +133,7 @@ public class ProductService {
 	public Options options() {
 		return new Options(tree().options(null), ProductCatalog.PEOPLE_TYPES, ProductCatalog.TRUST_SIGNALS,
 				ProductCatalog.FREE_CANCELLATION_HOURS, this.formSettings.current().tickets().infantsCountTowardMax(),
-				CURRENCY, ProductCatalog.PERK_TYPES, ProductCatalog.PERK_PRICINGS);
+				CURRENCY, ProductCatalog.PERK_TYPES, ProductCatalog.PERK_PRICINGS, timeSlots());
 	}
 
 	/**
@@ -256,6 +256,7 @@ public class ProductService {
 		labelProblems.addAll(this.destinations.problems((body != null) ? body.destinationIds() : null, Set.of()));
 		labelProblems.addAll(tagsRequired(body));
 		ProductRequest checked = vehicleRows(ProductRules.check(body, tree::problem, true, labelProblems));
+		timeSlots(checked, null);
 		if (checked.slug() != null && slugTaken(checked.slug(), null)) {
 			throw ProductRules.invalid(List.of("slug: already taken"));
 		}
@@ -320,6 +321,7 @@ public class ProductService {
 				(categoryId) -> (categoryId.equals(before.categoryId()) && tree.contains(categoryId)) ? null
 						: tree.problem(categoryId),
 				before.active(), labelProblems));
+		timeSlots(checked, before);
 		// Left out: the FAQ and the slug stay as they are.
 		if (checked.slug() != null && slugTaken(checked.slug(), id)) {
 			throw ProductRules.invalid(List.of("slug: already taken"));
@@ -359,6 +361,26 @@ public class ProductService {
 			this.destinations.setForProduct(actorId, id, body.destinationIds());
 		}
 		return get(id);
+	}
+
+	/**
+	 * The Form settings time slots (owner, 2026-12-24): new or changed start times and open-hours windows must fit;
+	 * times an option already had are kept.
+	 * @throws ApiException 400 invalid_product
+	 */
+	private void timeSlots(ProductRequest product, ProductRequest before) {
+		Map<UUID, ProductRequest.Option> old = new HashMap<>();
+		if (before != null && before.options() != null) {
+			for (ProductRequest.Option o : before.options()) {
+				if (o.id() != null) {
+					old.put(o.id(), o);
+				}
+			}
+		}
+		List<String> reasons = TimeSlots.problems(product.options(), old, this.formSettings.current().dates());
+		if (!reasons.isEmpty()) {
+			throw ProductRules.invalid(reasons);
+		}
 	}
 
 	/**
@@ -824,7 +846,17 @@ public class ProductService {
 	 */
 	public record Options(List<CategoryOption> categories, List<PeopleTypeDef> peopleTypes,
 			List<TrustSignalDef> trustSignals, List<Integer> freeCancellationHours, boolean infantsCountTowardMax,
-			String currency, List<ProductCatalog.PerkTypeDef> perkTypes, List<String> perkPricings) {
+			String currency, List<ProductCatalog.PerkTypeDef> perkTypes, List<String> perkPricings,
+			TimeSlotRange timeSlots) {
+	}
+
+	/** Form settings › booking time slots: start times are firstSlot + n × slotStepMinutes, up to lastSlot. */
+	public record TimeSlotRange(String firstSlot, String lastSlot, int slotStepMinutes) {
+	}
+
+	private TimeSlotRange timeSlots() {
+		FormSettingsService.FormSettings.Dates d = this.formSettings.current().dates();
+		return new TimeSlotRange(d.firstSlot(), d.lastSlot(), d.slotStepMinutes());
 	}
 
 	public record CategoryOption(UUID id, UUID parentId, String name, boolean active, boolean visible,
