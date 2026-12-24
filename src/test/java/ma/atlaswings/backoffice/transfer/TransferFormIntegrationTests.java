@@ -214,6 +214,24 @@ class TransferFormIntegrationTests extends IntegrationTestBase {
 			.contains("\"return\":\"before_arrival\"");
 		assertThat(visitor.post(quote(), trip("oneWay", 0, 0, "10:00", null, "")).body())
 			.contains("\"tickets\":\"invalid\"");
+
+		// A place turned off (nothing is deleted): saved with active false, hidden from the form, refused in quotes.
+		Client owner = loggedIn("owner@example.com");
+		JsonNode saved = ok(owner.put("/api/config/transfer-settings", settings(true, prices(), false, 10, extras())
+			.replace("\"fee\":5}", "\"fee\":5,\"active\":false}")
+			.replace("\"lng\":-8.01}", "\"lng\":-8.01,\"active\":false}")));
+		assertThat(saved.get("places").get("airports").get(0).get("active").asBoolean()).isFalse();
+		assertThat(saved.get("places").get("golfCourses").get(0).get("active").asBoolean()).isFalse();
+		assertThat(saved.get("places").get("serviceArea").get(0).get("active").asBoolean()).isTrue();
+		JsonNode form = ok(visitor.get("/api/public/transfer/settings?brand=" + BRAND));
+		assertThat(form.toString()).doesNotContain("Test airport", "Test golf");
+		assertThat(visitor.post(quote(), trip("oneWay", 2, 2, "10:00", null, "")).body())
+			.contains("\"from\":\"unknown_airport\"");
+		// The last service area can't be turned off while the form is on.
+		HttpResponse<String> noArea = owner.put("/api/config/transfer-settings",
+				settings(true, prices(), false, 10, extras()).replace("\"radiusKm\":40}", "\"radiusKm\":40,\"active\":false}"));
+		assertThat(noArea.statusCode()).isEqualTo(400);
+		assertThat(noArea.body()).contains("general.active: add (or turn on) at least one service area first");
 	}
 
 	@Test

@@ -231,6 +231,15 @@ class TransferProductsIntegrationTests extends IntegrationTestBase {
 		// Published on create is checked too (no cover photo yet).
 		assertThat(owner.post("/api/transfer-products", body("PUBLISHED", airportRoute(MARRAKECH), prices(), "null"))
 			.body()).contains("cannot_publish", "images: add a cover photo");
+		// A city turned off: not offered any more, shown as missing on the products that use it.
+		this.jdbc.update("UPDATE transfer_settings SET settings = jsonb_set(settings, '{places,serviceArea,1,active}', "
+				+ "'false') WHERE id = 1");
+		String used = JSON.readTree(ok.body()).get("id").asString();
+		JsonNode areas = JSON.readTree(owner.get("/api/transfer-products/options").body()).get("areas");
+		assertThat(areas.size()).isEqualTo(1);
+		assertThat(areas.get(0).get("name").asString()).isEqualTo("Marrakech");
+		assertThat(JSON.readTree(owner.get("/api/transfer-products/" + used).body()).get("missing").toString())
+			.isEqualTo("[\"route.areaId\"]");
 		// A city removed from the settings shows as missing.
 		this.jdbc.update("UPDATE transfer_settings SET settings = jsonb_set(settings, '{places,serviceArea}', "
 				+ "'[]'::jsonb) WHERE id = 1");

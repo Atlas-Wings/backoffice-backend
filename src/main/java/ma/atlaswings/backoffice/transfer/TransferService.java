@@ -127,16 +127,19 @@ public class TransferService {
 		List<TransferResponse.Place> airports = s.places()
 			.airports()
 			.stream()
+			.filter(TransferSettings.Airport::active)
 			.map((a) -> new TransferResponse.Place(a.id(), a.code(), a.name(), a.lat(), a.lng()))
 			.toList();
 		List<TransferResponse.Place> golf = s.places()
 			.golfCourses()
 			.stream()
+			.filter(TransferSettings.GolfCourse::active)
 			.map((g) -> new TransferResponse.Place(g.id(), null, g.name(), g.lat(), g.lng()))
 			.toList();
 		List<TransferResponse.Area> area = s.places()
 			.serviceArea()
 			.stream()
+			.filter(TransferSettings.Area::active)
 			.map((a) -> new TransferResponse.Area(a.name(), a.lat(), a.lng(), a.radiusKm()))
 			.toList();
 		List<TransferResponse.Extra> extras = s.extras()
@@ -548,6 +551,7 @@ public class TransferService {
 				TransferSettings.Airport airport = s.places()
 					.airports()
 					.stream()
+					.filter(TransferSettings.Airport::active)
 					.filter((a) -> a.id().toString().equalsIgnoreCase(trim(end.airportId())))
 					.findFirst()
 					.orElse(null);
@@ -562,6 +566,7 @@ public class TransferService {
 				TransferSettings.GolfCourse golf = s.places()
 					.golfCourses()
 					.stream()
+					.filter(TransferSettings.GolfCourse::active)
 					.filter((g) -> g.id().toString().equalsIgnoreCase(trim(end.golfCourseId())))
 					.findFirst()
 					.orElse(null);
@@ -581,6 +586,7 @@ public class TransferService {
 				boolean inside = s.places()
 					.serviceArea()
 					.stream()
+					.filter(TransferSettings.Area::active)
 					.anyMatch((a) -> TransferRouter.haversineKm(a.lat(), a.lng(), end.lat(), end.lng()) <= a.radiusKm());
 				if (!inside) {
 					reasons.put(field, "outside_area");

@@ -168,9 +168,11 @@ public class TransferProductService {
 	public Options options() {
 		TransferSettings s = this.settings.current();
 		List<Airport> airports = s.places().airports().stream()
+			.filter(TransferSettings.Airport::active)
 			.map((a) -> new Airport(a.id(), a.code(), a.name(), a.fee()))
 			.toList();
-		List<Ref> areas = s.places().serviceArea().stream().map((a) -> new Ref(a.id(), a.name())).toList();
+		List<Ref> areas = s.places().serviceArea().stream().filter(TransferSettings.Area::active)
+			.map((a) -> new Ref(a.id(), a.name())).toList();
 		return new Options(KINDS, DIRECTIONS, s.general().active(), airports, areas, vehicleClasses(),
 				new Defaults(new Hours(s.window().serviceHours().from(), s.window().serviceHours().to()),
 						s.window().minNoticeHours(), s.rules().freeCancellationHours(),
@@ -243,12 +245,12 @@ public class TransferProductService {
 		return out;
 	}
 
-	/** Route ids no longer in settings; price rows whose class is gone or off. */
+	/** Route ids no longer in settings or turned off there; price rows whose class is gone or off. */
 	private static List<String> missing(Data d, TransferSettings s, Map<UUID, Boolean> classes) {
 		Set<UUID> airports = new HashSet<>();
-		s.places().airports().forEach((a) -> airports.add(a.id()));
+		s.places().airports().stream().filter(TransferSettings.Airport::active).forEach((a) -> airports.add(a.id()));
 		Set<UUID> areas = new HashSet<>();
-		s.places().serviceArea().forEach((a) -> areas.add(a.id()));
+		s.places().serviceArea().stream().filter(TransferSettings.Area::active).forEach((a) -> areas.add(a.id()));
 		List<String> out = new ArrayList<>();
 		Route r = d.route();
 		if (r != null) {
@@ -595,7 +597,7 @@ public class TransferProductService {
 		Map<UUID, Boolean> classes = activeClasses();
 		List<String> missing = missing(d, s, classes);
 		missing.stream().filter((m) -> m.startsWith("route")).findFirst()
-			.ifPresent((m) -> reasons.add(m + ": this place was removed from Transfer settings"));
+			.ifPresent((m) -> reasons.add(m + ": this place was removed or turned off in Transfer settings"));
 		boolean priced = false;
 		for (int i = 0; i < d.prices().size(); i++) {
 			Price p = d.prices().get(i);

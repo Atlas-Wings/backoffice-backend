@@ -32,14 +32,47 @@ public record TransferSettings(int version, General general, Window window, Plac
 			int inCityMaxKm) {
 	}
 
-	/** @param fee EUR per leg that starts or ends here */
-	public record Airport(UUID id, String code, String name, double lat, double lng, BigDecimal fee) {
+	/**
+	 * @param fee EUR per leg that starts or ends here
+	 * @param active owner, 2026-12-24 (nothing is deleted): off = hidden from the form, quotes and transfer-product
+	 * choices, kept for history; left out = on
+	 */
+	public record Airport(UUID id, String code, String name, double lat, double lng, BigDecimal fee, Boolean active) {
+
+		public Airport {
+			active = !Boolean.FALSE.equals(active);
+		}
+
+		public Airport(UUID id, String code, String name, double lat, double lng, BigDecimal fee) {
+			this(id, code, name, lat, lng, fee, true);
+		}
+
 	}
 
-	public record GolfCourse(UUID id, String name, double lat, double lng) {
+	/** @param active as on airports */
+	public record GolfCourse(UUID id, String name, double lat, double lng, Boolean active) {
+
+		public GolfCourse {
+			active = !Boolean.FALSE.equals(active);
+		}
+
+		public GolfCourse(UUID id, String name, double lat, double lng) {
+			this(id, name, lat, lng, true);
+		}
+
 	}
 
-	public record Area(UUID id, String name, double lat, double lng, int radiusKm) {
+	/** @param active as on airports */
+	public record Area(UUID id, String name, double lat, double lng, int radiusKm, Boolean active) {
+
+		public Area {
+			active = !Boolean.FALSE.equals(active);
+		}
+
+		public Area(UUID id, String name, double lat, double lng, int radiusKm) {
+			this(id, name, lat, lng, radiusKm, true);
+		}
+
 	}
 
 	public record ClassPrice(UUID vehicleClassId, BigDecimal baseFare, BigDecimal perKm, BigDecimal minimumFare,

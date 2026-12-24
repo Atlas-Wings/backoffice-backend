@@ -158,7 +158,7 @@ public class TransferSettingsService {
 				}
 				point(a.lat(), a.lng(), at, reasons);
 				airports.add(new TransferSettings.Airport(id(a.id()), code, name(a.name(), at + ".name", 80, reasons),
-						a.lat(), a.lng(), money(a.fee(), at + ".fee", 1000, reasons)));
+						a.lat(), a.lng(), money(a.fee(), at + ".fee", 1000, reasons), a.active()));
 			}
 			List<TransferSettings.GolfCourse> golf = new ArrayList<>();
 			List<TransferSettings.GolfCourse> givenGolf = (places.golfCourses() != null) ? places.golfCourses()
@@ -171,7 +171,7 @@ public class TransferSettingsService {
 				String at = "places.golfCourses[" + i + "]";
 				point(g.lat(), g.lng(), at, reasons);
 				golf.add(new TransferSettings.GolfCourse(id(g.id()), name(g.name(), at + ".name", 80, reasons), g.lat(),
-						g.lng()));
+						g.lng(), g.active()));
 			}
 			List<TransferSettings.Area> areas = new ArrayList<>();
 			List<TransferSettings.Area> givenAreas = (places.serviceArea() != null) ? places.serviceArea() : List.of();
@@ -186,7 +186,7 @@ public class TransferSettingsService {
 					reasons.add(at + ".radiusKm: 1 to 500");
 				}
 				areas.add(new TransferSettings.Area(id(a.id()), name(a.name(), at + ".name", 60, reasons), a.lat(),
-						a.lng(), a.radiusKm()));
+						a.lng(), a.radiusKm(), a.active()));
 			}
 			if (places.inCityMaxKm() < 1 || places.inCityMaxKm() > 200) {
 				reasons.add("places.inCityMaxKm: 1 to 200");
@@ -295,8 +295,8 @@ public class TransferSettingsService {
 			if (prices.stream().noneMatch(TransferSettings.ClassPrice::active)) {
 				reasons.add("general.active: give at least one vehicle class a price first");
 			}
-			if (cleanPlaces != null && cleanPlaces.serviceArea().isEmpty()) {
-				reasons.add("general.active: add at least one service area first");
+			if (cleanPlaces != null && cleanPlaces.serviceArea().stream().noneMatch(TransferSettings.Area::active)) {
+				reasons.add("general.active: add (or turn on) at least one service area first");
 			}
 		}
 		if (!reasons.isEmpty()) {
