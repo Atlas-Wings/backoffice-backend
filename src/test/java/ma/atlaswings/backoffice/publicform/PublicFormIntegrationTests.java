@@ -84,6 +84,7 @@ class PublicFormIntegrationTests extends IntegrationTestBase {
 		assertThat(product.get("currency").asString()).isEqualTo("EUR");
 		assertThat(product.get("priceFrom").decimalValue()).isEqualByComparingTo("20");
 		assertThat(product.get("options")).hasSize(2);
+		assertThat(product.get("options").get(0).get("tier").isNull()).isTrue();
 		assertThat(product.get("options").get(0).get("startTimes").toString()).isEqualTo("[\"08:00\",\"09:30\"]");
 		assertThat(product.get("options").get(0).get("prices").get(0).get("price").decimalValue())
 			.isEqualByComparingTo("20");

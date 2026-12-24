@@ -111,13 +111,24 @@ public final class PublicFormResponse {
 	 * @param scheduleMode fixed, repeating or open (batch 6: no start times, shows the windows)
 	 * @param windows open: the opening windows {from, to}; else empty
 	 * @param perkIds the product perks (extras) this option offers (batch 6)
+	 * @param tier null or STARTER, CLASSIC, MOST_POPULAR, PREMIUM, ULTIMATE (design t6e)
 	 */
 	public record Option(UUID id, String name, String description, Integer durationMinutes, List<String> startTimes,
 			List<String> included, List<String> notIncluded, List<ProductRequest.OptionPrice> prices,
 			ProductRequest.OptionPickup pickup, Capacity capacity, ProductRequest.OptionGuide guide,
 			ProductRequest.OptionDropoff dropoff, String privacy, ProductRequest.OptionItinerary itinerary,
 			List<String> weekdays, OptionPeople people, String scheduleMode, List<ProductRequest.TimeWindow> windows,
-			List<UUID> perkIds, List<Safety> safety) {
+			List<UUID> perkIds, List<Safety> safety, String tier) {
+
+		public Option(UUID id, String name, String description, Integer durationMinutes, List<String> startTimes,
+				List<String> included, List<String> notIncluded, List<ProductRequest.OptionPrice> prices,
+				ProductRequest.OptionPickup pickup, Capacity capacity, ProductRequest.OptionGuide guide,
+				ProductRequest.OptionDropoff dropoff, String privacy, ProductRequest.OptionItinerary itinerary,
+				List<String> weekdays, OptionPeople people, String scheduleMode,
+				List<ProductRequest.TimeWindow> windows, List<UUID> perkIds, List<Safety> safety) {
+			this(id, name, description, durationMinutes, startTimes, included, notIncluded, prices, pickup, capacity,
+					guide, dropoff, privacy, itinerary, weekdays, people, scheduleMode, windows, perkIds, safety, null);
+		}
 
 		public Option(UUID id, String name, String description, Integer durationMinutes, List<String> startTimes,
 				List<String> included, List<String> notIncluded, List<ProductRequest.OptionPrice> prices,

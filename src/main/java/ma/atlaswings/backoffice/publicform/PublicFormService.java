@@ -1454,7 +1454,7 @@ public class PublicFormService {
 					o.activeSafety().stream()
 						.map((s) -> new PublicFormResponse.Safety(s.kind(),
 								ma.atlaswings.backoffice.product.SafetyKinds.name(s.kind()), s.price(), s.maxQuantity()))
-						.toList()))
+						.toList(), o.tier()))
 			.toList();
 		List<PublicFormResponse.PeopleType> types = p.peopleTypes()
 			.stream()

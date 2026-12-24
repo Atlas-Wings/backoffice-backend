@@ -469,7 +469,8 @@ final class ProductRules {
 					dropoff(option.dropoff(), pickup, at + ".dropoff", reasons),
 					privacy(option.privacy(), at + ".privacy", reasons),
 					itinerary(option.itinerary(), at + ".itinerary", reasons), schedule, people, option.perkIds(),
-					option.active(), safety(option.safety(), at + ".safety", reasons)));
+					option.active(), safety(option.safety(), at + ".safety", reasons),
+					tier(option.tier(), at + ".tier", reasons)));
 		}
 		return clean;
 	}
@@ -982,6 +983,20 @@ final class ProductRules {
 	}
 
 	/** Required (owner, Update 2): migrated options have null and must get one on the next save. */
+	/** Design t6e: an option's tier; null or blank = none. */
+	public static final List<String> TIERS = List.of("STARTER", "CLASSIC", "MOST_POPULAR", "PREMIUM", "ULTIMATE");
+
+	static String tier(String value, String at, List<String> reasons) {
+		if (value == null || value.isBlank()) {
+			return null;
+		}
+		if (!TIERS.contains(value.strip())) {
+			reasons.add(at + ": null or one of " + String.join(", ", TIERS));
+			return null;
+		}
+		return value.strip();
+	}
+
 	static String privacy(String value, String at, List<String> reasons) {
 		if (value == null || !PRIVACY.contains(value)) {
 			reasons.add(at + ": private, shared or both");
