@@ -187,10 +187,21 @@ class PerksVehiclesOpenHoursIntegrationTests extends IntegrationTestBase {
 				"\"mode\":\"byVehicle\",\"vehicleCharge\":\"VEHICLE\""), "[]").replace("Agafay", "Whole tour")));
 		assertThat(whole.get("options").get(0).get("people").has("vehicleCharge")).isFalse();
 
-		// The public form: the vehicles (cheapest first), WhatsApp when none fits, the customer's pick.
+		// The public form: the vehicles (cheapest first), WhatsApp when none fits, the customer's pick. Each car has
+		// its class cover image (the first one), or null.
+		java.util.UUID second = java.util.UUID.randomUUID();
+		java.util.UUID cover = java.util.UUID.randomUUID();
+		this.jdbc.update("""
+				INSERT INTO vehicle_class_images (id, vehicle_class_id, position, content_type, size_bytes, storage_key,
+				                                  created_at)
+				VALUES (?, ?::uuid, 2, 'image/png', 10, 'test/second.png', now()), (?, ?::uuid, 1, 'image/png', 10,
+				        'test/cover.png', now())""", second, this.van, cover, this.van);
 		JsonNode view = ok(client().get("/api/public/form?brand=" + BRAND + "&product=" + id)).get("product");
 		JsonNode vehicles = view.get("options").get(0).get("people").get("vehicles");
 		assertThat(vehicles.get(0).get("name").asString()).isEqualTo("Test B6 van");
+		assertThat(vehicles.get(0).get("imageUrl").asString())
+			.isEqualTo("/api/public/vehicle-classes/" + this.van + "/images/" + cover);
+		assertThat(vehicles.get(1).get("imageUrl").isNull()).isTrue();
 		assertThat(vehicles.get(1).get("maxPeople").asInt()).isEqualTo(12);
 		Client visitor = client();
 		HttpResponse<String> tooMany = visitor.post("/api/public/requests", request(id, optionId, "09:00", 13, null));

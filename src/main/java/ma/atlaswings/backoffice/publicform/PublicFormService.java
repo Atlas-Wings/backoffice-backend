@@ -150,7 +150,7 @@ public class PublicFormService {
 				settings.contact(), settings.help(), FormSettingsService.MESSAGING_APPS,
 				onlinePayment(settings), settings.appearance()),
 				view(found, settings.tickets().infantsCountTowardMax(), imageUrl(found.id(), brand),
-						destinations(found.id()), vehicleNames(), settings.payment().defaultRule()));
+						destinations(found.id()), vehicleNames(), vehicleImages(), settings.payment().defaultRule()));
 	}
 
 	/**
@@ -1430,6 +1430,18 @@ public class PublicFormService {
 		return names;
 	}
 
+	/** Vehicle class cover images by id: the public URL the transfer form uses too; classes without one left out. */
+	private Map<UUID, String> vehicleImages() {
+		Map<UUID, String> urls = new java.util.HashMap<>();
+		this.jdbc.query("""
+				SELECT DISTINCT ON (vehicle_class_id) vehicle_class_id, id FROM vehicle_class_images
+				ORDER BY vehicle_class_id, position""", (rs) -> {
+			UUID classId = rs.getObject("vehicle_class_id", UUID.class);
+			urls.put(classId, "/api/public/vehicle-classes/" + classId + "/images/" + rs.getObject("id", UUID.class));
+		});
+		return urls;
+	}
+
 	/** The product's destinations that are on (batch 5), A to Z: {name, colour}. */
 	private List<PublicFormResponse.Destination> destinations(UUID productId) {
 		return this.jdbc.query("""
@@ -1441,6 +1453,7 @@ public class PublicFormService {
 
 	private static PublicFormResponse.Product view(Found found, boolean infantsCount, String imageUrl,
 			List<PublicFormResponse.Destination> destinations, Map<UUID, String> vehicleNames,
+			Map<UUID, String> vehicleImages,
 			ma.atlaswings.backoffice.product.ProductRequest.Payment defaultRule) {
 		ProductRequest p = found.product();
 		List<PublicFormResponse.Option> options = p.options()
@@ -1449,7 +1462,7 @@ public class PublicFormService {
 					o.startTimes(), o.included(), o.notIncluded(), o.prices(), PickupZones.of(o.pickup()),
 					capacityOf(p, o), OptionDefaults.guide(o.guide()), OptionDefaults.dropoff(o.dropoff()), o.privacy(),
 					OptionDefaults.itinerary(o.itinerary()), OptionDefaults.schedule(o).weekdays(),
-					peopleOf(p, o, infantsCount, vehicleNames), OptionDefaults.schedule(o).mode(),
+					peopleOf(p, o, infantsCount, vehicleNames, vehicleImages), OptionDefaults.schedule(o).mode(),
 					OptionDefaults.open(o) ? OptionDefaults.schedule(o).windows() : List.of(),
 					OptionDefaults.perkIds(p, o),
 					o.activeSafety().stream()
@@ -1483,7 +1496,7 @@ public class PublicFormService {
 
 	/** The option's people (V42): travelers or its types with label, ages and whether they count in seats. */
 	private static PublicFormResponse.OptionPeople peopleOf(ProductRequest product, Option option,
-			boolean infantsCount, Map<UUID, String> vehicleNames) {
+			boolean infantsCount, Map<UUID, String> vehicleNames, Map<UUID, String> vehicleImages) {
 		ProductRequest.OptionPeople people = OptionDefaults.people(product, option);
 		List<PublicFormResponse.OptionPeopleType> types = people.types()
 			.stream()
@@ -1503,7 +1516,7 @@ public class PublicFormService {
 						java.util.Comparator.nullsLast(java.util.Comparator.naturalOrder())))
 				.forEach((row) -> vehicles.add(new PublicFormResponse.Vehicle(row.vehicleClassId(),
 						vehicleNames.get(row.vehicleClassId()), row.maxPeople(), row.price(),
-						bySeat ? row.seatRanges() : null, row.priceRanges())));
+						bySeat ? row.seatRanges() : null, row.priceRanges(), vehicleImages.get(row.vehicleClassId()))));
 		}
 		return new PublicFormResponse.OptionPeople(people.mode(), types, vehicles, people.seatRule(),
 				people.priceRanges());

@@ -175,12 +175,19 @@ public final class PublicFormResponse {
 	 * @param price byVehicle: the whole vehicle; bySeat: its cheapest seat price (the product price; the day price
 	 * is in availability, keyed by vehicleClassId, and "vehicleClassId:from" for each bySeat range)
 	 * @param seatRanges bySeat only: {from, to, price, oldPrice}; null otherwise
+	 * @param imageUrl the class cover image (public, like the transfer form's cars), or null
 	 */
 	public record Vehicle(UUID vehicleClassId, String name, Integer maxPeople, java.math.BigDecimal price,
 			@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
 			List<ma.atlaswings.backoffice.product.ProductRequest.SeatRange> seatRanges,
 			@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
-			List<ma.atlaswings.backoffice.product.ProductRequest.SeatRange> priceRanges) {
+			List<ma.atlaswings.backoffice.product.ProductRequest.SeatRange> priceRanges, String imageUrl) {
+
+		public Vehicle(UUID vehicleClassId, String name, Integer maxPeople, java.math.BigDecimal price,
+				List<ma.atlaswings.backoffice.product.ProductRequest.SeatRange> seatRanges,
+				List<ma.atlaswings.backoffice.product.ProductRequest.SeatRange> priceRanges) {
+			this(vehicleClassId, name, maxPeople, price, seatRanges, priceRanges, null);
+		}
 
 		/** @param priceRanges batch 18: people from..to → the whole vehicle's price (the form shows the one for N) */
 		public Vehicle(UUID vehicleClassId, String name, Integer maxPeople, java.math.BigDecimal price,
