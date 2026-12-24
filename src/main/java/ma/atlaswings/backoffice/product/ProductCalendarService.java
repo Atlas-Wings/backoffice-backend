@@ -87,6 +87,7 @@ public class ProductCalendarService {
 	 */
 	@Transactional(readOnly = true)
 	public Calendar calendar(UUID id, UUID optionId, String from, String to, String month) {
+		ProductService.requireType(this.jdbc, id, ProductService.DAY_TRIP);
 		ProductService.Stored stored = this.products.load(id);
 		Option option = optionOrFirst(stored.product(), optionId, true);
 		LocalDate today = today();
@@ -132,6 +133,7 @@ public class ProductCalendarService {
 	 */
 	@Transactional
 	public Days change(UUID actorId, UUID id, DaysChange body) {
+		ProductService.requireType(this.jdbc, id, ProductService.DAY_TRIP);
 		lock(id);
 		ProductService.Stored stored = this.products.load(id);
 		LocalDate today = today();

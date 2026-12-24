@@ -388,7 +388,7 @@ public class CalendarService {
 				Long.class, withBrand(rule, args).toArray());
 		List<Object> productArgs = new ArrayList<>();
 		String products = productScope(rule, productArgs);
-		Long affected = this.jdbc.queryForObject("SELECT count(*) FROM products p WHERE p.active" + products,
+		Long affected = this.jdbc.queryForObject("SELECT count(*) FROM products p WHERE p.active AND p.type = 'DAY_TRIP'" + products,
 				Long.class, productArgs.toArray());
 		Example example = null;
 		if ("RAISE".equals(rule.kind()) && "OPTION".equals(rule.scope())) {
@@ -413,7 +413,7 @@ public class CalendarService {
 		}
 		else if ("RAISE".equals(rule.kind())) {
 			example = this.jdbc.query("""
-					SELECT p.id, p.name, p.price_from FROM products p WHERE p.price_from IS NOT NULL""" + products
+					SELECT p.id, p.name, p.price_from FROM products p WHERE p.price_from IS NOT NULL AND p.type = 'DAY_TRIP'""" + products
 					+ " ORDER BY p.active DESC, lower(p.name), p.id LIMIT 1", (rs, n) -> {
 				BigDecimal price = rs.getBigDecimal("price_from").setScale(2, RoundingMode.HALF_UP);
 				return new Example(rs.getObject("id", UUID.class), rs.getString("name"), price,

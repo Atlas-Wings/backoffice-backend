@@ -155,10 +155,20 @@ public class ProductService {
 		return list(search, categoryId, active, labelIds, List.of(), page, size, sort, year);
 	}
 
-	/** @param destinationIds products with any of these destinations (empty = no filter; batch 7) */
+	/** Every type (batch 25: day trips and transfers). */
 	@Transactional(readOnly = true)
 	public PageResponse<ProductResponse.Row> list(String search, UUID categoryId, Boolean active, List<UUID> labelIds,
 			List<UUID> destinationIds, int page, int size, String sort, Integer year) {
+		return list(search, categoryId, active, labelIds, destinationIds, null, page, size, sort, year);
+	}
+
+	/**
+	 * @param destinationIds products with any of these destinations (empty = no filter; batch 7)
+	 * @param type DAY_TRIP or TRANSFER (null = both)
+	 */
+	@Transactional(readOnly = true)
+	public PageResponse<ProductResponse.Row> list(String search, UUID categoryId, Boolean active, List<UUID> labelIds,
+			List<UUID> destinationIds, String type, int page, int size, String sort, Integer year) {
 		if (page < 0 || size < 1 || size > PAGE_SIZE_MAX) {
 			throw ApiException.badRequest("validation_error", "The request is not valid",
 					List.of("page: 0 or more; size: 1 to " + PAGE_SIZE_MAX));
@@ -170,6 +180,10 @@ public class ProductService {
 		}
 		if (year != null && (year < 2000 || year > 2100)) {
 			throw ApiException.badRequest("validation_error", "The request is not valid", List.of("year: 2000 to 2100"));
+		}
+		if (type != null && !TYPES.contains(type)) {
+			throw ApiException.badRequest("validation_error", "The request is not valid",
+					List.of("type: DAY_TRIP or TRANSFER"));
 		}
 		int chartYear = (year != null) ? year : LocalDate.ofInstant(this.clock.instant(), this.zone).getYear();
 		Tree tree = tree();
@@ -187,6 +201,10 @@ public class ProductService {
 				.append(String.join(",", Collections.nCopies(ids.size(), "?")))
 				.append(")");
 			args.addAll(ids);
+		}
+		if (type != null) {
+			where.append(" AND p.type = ?");
+			args.add(type);
 		}
 		if (active != null) {
 			where.append(" AND p.active = ?");
@@ -206,7 +224,7 @@ public class ProductService {
 		pageArgs.add(size);
 		pageArgs.add((long) page * size);
 		List<ProductResponse.Row> rows = this.jdbc.query("""
-				SELECT p.id, p.name, p.overview, p.category_id, p.active, p.updated_at, p.price_from, p.slug,
+				SELECT p.id, p.name, p.overview, p.category_id, p.active, p.updated_at, p.price_from, p.slug, p.type,
 				       p.price_from_old_price, (p.pickup ->> 'available')::boolean AS pickup_available,
 				       (SELECT CASE WHEN bool_or(s.seats IS NULL) THEN NULL ELSE coalesce(sum(s.seats), 0)::int END
 				        FROM (SELECT CASE WHEN o -> 'capacity' IS NOT NULL THEN (o -> 'capacity' ->> 'seatsPerDay')::int
@@ -225,7 +243,7 @@ public class ProductService {
 					rs.getBigDecimal("price_from"), rs.getBigDecimal("price_from_old_price"), CURRENCY,
 					rs.getObject("seats_per_day", Integer.class), rs.getBoolean("pickup_available"), this.usage.requestCount(id), months(this.usage.requestsPerMonth(id, chartYear)),
 					rs.getBoolean("active"), rs.getTimestamp("updated_at").toInstant(), rs.getString("slug"), List.of(),
-					List.of());
+					List.of(), rs.getString("type"));
 		}, pageArgs.toArray());
 		Map<UUID, List<LabelService.LabelRef>> labels = this.labels
 			.ofProducts(rows.stream().map(ProductResponse.Row::id).toList());
@@ -236,7 +254,7 @@ public class ProductService {
 					r.mainImageUrl(), r.optionCount(), r.priceFrom(), r.priceFromOldPrice(), r.currency(),
 					r.seatsPerDay(), r.pickupAvailable(), r.requestCount(), r.requestsPerMonth(), r.active(),
 					r.updatedAt(), r.slug(), labels.getOrDefault(r.id(), List.of()),
-					places.getOrDefault(r.id(), List.of())))
+					places.getOrDefault(r.id(), List.of()), r.type()))
 			.toList();
 		long totalItems = (total != null) ? total : 0;
 		return new PageResponse<>(rows, page, size, totalItems, (int) ((totalItems + size - 1) / size));
@@ -244,6 +262,7 @@ public class ProductService {
 
 	@Transactional(readOnly = true)
 	public ProductResponse get(UUID id) {
+		requireType(this.jdbc, id, DAY_TRIP);
 		return response(load(id), tree());
 	}
 
@@ -303,6 +322,7 @@ public class ProductService {
 	@Transactional
 	public ProductResponse update(UUID actorId, UUID id, ProductRequest body) {
 		requireNotSystem(id);
+		requireType(this.jdbc, id, DAY_TRIP);
 		Stored stored = load(id);
 		Tree tree = tree();
 		ProductRequest before = stored.product();
@@ -703,7 +723,7 @@ public class ProductService {
 				: new SlugCheck(true, normalized, null);
 	}
 
-	private boolean slugTaken(String slug, UUID excludeId) {
+	boolean slugTaken(String slug, UUID excludeId) {
 		Integer count = this.jdbc.queryForObject("SELECT count(*) FROM products WHERE slug = ? AND id <> ?",
 				Integer.class, slug, (excludeId != null) ? excludeId : new UUID(0, 0));
 		return count != null && count > 0;
@@ -731,6 +751,42 @@ public class ProductService {
 					VALUES (?, ?, ?, ?, ?, ?, ?)""", UUID.randomUUID(), productId, i + 1, faqs.get(i).question(),
 					faqs.get(i).answer(), now, now);
 		}
+	}
+
+	public static final String DAY_TRIP = "DAY_TRIP";
+
+	public static final String TRANSFER = "TRANSFER";
+
+	static final List<String> TYPES = List.of(DAY_TRIP, TRANSFER);
+
+	/**
+	 * The product exists and has this type (batch 25).
+	 * @throws ApiException 404 product_not_found, 409 wrong_product_type
+	 */
+	static void requireType(JdbcTemplate jdbc, UUID id, String type) {
+		List<String> found = jdbc.queryForList("SELECT type FROM products WHERE id = ?", String.class, id);
+		if (found.isEmpty()) {
+			throw notFound();
+		}
+		if (!type.equals(found.get(0))) {
+			throw new ApiException(HttpStatus.CONFLICT, "wrong_product_type", TRANSFER.equals(found.get(0))
+					? "This product is a transfer: use /api/transfer-products." : "This product is a day trip: use /api/products.");
+		}
+	}
+
+	/** DAY_TRIP or TRANSFER. @throws ApiException 404 product_not_found */
+	public String typeOf(UUID id) {
+		List<String> found = this.jdbc.queryForList("SELECT type FROM products WHERE id = ?", String.class, id);
+		if (found.isEmpty()) {
+			throw notFound();
+		}
+		return found.get(0);
+	}
+
+	/** A category for a new or moved product: null when fine, else why not. keep = its current category. */
+	String categoryProblem(UUID categoryId, UUID keep) {
+		Tree tree = tree();
+		return (categoryId.equals(keep) && tree.contains(categoryId)) ? null : tree.problem(categoryId);
 	}
 
 	static ApiException notFound() {

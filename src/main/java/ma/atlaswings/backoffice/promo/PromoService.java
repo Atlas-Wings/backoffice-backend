@@ -462,7 +462,7 @@ public class PromoService {
 			if (products.isEmpty()) {
 				reasons.add("productIds: choose at least one product");
 			}
-			else if (count("SELECT count(*) FROM products WHERE id = ANY (?)", products) != products.size()) {
+			else if (count("SELECT count(*) FROM products WHERE id = ANY (?) AND type = 'DAY_TRIP'", products) != products.size()) {
 				reasons.add("productIds: a product does not exist");
 			}
 		}

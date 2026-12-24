@@ -44,10 +44,14 @@ public class ProductController {
 
 	private final ProductCalendarService calendar;
 
-	public ProductController(ProductService products, ProductImageService images, ProductCalendarService calendar) {
+	private final TransferProductService transfers;
+
+	public ProductController(ProductService products, ProductImageService images, ProductCalendarService calendar,
+			TransferProductService transfers) {
 		this.products = products;
 		this.images = images;
 		this.calendar = calendar;
+		this.transfers = transfers;
 	}
 
 	@Operation(summary = "What the edit page needs", description = "The category tree (visible: active and every "
@@ -63,17 +67,18 @@ public class ProductController {
 			+ "and all its sub-categories. sort: name (default), -name, updatedAt, -updatedAt, priceFrom, "
 			+ "-priceFrom. size 1-100. Each row has requestsPerMonth (12 numbers, Jan..Dec of year, default "
 			+ "this year; zeros until Module 4). labelIds and destinationId (repeatable): any of them. Rows have "
-			+ "labels and destinations.")
+			+ "labels and destinations. type: DAY_TRIP or TRANSFER (left out = both); rows have type.")
 	@RequiresPermission("products.view")
 	@GetMapping
 	public PageResponse<ProductResponse.Row> list(@RequestParam(required = false) String search,
 			@RequestParam(required = false) UUID categoryId, @RequestParam(required = false) Boolean active,
 			@RequestParam(required = false) java.util.List<UUID> labelIds,
 			@RequestParam(required = false) java.util.List<UUID> destinationId,
+			@RequestParam(required = false) String type,
 			@RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "25") int size,
 			@RequestParam(required = false) String sort, @RequestParam(required = false) Integer year) {
 		return this.products.list(search, categoryId, active, (labelIds != null) ? labelIds : java.util.List.of(),
-				(destinationId != null) ? destinationId : java.util.List.of(), page, size, sort, year);
+				(destinationId != null) ? destinationId : java.util.List.of(), type, page, size, sort, year);
 	}
 
 	@Operation(summary = "Is this website slug free?",
@@ -111,17 +116,25 @@ public class ProductController {
 		return this.products.update(actor.id(), id, body);
 	}
 
-	@Operation(summary = "Turn a product on")
+	@Operation(summary = "Turn a product on", description = "A transfer (batch 25): Publish, after the publish "
+			+ "checks (400 cannot_publish); returns the transfer product.")
 	@RequiresPermission("products.toggle")
 	@PostMapping("/{id}/activate")
-	public ProductResponse activate(@AuthenticationPrincipal AuthUser actor, @PathVariable UUID id) {
+	public Object activate(@AuthenticationPrincipal AuthUser actor, @PathVariable UUID id) {
+		if (ProductService.TRANSFER.equals(this.products.typeOf(id))) {
+			return this.transfers.setPublished(actor.id(), id, true);
+		}
 		return this.products.setActive(actor.id(), id, true);
 	}
 
-	@Operation(summary = "Turn a product off", description = "Hidden from the booking forms; its requests stay.")
+	@Operation(summary = "Turn a product off", description = "Hidden from the booking forms; its requests stay. A "
+			+ "transfer goes back to Draft; returns the transfer product.")
 	@RequiresPermission("products.toggle")
 	@PostMapping("/{id}/deactivate")
-	public ProductResponse deactivate(@AuthenticationPrincipal AuthUser actor, @PathVariable UUID id) {
+	public Object deactivate(@AuthenticationPrincipal AuthUser actor, @PathVariable UUID id) {
+		if (ProductService.TRANSFER.equals(this.products.typeOf(id))) {
+			return this.transfers.setPublished(actor.id(), id, false);
+		}
 		return this.products.setActive(actor.id(), id, false);
 	}
 

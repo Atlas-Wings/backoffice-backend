@@ -1360,8 +1360,9 @@ public class PublicFormService {
 		catch (IllegalArgumentException ex) {
 			throw productError(HttpStatus.NOT_FOUND, "product_not_found", "This product does not exist", brand);
 		}
-		// System products (the transfer form's "Transfer", V51) are never on the booking form.
-		if (!this.jdbc.queryForList("SELECT id FROM products WHERE id = ? AND system_key IS NOT NULL", UUID.class, id)
+		// System products (the transfer form's "Transfer", V51) and transfer products are never on the booking form.
+		if (!this.jdbc.queryForList("SELECT id FROM products WHERE id = ? AND (system_key IS NOT NULL OR type <> 'DAY_TRIP')",
+				UUID.class, id)
 			.isEmpty()) {
 			throw productError(HttpStatus.NOT_FOUND, "product_not_found", "This product does not exist", brand);
 		}
