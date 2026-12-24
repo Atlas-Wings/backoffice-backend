@@ -33,6 +33,24 @@ class BillingPdfTests {
 	private static final Path OUT = Path.of("target", "billing-pdf");
 
 	@Test
+	void theWarmUpRendersAReceiptAndAnInvoiceAndCanBeTurnedOff() {
+		List<String> made = new ArrayList<>();
+		BillingPdf counting = new BillingPdf(ZONE, new BillingIssuers(null, null)) {
+			@Override
+			public byte[] pdf(Billing.Stored doc) {
+				byte[] bytes = super.pdf(doc);
+				made.add(doc.type() + ":" + new String(bytes, 0, 5, java.nio.charset.StandardCharsets.US_ASCII));
+				return bytes;
+			}
+		};
+		new BillingPdfWarmup(counting, true).run();
+		assertThat(made).containsExactly("RECEIPT:%PDF-", "INVOICE:%PDF-");
+		made.clear();
+		new BillingPdfWarmup(counting, false).warm();
+		assertThat(made).isEmpty();
+	}
+
+	@Test
 	void theReceiptIsAProFormaFromTheLlc() throws Exception {
 		BillingPdf pdf = new BillingPdf(ZONE, new BillingIssuers(null, null));
 		List<Map<String, Object>> lines = new ArrayList<>();
