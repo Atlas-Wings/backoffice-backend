@@ -190,7 +190,13 @@ public enum AuditAction {
 	INTEGRATION_KEY_DEACTIVATED(AuditCategory.CONFIG),
 	INTEGRATION_KEY_REMOVED(AuditCategory.CONFIG),
 	/** Tried with its service ({@code newValue.ok}). */
-	INTEGRATION_KEY_TESTED(AuditCategory.CONFIG);
+	INTEGRATION_KEY_TESTED(AuditCategory.CONFIG),
+	/**
+	 * Batch 24: a service's Test | Live switch (target INTEGRATION_SERVICE, the service code; {service, slot}). Slot
+	 * values use the INTEGRATION_KEY_* actions above with {service, kind, slot, last4} (source "env" for the startup
+	 * import, by SYSTEM).
+	 */
+	INTEGRATION_MODE_SWITCHED(AuditCategory.CONFIG);
 
 	private final AuditCategory category;
 

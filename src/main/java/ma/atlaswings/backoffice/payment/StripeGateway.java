@@ -44,7 +44,7 @@ public class StripeGateway implements PaymentGateway {
 	}
 
 	/**
-	 * The active keys of Settings › Integrations (batch 15) first; the env values when no key of that kind is on.
+	 * The keys of the active slot of Settings › Integrations (batch 24); the env values only when that slot is empty.
 	 */
 	@Autowired
 	public StripeGateway(@Value("${app.payments.stripe.secret-key:}") String secretKey,

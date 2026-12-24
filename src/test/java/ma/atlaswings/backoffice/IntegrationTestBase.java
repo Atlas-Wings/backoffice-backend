@@ -79,7 +79,7 @@ public abstract class IntegrationTestBase {
 	protected FakeKeyChecker keyChecker;
 
 	@Autowired
-	private ma.atlaswings.backoffice.integration.IntegrationKeys integrationKeys;
+	protected ma.atlaswings.backoffice.integration.IntegrationKeys integrationKeys;
 
 	@Autowired
 	private AuthService authService;
@@ -140,6 +140,7 @@ public abstract class IntegrationTestBase {
 		this.keyChecker.reset();
 		// Keys kept in Settings › Integrations would change Stripe, Resend, Maps and Turnstile for every test.
 		this.jdbc.update("DELETE FROM integration_keys");
+		this.jdbc.update("DELETE FROM integration_modes");
 		this.integrationKeys.changed();
 		this.jdbc.update("DELETE FROM bookings");
 		this.jdbc.update("DELETE FROM calendar_rules");

@@ -22,9 +22,10 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * Settings › Integrations (design/batch-15/integrations-contract.md). OWNER only. Add, replace, activate, deactivate
- * and remove need {password}: 403 invalid_password (attemptsLeft), 423 locked. 400 invalid_key {reasons}, 404
- * key_not_found. A key's value is never returned: only last4.
+ * Settings › Integrations (batch 24: design/batch-24/integrations-v2-contract.md). OWNER only. One card per service;
+ * every service but Google Maps has a Test and a Live slot and a Test | Live switch. Google Maps keeps its list of keys
+ * (/api/integrations/keys, batch 15). Writes need {password}: 403 invalid_password (attemptsLeft), 423 locked. 400
+ * invalid_key {reasons}, 404 key_not_found. A key's value is never returned: only last4.
  */
 @Tag(name = "Integrations")
 @RestController
@@ -33,9 +34,76 @@ public class IntegrationController {
 
 	private final IntegrationKeyService service;
 
-	public IntegrationController(IntegrationKeyService service) {
+	private final IntegrationSlotService slots;
+
+	public IntegrationController(IntegrationKeyService service, IntegrationSlotService slots) {
 		this.service = service;
+		this.slots = slots;
 	}
+
+	// ---------------------------------------------------------------- batch 24: one page, Test/Live slots
+
+	@Operation(summary = "Every service's card (OWNER only)",
+			description = "In page order: stripe, resend, turnstile, maps, whatsapp. Slotted: activeSlot + slots {test, "
+					+ "live}; Google Maps: keys.")
+	@RequiresPermission(ownerOnly = true)
+	@GetMapping("/api/integrations")
+	public List<IntegrationSlotService.Card> cards() {
+		return this.slots.cards();
+	}
+
+	@Operation(summary = "One service's card (OWNER only)", description = "400 invalid_key (service).")
+	@RequiresPermission(ownerOnly = true)
+	@GetMapping("/api/integrations/{service}")
+	public IntegrationSlotService.Card card(@PathVariable String service) {
+		return this.slots.card(service);
+	}
+
+	@Operation(summary = "Set or replace a slot's value (OWNER only)",
+			description = "{value, password}. Tested right away. Stripe: a Test slot takes sk_test_/rk_test_/pk_test_, a "
+					+ "Live slot sk_live_/rk_live_/pk_live_. The answer is the service's card.")
+	@RequiresPermission(ownerOnly = true)
+	@PutMapping("/api/integrations/{service}/slots/{slot}/{kind}")
+	public IntegrationSlotService.Card saveSlot(@AuthenticationPrincipal AuthUser actor, @PathVariable String service,
+			@PathVariable String slot, @PathVariable String kind,
+			@RequestBody(required = false) IntegrationSlotService.ValueRequest body) {
+		this.slots.save(actor.id(), service, slot, kind, body);
+		this.slots.test(actor.id(), service, slot, kind);
+		return this.slots.card(service);
+	}
+
+	@Operation(summary = "Remove a slot's value (OWNER only)",
+			description = "{password}. Not from the active slot: 409 slot_active. The answer is the service's card.")
+	@RequiresPermission(ownerOnly = true)
+	@PostMapping("/api/integrations/{service}/slots/{slot}/{kind}/remove")
+	public IntegrationSlotService.Card removeSlot(@AuthenticationPrincipal AuthUser actor, @PathVariable String service,
+			@PathVariable String slot, @PathVariable String kind,
+			@RequestBody(required = false) IntegrationKeyService.PasswordRequest body) {
+		this.slots.remove(actor.id(), service, slot, kind, body);
+		return this.slots.card(service);
+	}
+
+	@Operation(summary = "Test a slot's value now (OWNER only)", description = "The answer is the service's card.")
+	@RequiresPermission(ownerOnly = true)
+	@PostMapping("/api/integrations/{service}/slots/{slot}/{kind}/test")
+	public IntegrationSlotService.Card testSlot(@AuthenticationPrincipal AuthUser actor, @PathVariable String service,
+			@PathVariable String slot, @PathVariable String kind) {
+		this.slots.test(actor.id(), service, slot, kind);
+		return this.slots.card(service);
+	}
+
+	@Operation(summary = "Switch a service to Test or Live (OWNER only)",
+			description = "{slot: test|live, password}. 409 slot_incomplete {reasons: [\"publishable_key: missing\"]}. "
+					+ "The app uses the new slot right away. The answer is the service's card.")
+	@RequiresPermission(ownerOnly = true)
+	@PostMapping("/api/integrations/{service}/mode")
+	public IntegrationSlotService.Card mode(@AuthenticationPrincipal AuthUser actor, @PathVariable String service,
+			@RequestBody(required = false) IntegrationSlotService.ModeRequest body) {
+		this.slots.switchTo(actor.id(), service, body);
+		return this.slots.card(service);
+	}
+
+	// ---------------------------------------------------------------- batch 15 (Google Maps' list of keys)
 
 	@Operation(summary = "The services and their kinds of keys (OWNER only)")
 	@RequiresPermission(ownerOnly = true)
@@ -53,7 +121,8 @@ public class IntegrationController {
 		return ma.atlaswings.backoffice.configuration.BrandController.image(this.service.logo(service), false);
 	}
 
-	@Operation(summary = "A service's keys (OWNER only)", description = "Sorted by name. 400 invalid_key (service).")
+	@Operation(summary = "Google Maps' keys (OWNER only)",
+			description = "?service=maps. Sorted by name. 400 invalid_key (other services have slots).")
 	@RequiresPermission(ownerOnly = true)
 	@GetMapping("/api/integrations/keys")
 	public List<IntegrationKeyService.Key> keys(@RequestParam(required = false) String service) {

@@ -8,7 +8,7 @@ import java.util.Map;
 import ma.atlaswings.backoffice.payment.StripeGateway;
 import org.junit.jupiter.api.Test;
 
-/** Stripe takes the active keys of Settings › Integrations first, the env values otherwise (made-up values). */
+/** Stripe takes the active slot's keys first, the env values only when that slot is empty (made-up values). */
 class StripeGatewayKeysTests {
 
 	/** Active keys without a database. */
@@ -23,6 +23,11 @@ class StripeGatewayKeysTests {
 		@Override
 		public String active(String service, String kind) {
 			return this.active.get(service + "." + kind);
+		}
+
+		@Override
+		protected boolean slotEmpty(String service) {
+			return this.active.keySet().stream().noneMatch((k) -> k.startsWith(service + "."));
 		}
 
 	}
@@ -43,6 +48,13 @@ class StripeGatewayKeysTests {
 		assertThat(gateway.webhookReady()).isTrue();
 		assertThat(gateway.publishableKey()).isEqualTo("pk_live_dbMadeUp");
 		assertThat(gateway.dashboardUrl("pi_1")).isEqualTo("https://dashboard.stripe.com/payments/pi_1");
+
+		// A slot with some keys: no env value for the missing kind.
+		Keys partial = new Keys();
+		partial.active.put("stripe.secret_key", "sk_live_dbMadeUp");
+		StripeGateway mixed = new StripeGateway("sk_test_envMadeUp", "whsec_envMadeUp", "pk_test_envMadeUp", partial);
+		assertThat(mixed.webhookReady()).isFalse();
+		assertThat(mixed.publishableKey()).isNull();
 
 		// No env and no key: not available.
 		StripeGateway empty = new StripeGateway("", "", "", new Keys());

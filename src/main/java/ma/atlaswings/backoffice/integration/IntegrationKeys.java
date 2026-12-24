@@ -16,8 +16,10 @@ import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 /**
- * The active key of each kind, for the services that use them (Stripe, Resend, Maps, Turnstile). Null = no key of
- * that kind is on: the caller falls back to its env value. Kept in memory; every change clears it (after commit).
+ * The key of each kind that the services use (Stripe, Resend, Maps, Turnstile, WhatsApp). Slotted services (batch 24):
+ * the value in the active slot (Test | Live); the env value is used only when the active slot has no value at all
+ * for that service (a warning is logged). Google Maps: its key that is on, else the env value. Kept in memory; every
+ * change clears it (after commit).
  */
 @Component
 public class IntegrationKeys {
@@ -30,23 +32,67 @@ public class IntegrationKeys {
 
 	private final Map<String, Optional<String>> cache = new ConcurrentHashMap<>();
 
+	private final java.util.Set<String> warned = ConcurrentHashMap.newKeySet();
+
+	/** Services whose stored value could not be decrypted (e.g. a new encryption key): the env value is used. */
+	private final java.util.Set<String> unreadable = ConcurrentHashMap.newKeySet();
+
 	public IntegrationKeys(JdbcTemplate jdbc, SecretCipher cipher) {
 		this.jdbc = jdbc;
 		this.cipher = cipher;
 	}
 
-	/** The active key of this kind, or null. */
+	/** The key of this kind the service uses now (active slot, or Maps' key that is on), or null. */
 	public String active(String service, String kind) {
 		return this.cache.computeIfAbsent(service + "." + kind, (k) -> load(service, kind)).orElse(null);
 	}
 
-	/** The active key of this kind, else the fallback (an env value; blank = null). */
+	/**
+	 * The key of this kind, else the fallback (an env value; blank = null). Slotted services use the fallback only when
+	 * their active slot holds no value at all.
+	 */
 	public String activeOr(String service, String kind, String fallback) {
 		String key = active(service, kind);
 		if (key != null) {
 			return key;
 		}
-		return (fallback != null && !fallback.isBlank()) ? fallback.strip() : null;
+		String env = (fallback != null && !fallback.isBlank()) ? fallback.strip() : null;
+		if (env == null) {
+			return null;
+		}
+		boolean slotted = IntegrationCatalog.service(service).map(IntegrationCatalog.Service::slotted).orElse(false);
+		if (slotted) {
+			if (!slotEmpty(service) && !this.unreadable.contains(service)) {
+				return null;
+			}
+			if (this.warned.add(service)) {
+				logger.warn("Integrations: the active {} slot is empty; using the server's env value", service);
+			}
+		}
+		return env;
+	}
+
+	/** The service's active slot (test or live); null for Google Maps. */
+	public String activeSlot(String service) {
+		IntegrationCatalog.Service def = IntegrationCatalog.service(service).orElse(null);
+		if (def == null || !def.slotted()) {
+			return null;
+		}
+		return this.cache.computeIfAbsent("mode." + service, (k) -> Optional.of(this.jdbc
+			.queryForList("SELECT active_slot FROM integration_modes WHERE service = ?", String.class, service)
+			.stream()
+			.findFirst()
+			.orElse(def.defaultSlot()))).orElse(def.defaultSlot());
+	}
+
+	/** Whether the service's active slot holds no value at all (then the env value may be used). */
+	protected boolean slotEmpty(String service) {
+		return this.cache.computeIfAbsent("empty." + service, (k) -> {
+			Integer count = this.jdbc.queryForObject(
+					"SELECT count(*) FROM integration_keys WHERE service = ? AND slot = ?", Integer.class, service,
+					activeSlot(service));
+			return (count == null || count == 0) ? Optional.of("empty") : Optional.empty();
+		}).isPresent();
 	}
 
 	/**
@@ -55,6 +101,8 @@ public class IntegrationKeys {
 	 */
 	public void changed() {
 		this.cache.clear();
+		this.warned.clear();
+		this.unreadable.clear();
 		if (TransactionSynchronizationManager.isSynchronizationActive()) {
 			TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
 				@Override
@@ -75,13 +123,19 @@ public class IntegrationKeys {
 
 	private Optional<String> load(String service, String kind) {
 		try {
-			List<String> rows = this.jdbc.queryForList(
-					"SELECT value_enc FROM integration_keys WHERE service = ? AND kind = ? AND active", String.class,
-					service, kind);
+			String slot = activeSlot(service);
+			List<String> rows = (slot != null)
+					? this.jdbc.queryForList(
+							"SELECT value_enc FROM integration_keys WHERE service = ? AND kind = ? AND slot = ?",
+							String.class, service, kind, slot)
+					: this.jdbc.queryForList(
+							"SELECT value_enc FROM integration_keys WHERE service = ? AND kind = ? AND active AND slot IS NULL",
+							String.class, service, kind);
 			return rows.isEmpty() ? Optional.empty() : Optional.of(decrypt(rows.get(0)));
 		}
 		catch (RuntimeException ex) {
 			// Never the value: only that it could not be read (e.g. the encryption key changed). Env fallback.
+			this.unreadable.add(service);
 			logger.warn("Integrations: the active {} {} key could not be read ({}); using the env value", service, kind,
 					ex.getClass().getSimpleName());
 			return Optional.empty();

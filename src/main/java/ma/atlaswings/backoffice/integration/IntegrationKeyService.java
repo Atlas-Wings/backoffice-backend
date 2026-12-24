@@ -138,13 +138,22 @@ public class IntegrationKeyService {
 			.toList();
 	}
 
-	/** @throws ApiException 400 invalid_key (unknown service) */
+	/**
+	 * Google Maps' keys (the other services have Test/Live slots since batch 24: IntegrationSlotService).
+	 * @throws ApiException 400 invalid_key (unknown or slotted service)
+	 */
 	@Transactional(readOnly = true)
 	public List<Key> list(String service) {
-		if (service == null || IntegrationCatalog.service(service).isEmpty()) {
+		if (listService(service) == null) {
 			throw invalid(List.of("service: one of " + serviceCodes()));
 		}
-		return this.jdbc.query(SELECT + " WHERE k.service = ? ORDER BY lower(k.name), k.created_at", this::key, service);
+		return this.jdbc.query(SELECT + " WHERE k.service = ? AND k.slot IS NULL ORDER BY lower(k.name), k.created_at",
+				this::key, service);
+	}
+
+	/** A service with a list of keys (not slotted), or null. */
+	private static IntegrationCatalog.Service listService(String code) {
+		return (code != null) ? IntegrationCatalog.service(code).filter((s) -> !s.slotted()).orElse(null) : null;
 	}
 
 	// ---------------------------------------------------------------- writes (owner's password)
@@ -159,7 +168,7 @@ public class IntegrationKeyService {
 			throw invalid(List.of("body: required"));
 		}
 		List<String> reasons = new ArrayList<>();
-		IntegrationCatalog.Service service = IntegrationCatalog.service(body.service()).orElse(null);
+		IntegrationCatalog.Service service = listService(body.service());
 		IntegrationCatalog.Kind kind = null;
 		if (service == null) {
 			reasons.add("service: one of " + serviceCodes());
@@ -181,7 +190,8 @@ public class IntegrationKeyService {
 		}
 		checkPassword(actorId, body.password());
 		lockKind(service.service(), kind.kind());
-		Integer count = this.jdbc.queryForObject("SELECT count(*) FROM integration_keys WHERE service = ? AND kind = ?",
+		Integer count = this.jdbc.queryForObject(
+				"SELECT count(*) FROM integration_keys WHERE service = ? AND kind = ? AND slot IS NULL",
 				Integer.class, service.service(), kind.kind());
 		boolean active = (count == null || count == 0) || Boolean.TRUE.equals(body.active());
 		if (active) {
@@ -313,7 +323,7 @@ public class IntegrationKeyService {
 	/** @throws ApiException 404 key_not_found */
 	@Transactional(readOnly = true)
 	public Key get(UUID id) {
-		List<Key> found = this.jdbc.query(SELECT + " WHERE k.id = ?", this::key, id);
+		List<Key> found = this.jdbc.query(SELECT + " WHERE k.id = ? AND k.slot IS NULL", this::key, id);
 		if (found.isEmpty()) {
 			throw notFound();
 		}
@@ -332,7 +342,7 @@ public class IntegrationKeyService {
 
 	private Row row(UUID id) {
 		List<Row> rows = (id == null) ? List.of() : this.jdbc.query(
-				"SELECT service, kind, name, last4, active, value_enc FROM integration_keys WHERE id = ?",
+				"SELECT service, kind, name, last4, active, value_enc FROM integration_keys WHERE id = ? AND slot IS NULL",
 				(rs, n) -> new Row(rs.getString("service"), rs.getString("kind"), rs.getString("name"),
 						rs.getString("last4"), rs.getBoolean("active"), rs.getString("value_enc")), id);
 		if (rows.isEmpty()) {
@@ -367,7 +377,7 @@ public class IntegrationKeyService {
 	}
 
 	/** The owner's current password; a wrong one counts like a wrong login (the 5th locks, as for 2FA). */
-	private void checkPassword(UUID actorId, String password) {
+	void checkPassword(UUID actorId, String password) {
 		User user = this.users.findByIdForUpdate(actorId).orElseThrow(ApiException::unauthorized);
 		Instant now = this.clock.instant();
 		if (user.isLocked(now)) {
@@ -407,7 +417,7 @@ public class IntegrationKeyService {
 		return name;
 	}
 
-	private static String value(String raw, IntegrationCatalog.Kind kind, List<String> reasons) {
+	static String value(String raw, IntegrationCatalog.Kind kind, List<String> reasons) {
 		String value = (raw != null) ? raw.strip() : "";
 		if (!VALUE.matcher(value).matches()) {
 			reasons.add("value: 8 to 500 characters, no spaces");
@@ -424,7 +434,7 @@ public class IntegrationKeyService {
 		return value;
 	}
 
-	private static String last4(String value) {
+	static String last4(String value) {
 		return value.substring(value.length() - 4);
 	}
 
@@ -444,7 +454,8 @@ public class IntegrationKeyService {
 	}
 
 	private static String serviceCodes() {
-		return String.join(", ", IntegrationCatalog.SERVICES.stream().map(IntegrationCatalog.Service::service).toList());
+		return String.join(", ", IntegrationCatalog.SERVICES.stream().filter((s) -> !s.slotted())
+			.map(IntegrationCatalog.Service::service).toList()) + " (the other services: /api/integrations/{service})";
 	}
 
 	private static ApiException invalid(List<String> reasons) {
