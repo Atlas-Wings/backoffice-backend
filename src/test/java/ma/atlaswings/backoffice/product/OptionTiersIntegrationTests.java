@@ -14,7 +14,7 @@ import org.junit.jupiter.api.Test;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
-/** Design t6e: a tier per product option; required on every save (owner, 2026-12-24). */
+/** Design t6e: a tier per product option; optional again (owner, 2026-12-24). */
 class OptionTiersIntegrationTests extends IntegrationTestBase {
 
 	private static final JsonMapper JSON = JsonMapper.builder().build();
@@ -56,12 +56,16 @@ class OptionTiersIntegrationTests extends IntegrationTestBase {
 	@Test
 	void eachOptionHasAnOptionalTier() throws Exception {
 		Client owner = loggedIn("owner@example.com");
-		// Every option needs one: left out, null or "" is refused.
+		// Left out, null or "" all mean no tier.
 		HttpResponse<String> none = owner.post("/api/products", product(option(null, "A", "\"PREMIUM\""),
 				option(null, "C", null), option(null, "D", "\"\""), option(null, "E", "null")));
-		assertThat(none.statusCode()).isEqualTo(400);
-		assertThat(none.body()).contains("options[1].tier: choose a tier", "options[2].tier: choose a tier",
-				"options[3].tier: choose a tier").doesNotContain("options[0].tier");
+		assertThat(none.statusCode()).as(none.body()).isEqualTo(201);
+		JsonNode n = JSON.readTree(none.body()).get("options");
+		assertThat(n.get(0).get("tier").asString()).isEqualTo("PREMIUM");
+		for (int i = 1; i <= 3; i++) {
+			assertThat(n.get(i).get("tier").isNull()).as("option " + i).isTrue();
+		}
+		this.jdbc.update("DELETE FROM products WHERE id = ?::uuid", JSON.readTree(none.body()).get("id").asString());
 		HttpResponse<String> made = owner.post("/api/products", product(option(null, "A", "\"PREMIUM\""),
 				option(null, "B", "\"PREMIUM\"")));
 		assertThat(made.statusCode()).as(made.body()).isEqualTo(201);
@@ -91,14 +95,16 @@ class OptionTiersIntegrationTests extends IntegrationTestBase {
 		HttpResponse<String> bad = owner.post("/api/products", product(option(null, "A", "\"GOLD\"")));
 		assertThat(bad.statusCode()).isEqualTo(400);
 		assertThat(bad.body()).contains(
-				"options[0].tier: one of STARTER, CLASSIC, MOST_POPULAR, PREMIUM, ULTIMATE");
+				"options[0].tier: null or one of STARTER, CLASSIC, MOST_POPULAR, PREMIUM, ULTIMATE");
 		// An option stored before the rule keeps null (no data change) and the public form sends null.
 		this.jdbc.update("UPDATE products SET options = jsonb_set(options, '{1,tier}', 'null') WHERE id = ?::uuid", id);
 		assertThat(JSON.readTree(owner.get("/api/products/" + id).body()).get("options").get(1).get("tier").isNull())
 			.isTrue();
-		// Saving it again then needs a tier.
-		assertThat(owner.put("/api/products/" + id, product(option(o.get(0).get("id").asString(), "A", "\"PREMIUM\""),
-				option(o.get(1).get("id").asString(), "B", null))).body()).contains("options[1].tier: choose a tier");
+		// Saving it again without a tier is fine.
+		HttpResponse<String> kept = owner.put("/api/products/" + id, product(
+				option(o.get(0).get("id").asString(), "A", "\"PREMIUM\""), option(o.get(1).get("id").asString(), "B", null)));
+		assertThat(kept.statusCode()).as(kept.body()).isEqualTo(200);
+		assertThat(JSON.readTree(kept.body()).get("options").get(1).get("tier").isNull()).isTrue();
 		// The database refuses one too.
 		assertThatThrownBy(() -> this.jdbc.update("""
 				UPDATE products SET options = jsonb_set(options, '{0,tier}', '"GOLD"') WHERE id = ?::uuid""", id))

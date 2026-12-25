@@ -982,17 +982,15 @@ final class ProductRules {
 		}
 	}
 
-	/** Required (owner, Update 2): migrated options have null and must get one on the next save. */
-	/** Design t6e: an option's tier. Owner, 2026-12-24: required on every save (stored options may still be null). */
+	/** Design t6e: an option's optional tier. Owner, 2026-12-24: not required; left out, null or "" = no tier. */
 	public static final List<String> TIERS = List.of("STARTER", "CLASSIC", "MOST_POPULAR", "PREMIUM", "ULTIMATE");
 
 	static String tier(String value, String at, List<String> reasons) {
 		if (value == null || value.isBlank()) {
-			reasons.add(at + ": choose a tier");
 			return null;
 		}
 		if (!TIERS.contains(value.strip())) {
-			reasons.add(at + ": one of " + String.join(", ", TIERS));
+			reasons.add(at + ": null or one of " + String.join(", ", TIERS));
 			return null;
 		}
 		return value.strip();
