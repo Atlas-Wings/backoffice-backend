@@ -235,7 +235,7 @@ class OptionCapacityGuideDropoffIntegrationTests extends IntegrationTestBase {
 		assertThat(withGuide.get("guide").get("type").asString()).isEqualTo("local");
 		assertThat(withGuide.get("guide").get("languages").toString()).isEqualTo("[\"en\",\"other\"]");
 		assertThat(withGuide.get("dropoff").get("address").asString()).isEqualTo("Riad Yasmine, Medina");
-		assertThat(withGuide.get("cardText").asString()).contains("Guide: Local guide (en, Tamazight), 30.00 EUR",
+		assertThat(withGuide.get("cardText").asString()).contains("Guide: Local guide (English, Tamazight), 30.00 EUR",
 				"Drop-off: Riad Yasmine, Medina");
 		this.jdbc.update("DELETE FROM bookings");
 		JsonNode without = booking(reference(visitor.post("/api/public/requests", request(this.small, 2, null))));
@@ -248,7 +248,7 @@ class OptionCapacityGuideDropoffIntegrationTests extends IntegrationTestBase {
 		assertThat(included.get("guide").get("price").isNull()).isTrue();
 		assertThat(included.get("total").decimalValue()).isEqualByComparingTo("20");
 		assertThat(included.get("dropoff").get("mode").asString()).isEqualTo("samePickup");
-		assertThat(included.get("cardText").asString()).contains("Guide: Certified guide (en, fr), included",
+		assertThat(included.get("cardText").asString()).contains("Guide: Certified guide (English, French), included",
 				"Drop-off: Same as pickup");
 		// The form's public option shows them.
 		JsonNode options = ok(visitor.get("/api/public/form?brand=" + BRAND + "&product=" + this.productId))
@@ -271,6 +271,78 @@ class OptionCapacityGuideDropoffIntegrationTests extends IntegrationTestBase {
 		JsonNode dropped = ok(owner.put("/api/bookings/" + id, manual(this.small, 2, false)));
 		assertThat(dropped.get("guide").isNull()).isTrue();
 		assertThat(dropped.get("total").decimalValue()).isEqualByComparingTo("40");
+	}
+
+	@Autowired
+	private ma.atlaswings.backoffice.booking.BookingService bookingService;
+
+	@Autowired
+	private ma.atlaswings.backoffice.booking.BookingEmails bookingEmails;
+
+	private String requestWithGuide(String optionId, int adults, String guide) {
+		return request(optionId, adults, null).replace("\"website\":\"\"", "\"guide\":" + guide + ",\"website\":\"\"");
+	}
+
+	@Test
+	void theClientPicksOneOrTwoGuideLanguages() throws Exception {
+		Client visitor = client();
+		// Paid guide: the chosen languages, its price once per booking.
+		JsonNode paid = booking(reference(visitor.post("/api/public/requests",
+				requestWithGuide(this.small, 2, "{\"languages\":[\"other\",\"en\"]}"))));
+		assertThat(paid.get("guide").get("languages").toString()).isEqualTo("[\"other\",\"en\"]");
+		assertThat(paid.get("guide").get("otherLanguage").asString()).isEqualTo("Tamazight");
+		assertThat(paid.get("price").get("guidePrice").decimalValue()).isEqualByComparingTo("30");
+		assertThat(paid.get("total").decimalValue()).isEqualByComparingTo("70");
+		// The emails show "Local guide: ...".
+		String text = ma.atlaswings.backoffice.booking.ReceiptEmail.text(this.bookingEmails
+			.receipt(this.bookingService.forEmail(UUID.fromString(paid.get("id").asString())), false));
+		assertThat(text).contains("Local guide: Tamazight, English");
+		String html = ma.atlaswings.backoffice.booking.ReceiptEmail.html(this.bookingEmails
+			.receipt(this.bookingService.forEmail(UUID.fromString(paid.get("id").asString())), true));
+		assertThat(html).contains("Local guide: Tamazight, English");
+		this.jdbc.update("DELETE FROM bookings");
+		JsonNode one = booking(reference(visitor.post("/api/public/requests",
+				requestWithGuide(this.small, 1, "{\"languages\":[\"en\"]}"))));
+		assertThat(one.get("guide").get("languages").toString()).isEqualTo("[\"en\"]");
+		assertThat(one.get("guide").get("otherLanguage").isNull()).isTrue();
+		assertThat(one.get("cardText").asString()).contains("Guide: Local guide (English), 30.00 EUR");
+
+		// Included guide: the chosen language, no price.
+		this.jdbc.update("DELETE FROM bookings");
+		JsonNode included = booking(reference(visitor.post("/api/public/requests",
+				requestWithGuide(this.big, 1, "{\"languages\":[\"fr\"]}"))));
+		assertThat(included.get("guide").get("languages").toString()).isEqualTo("[\"fr\"]");
+		assertThat(included.get("guide").get("included").asBoolean()).isTrue();
+		assertThat(included.get("total").decimalValue()).isEqualByComparingTo("20");
+
+		// 1 or 2, all offered; an option without a guide refuses it.
+		this.form.clearLimits();
+		for (String wrong : new String[] { "{\"languages\":[]}", "{\"languages\":[\"en\",\"other\",\"fr\"]}",
+				"{\"languages\":[\"de\"]}", "{\"languages\":[\"fr\"]}" }) {
+			HttpResponse<String> bad = visitor.post("/api/public/requests", requestWithGuide(this.small, 1, wrong));
+			assertError(bad, 400, "invalid_request");
+			assertThat(JSON.readTree(bad.body()).get("reasons").get("guide").asString()).as(wrong)
+				.isEqualTo("invalid_languages");
+		}
+		HttpResponse<String> junk = visitor.post("/api/public/requests", requestWithGuide(this.small, 1, "\"yes\""));
+		assertThat(JSON.readTree(junk.body()).get("reasons").get("guide").asString()).isEqualTo("invalid");
+
+		// The back office takes guideLanguages too.
+		Client owner = loggedIn("owner@example.com");
+		HttpResponse<String> staffBad = owner.post("/api/bookings", manual(this.small, 1, null)
+			.replace("\"customer\"", "\"guideLanguages\":[\"it\"],\"customer\""));
+		assertError(staffBad, 400, "invalid_booking");
+		assertThat(staffBad.body()).contains("guideLanguages: each one of en, other");
+		JsonNode staff = created(owner.post("/api/bookings", manual(this.small, 1, null)
+			.replace("\"customer\"", "\"guideLanguages\":[\"en\"],\"customer\"")));
+		assertThat(staff.get("guide").get("languages").toString()).isEqualTo("[\"en\"]");
+		assertThat(staff.get("total").decimalValue()).isEqualByComparingTo("50");
+
+		this.jdbc.update("""
+				UPDATE products SET options = jsonb_set(options, '{0,guide}', '{"provided":false,"languages":[]}')""");
+		HttpResponse<String> none = visitor.post("/api/public/requests",
+				requestWithGuide(this.small, 1, "{\"languages\":[\"en\"]}"));
+		assertThat(JSON.readTree(none.body()).get("reasons").get("guide").asString()).isEqualTo("not_offered");
 	}
 
 	@Test

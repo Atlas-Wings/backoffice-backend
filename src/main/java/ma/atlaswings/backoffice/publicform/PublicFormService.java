@@ -855,7 +855,33 @@ public class PublicFormService {
 		BookingInput.PickupPoint pickupPoint = (option != null && !pickupLater && !reasons.containsKey("pickup"))
 				? pickupPoint(option, in.pickup(), reasons) : null;
 		BookingInput.PickupPoint dropoffPoint = (option != null) ? dropoffPoint(option, in.dropoff(), reasons) : null;
-		if (Boolean.TRUE.equals(in.guide()) && option != null && !OptionDefaults.guideForSale(option)) {
+		// The guide: true (old form) or {languages: [..]} (local guide, owner 2026-12-25).
+		boolean wantsGuide = Boolean.TRUE.equals(in.guide());
+		List<String> guideLanguages = null;
+		if (in.guide() instanceof Map<?, ?> choice) {
+			Object given = choice.get("languages");
+			if (given instanceof List<?> list && list.stream().allMatch(String.class::isInstance)) {
+				guideLanguages = list.stream().map(String.class::cast).toList();
+				wantsGuide = true;
+			}
+			else {
+				reasons.put("guide", "invalid");
+			}
+		}
+		else if (in.guide() != null && !(in.guide() instanceof Boolean)) {
+			reasons.put("guide", "invalid");
+		}
+		if (option != null && guideLanguages != null) {
+			ProductRequest.OptionGuide optionGuide = OptionDefaults.guide(option.guide());
+			if (!Boolean.TRUE.equals(optionGuide.provided())) {
+				reasons.put("guide", "not_offered");
+			}
+			else if (ma.atlaswings.backoffice.booking.BookingService.guideLanguagesProblem(optionGuide,
+					guideLanguages) != null) {
+				reasons.put("guide", "invalid_languages");
+			}
+		}
+		else if (wantsGuide && option != null && !OptionDefaults.guideForSale(option)) {
 			reasons.put("guide", "not_offered");
 		}
 		boolean outOfZone = pickupPoint != null
@@ -915,7 +941,7 @@ public class PublicFormService {
 		}
 		BookingInput booking = new BookingInput(found.id(), option.id(), date.toString(), time, people, extras, pickup,
 				null, new BookingInput.Customer(fullName, phone, email), brand.id(), channel(tracking), "NEW", null,
-				pickupPoint, Boolean.TRUE.equals(in.guide()), vehicleClassId, dropoffPoint, safety, null, pickupLater);
+				pickupPoint, wantsGuide, vehicleClassId, dropoffPoint, safety, null, pickupLater, guideLanguages);
 		FormOutcome outcome;
 		try {
 			outcome = this.bookings.createFromForm(booking, details, in.promoCode());

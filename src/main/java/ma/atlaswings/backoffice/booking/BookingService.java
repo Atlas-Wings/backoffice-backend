@@ -480,7 +480,7 @@ public class BookingService {
 		BookingInput request = new BookingInput(in.productId(), in.optionId(), in.tripDate(), in.startTime(),
 				in.people(), in.extras(), in.pickupAddress(), in.flight(), in.customer(), in.brandId(), in.channelId(),
 				"NEW", null, in.pickup(), in.guide(), in.vehicleClassId(), in.dropoff(), in.safety(), null,
-				in.pickupLater());
+				in.pickupLater(), in.guideLanguages());
 		Draft d = build(request, null, false);
 		if (d.day != null && d.day.brandStopped()) {
 			d.reasons.add("tripDate: this day is stopped");
@@ -1083,7 +1083,7 @@ public class BookingService {
 				: existing != null && existing.pickupLater();
 		d.pickupLater = later && (pickup || zoned) && d.pickupAddress == null && d.pickupZone == null;
 		if (option != null) {
-			guideAndDropoff(in.guide(), option, existing, d);
+			guideAndDropoff(in.guide(), in.guideLanguages(), option, existing, d);
 			dropoffZone(in.dropoff(), option, existing, d);
 		}
 		if (!d.reasons.isEmpty() || option == null) {
@@ -1270,11 +1270,25 @@ public class BookingService {
 	 * only when the customer adds it (guide: true), with its price per booking. On an edit of the same
 	 * option, left out = the stored copies stay (snapshots).
 	 */
-	private void guideAndDropoff(Boolean want, Option option, Stored existing, Draft d) {
+	private void guideAndDropoff(Boolean want, List<String> languages, Option option, Stored existing, Draft d) {
 		boolean sameOption = existing != null && option.id().equals(existing.optionId());
 		OptionGuide guide = OptionDefaults.guide(option.guide());
 		boolean provided = Boolean.TRUE.equals(guide.provided());
-		if (Boolean.TRUE.equals(want) && !provided) {
+		if (languages != null && provided) {
+			// Local guide (owner, 2026-12-25): the client's 1 or 2 languages.
+			String problem = guideLanguagesProblem(guide, languages);
+			if (problem != null) {
+				d.reasons.add("guideLanguages: " + problem);
+			}
+			else {
+				boolean included = Boolean.TRUE.equals(guide.included());
+				List<String> chosen = languages.stream().map(String::strip).distinct().toList();
+				d.guide = new GuideCopy(guide.type(), chosen, chosen.contains("other") ? guide.otherLanguage() : null,
+						included, included ? null : ((guide.price() != null) ? guide.price() : BigDecimal.ZERO)
+							.setScale(2, RoundingMode.HALF_UP));
+			}
+		}
+		else if ((Boolean.TRUE.equals(want) || languages != null) && !provided) {
 			d.reasons.add("guide: this option has no guide");
 		}
 		else if (want == null && sameOption) {
@@ -1300,14 +1314,49 @@ public class BookingService {
 	}
 
 	/** "Local guide (en, fr), 30.00 EUR" or "... included". */
-	static String guideText(GuideCopy guide) {
-		String languages = String.join(", ",
-				(guide.languages() != null) ? guide.languages() : List.<String>of());
-		if (guide.otherLanguage() != null) {
-			languages = languages.replace("other", guide.otherLanguage());
+	/** Guide language codes → names (ProductRules guide languages). */
+	private static final Map<String, String> LANGUAGE_NAMES = Map.of("en", "English", "fr", "French", "es", "Spanish",
+			"it", "Italian", "ar", "Arabic");
+
+	/**
+	 * Null when 1 or 2 different languages, all offered by the option's guide; else the reason.
+	 */
+	public static String guideLanguagesProblem(OptionGuide guide, List<String> languages) {
+		List<String> offered = (guide.languages() != null) ? guide.languages() : List.of();
+		if (languages.stream().anyMatch((l) -> l == null || !offered.contains(l.strip()))) {
+			return "each one of " + String.join(", ", offered);
 		}
-		String what = (guide.type() != null) ? GUIDE_LABELS.getOrDefault(guide.type(), guide.type()) : "Guide";
-		return what + (languages.isEmpty() ? "" : " (" + languages + ")")
+		long count = languages.stream().map(String::strip).distinct().count();
+		if (count < 1 || count > 2) {
+			return "choose 1 or 2 languages";
+		}
+		return null;
+	}
+
+	/** "English, French" ("other" = the option's other language). */
+	static String languageNames(GuideCopy guide) {
+		List<String> names = new ArrayList<>();
+		for (String code : (guide.languages() != null) ? guide.languages() : List.<String>of()) {
+			names.add("other".equals(code) ? ((guide.otherLanguage() != null) ? guide.otherLanguage() : "Other")
+					: LANGUAGE_NAMES.getOrDefault(code, code));
+		}
+		return String.join(", ", names);
+	}
+
+	/** "Local guide" (the guide type's label). */
+	static String guideLabel(GuideCopy guide) {
+		return (guide.type() != null) ? GUIDE_LABELS.getOrDefault(guide.type(), guide.type()) : "Guide";
+	}
+
+	/** "Local guide: English, French" (emails). */
+	public static String guideLine(GuideCopy guide) {
+		String languages = languageNames(guide);
+		return guideLabel(guide) + (languages.isEmpty() ? "" : ": " + languages);
+	}
+
+	static String guideText(GuideCopy guide) {
+		String languages = languageNames(guide);
+		return guideLabel(guide) + (languages.isEmpty() ? "" : " (" + languages + ")")
 				+ (guide.included() ? ", included" : ", " + guide.price().toPlainString() + " " + CURRENCY);
 	}
 

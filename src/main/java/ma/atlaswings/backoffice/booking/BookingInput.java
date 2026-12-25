@@ -22,12 +22,25 @@ import java.util.UUID;
  * @param customPrice batch 20 (staff, bookings.edit): a price agreed with the client {total, deposit?}; on an edit
  * left out = kept, {"total": null} = removed
  * @param pickupLater V70: the client will send the pickup place later (form); a pickup address or zone clears it
+ * @param guideLanguages local guide (owner, 2026-12-25): 1 or 2 of the option's guide languages; given = the guide
+ * is taken (paid: its price once per booking; included: 0); left out = as {@code guide}
  */
 public record BookingInput(UUID productId, UUID optionId, String tripDate, String startTime,
 		Map<String, Integer> people, List<ExtraChoice> extras, String pickupAddress, String flight, Customer customer,
 		UUID brandId, UUID channelId, String status, String internalNote, PickupPoint pickup, Boolean guide,
 		UUID vehicleClassId, PickupPoint dropoff, List<SafetyChoice> safety, CustomPrice customPrice,
-		Boolean pickupLater) {
+		Boolean pickupLater, List<String> guideLanguages) {
+
+	/** Without guide languages. */
+	public BookingInput(UUID productId, UUID optionId, String tripDate, String startTime, Map<String, Integer> people,
+			List<ExtraChoice> extras, String pickupAddress, String flight, Customer customer, UUID brandId,
+			UUID channelId, String status, String internalNote, PickupPoint pickup, Boolean guide,
+			UUID vehicleClassId, PickupPoint dropoff, List<SafetyChoice> safety, CustomPrice customPrice,
+			Boolean pickupLater) {
+		this(productId, optionId, tripDate, startTime, people, extras, pickupAddress, flight, customer, brandId,
+				channelId, status, internalNote, pickup, guide, vehicleClassId, dropoff, safety, customPrice,
+				pickupLater, null);
+	}
 
 	/** Without "decide later" (V70). */
 	public BookingInput(UUID productId, UUID optionId, String tripDate, String startTime, Map<String, Integer> people,

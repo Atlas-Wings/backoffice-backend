@@ -88,6 +88,7 @@ public final class EmailTemplateCatalog {
 				new Variable("booking.pickup", "The pickup line (empty without pickup)",
 						"Pickup: Riad Kniza, Derb l'Hotel, Marrakech"),
 				new Variable("booking.dropoff", "The drop-off line (empty without drop-off)", ""),
+				new Variable("booking.guide", "The local guide line, e.g. \"Local guide: English, French\" (empty without a guide)", ""),
 				new Variable("booking.freeCancellationUntil", "Free cancellation until (empty if none)", "Fri 8 Jan, 16:00"),
 				new Variable("price.total", "The total", "€138"),
 				new Variable("price.paid", "Paid online (empty if nothing)", "€41.40"),

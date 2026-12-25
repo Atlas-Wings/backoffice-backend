@@ -16,7 +16,9 @@ import java.util.Map;
  * @param extras optional
  * @param pickupAddress optional, only kept when the product or the option offers pickup
  * @param pickup required when the option has pickup zones (mode places or radius), else ignored
- * @param guide true = add the option's guide (only when it is not included; its price per booking)
+ * @param guide true = add the option's guide (only when it is not included; its price per booking), or (local guide,
+ * owner 2026-12-25) {"languages": [1 or 2 of the option's guide languages]}; null = no guide (an included one is
+ * still copied)
  * @param website the honeypot: people never fill it
  * @param startedAt ISO 8601: when the form was ready
  * @param holdToken batch 16: the spot hold of the last step (POST /api/public/holds); its spots are the customer's
@@ -28,7 +30,7 @@ import java.util.Map;
 public record PublicRequest(String productRef, String productName, String brandId, Map<String, Object> channel,
 		String optionId, String date, String time, Map<String, Object> tickets, List<Extra> extras,
 		String pickupAddress, String fullName, Phone phone, String email, Messaging messaging, String language,
-		Map<String, Object> browser, String website, String startedAt, Pickup pickup, Boolean guide,
+		Map<String, Object> browser, String website, String startedAt, Pickup pickup, Object guide,
 		String vehicleClassId, String payment, Pickup dropoff, String holdToken, String note, String promoCode,
 		List<Safety> safety, String leadToken) {
 

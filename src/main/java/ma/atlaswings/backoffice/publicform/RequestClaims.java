@@ -74,7 +74,7 @@ class RequestClaims {
 				in.fullName(), in.phone(), lower(in.email()), in.messaging(), in.language(), null, null, null,
 				in.pickup(), in.guide(), in.vehicleClassId(), in.payment(), in.dropoff(), null, in.note(),
 				(in.promoCode() != null) ? in.promoCode().strip().toUpperCase(java.util.Locale.ROOT) : null,
-				in.safety());
+				in.safety(), null);
 		String text = same.toString();
 		try {
 			byte[] hash = MessageDigest.getInstance("SHA-256").digest(text.getBytes(StandardCharsets.UTF_8));

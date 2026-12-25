@@ -57,11 +57,24 @@ public final class ReceiptEmail {
 	 * @param oldTotal the total before a lower day price; null = none
 	 * @param helpWhatsapp digits with the country code; null = no button
 	 */
+	/** @param guideText the local guide line, e.g. "Local guide: English, French" (null = no guide) */
 	public record Receipt(String heading, String intro, String brandName, String brandWebsite, String logoUrl,
 			String productName, String imageUrl, String reference, LocalDate tripDate, String optionName,
 			String timeText, String peopleText, String pickupText, String dropoffText, String freeUntil,
 			List<Line> lines, BigDecimal total, BigDecimal oldTotal, BigDecimal paid, BigDecimal left,
-			String helpWhatsapp, Staff staff) {
+			String helpWhatsapp, Staff staff, String guideText) {
+
+		/** Without a guide line. */
+		public Receipt(String heading, String intro, String brandName, String brandWebsite, String logoUrl,
+				String productName, String imageUrl, String reference, LocalDate tripDate, String optionName,
+				String timeText, String peopleText, String pickupText, String dropoffText, String freeUntil,
+				List<Line> lines, BigDecimal total, BigDecimal oldTotal, BigDecimal paid, BigDecimal left,
+				String helpWhatsapp, Staff staff) {
+			this(heading, intro, brandName, brandWebsite, logoUrl, productName, imageUrl, reference, tripDate,
+					optionName, timeText, peopleText, pickupText, dropoffText, freeUntil, lines, total, oldTotal, paid,
+					left, helpWhatsapp, staff, null);
+		}
+
 	}
 
 	/** €90, €90.50, or −€7.44 (a promo). */
@@ -244,6 +257,7 @@ public final class ReceiptEmail {
 		item(h, "&#9786;", r.peopleText(), false);
 		item(h, "&#9906;", r.pickupText(), false);
 		item(h, "&#10148;", r.dropoffText(), false);
+		item(h, "&#9733;", r.guideText(), false);
 		h.append("</td></tr></table>");
 	}
 
@@ -372,7 +386,8 @@ public final class ReceiptEmail {
 		if (r.tripDate() != null) {
 			t.append(r.tripDate().format(DateTimeFormatter.ofPattern("EEEE d MMMM yyyy", Locale.UK))).append("\n");
 		}
-		for (String s : new String[] { r.optionName(), r.timeText(), r.peopleText(), r.pickupText(), r.dropoffText() }) {
+		for (String s : new String[] { r.optionName(), r.timeText(), r.peopleText(), r.pickupText(), r.dropoffText(),
+				r.guideText() }) {
 			if (s != null && !s.isBlank()) {
 				t.append(s).append("\n");
 			}

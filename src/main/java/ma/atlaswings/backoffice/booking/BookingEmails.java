@@ -219,7 +219,7 @@ public class BookingEmails {
 				logo, b.product().name(), image, b.reference(), b.tripDate(), b.optionName(), timeText(b, product),
 				peopleText(b), pickupText(b, forStaff), dropoffText(b), freeUntil(b, product), lines, price.total(), oldTotal,
 				price.amountPaid(), price.leftToPay(), (helpDigits != null && !helpDigits.isEmpty()) ? helpDigits : null,
-				staff);
+				staff, (b.guide() != null) ? BookingService.guideLine(b.guide()) : null);
 	}
 
 	private static boolean paid(BookingResponse.Price price) {
@@ -248,6 +248,7 @@ public class BookingEmails {
 		v.put("booking.people", r.peopleText());
 		v.put("booking.pickup", r.pickupText());
 		v.put("booking.dropoff", r.dropoffText());
+		v.put("booking.guide", r.guideText());
 		v.put("booking.freeCancellationUntil", r.freeUntil());
 		v.put("price.total", (r.total() != null) ? ReceiptEmail.money(r.total()) : null);
 		v.put("price.paid", (r.paid() != null && r.paid().signum() > 0) ? ReceiptEmail.money(r.paid()) : null);
@@ -303,7 +304,7 @@ public class BookingEmails {
 			lines.add(new ReceiptEmail.Line("Drop-off", where, price.dropoffPrice()));
 		}
 		if (price.guidePrice() != null) {
-			String type = (b.guide() != null && b.guide().type() != null) ? b.guide().type() : null;
+			String type = (b.guide() != null) ? BookingService.guideLabel(b.guide()) : null;
 			lines.add(new ReceiptEmail.Line("Guide", type, price.guidePrice()));
 		}
 		for (ExtraLine extra : price.extras()) {
