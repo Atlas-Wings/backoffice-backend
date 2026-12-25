@@ -29,6 +29,8 @@ import ma.atlaswings.backoffice.audit.AuditLog;
 import ma.atlaswings.backoffice.common.Emails;
 import ma.atlaswings.backoffice.common.PhoneNumbers;
 import ma.atlaswings.backoffice.configuration.FormSettingsService;
+import ma.atlaswings.backoffice.product.TransferProductService;
+import ma.atlaswings.backoffice.product.TransferZones;
 import ma.atlaswings.backoffice.publicform.PublicFormException;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -158,7 +160,7 @@ public class TransferService {
 				s.general().roundTrip(), s.general().roundTripDiscountPercent(),
 				new TransferResponse.Window(s.window().minNoticeHours(), s.window().maxMonthsAhead(),
 						s.window().serviceHours(), today()),
-				airports, golf, area, offered(s).stream().map(Car::view).toList(), extras,
+				airports, golf, area, offered(s, null).stream().map(Car::view).toList(), extras,
 				new TransferResponse.Rules(s.rules().flightRequiredForAirportPickup(), s.rules().freeCancellationHours()),
 				new TransferResponse.Texts(s.texts().trustLine(), s.texts().intro(), s.texts().infoBox(),
 						s.texts().thankYou(), termsUrl),
@@ -194,12 +196,144 @@ public class TransferService {
 			throw invalid(reasons);
 		}
 		List<TransferResponse.VehicleQuote> vehicles = new ArrayList<>();
-		for (Car car : offered(s)) {
+		for (Car car : offered(s, trip.product())) {
 			vehicles.add(car.quote(trip, price(s, trip, car), rule(s)));
 		}
 		vehicles.sort(Comparator.comparing((TransferResponse.VehicleQuote v) -> v.price().total())
 			.thenComparing(TransferResponse.VehicleQuote::capacity));
 		return new TransferResponse.Quote(CURRENCY, trip.routes(), vehicles, freeCancellation(s, trip));
+	}
+
+	// ---------------------------------------------------------------- transfer products (zones-contract.md 5, 6)
+
+	/** Form type → transfer product kind. */
+	private static final Map<String, String> KIND_OF_TYPE = Map.of("airport", "AIRPORT", "cityToCity", "CITY_TO_CITY",
+			"inCity", "IN_CITY", "golf", "GOLF");
+
+	record Product(UUID id, String slug, String name, TransferProductService.Data data) {
+
+		boolean golf() {
+			return "GOLF".equals(this.data.kind());
+		}
+
+	}
+
+	/**
+	 * A published transfer product whose route places are all on in the settings.
+	 * @throws PublicFormException 404 product_not_found
+	 */
+	private Product product(TransferSettings s, String slug) {
+		List<Product> found = blank(slug) ? List.of() : this.jdbc.query("""
+				SELECT id, slug, name, transfer::text AS transfer FROM products
+				WHERE slug = ? AND type = 'TRANSFER' AND active""", (rs, n) -> new Product(rs.getObject("id", UUID.class),
+				rs.getString("slug"), rs.getString("name"),
+				this.json.readValue(rs.getString("transfer"), TransferProductService.Data.class)), slug.strip());
+		if (found.isEmpty() || TransferProductService.missing(found.get(0).data(), s, Map.of())
+			.stream()
+			.anyMatch((m) -> m.startsWith("route"))) {
+			throw new PublicFormException(HttpStatus.NOT_FOUND, "product_not_found", "This product does not exist");
+		}
+		return found.get(0);
+	}
+
+	/** GET /api/public/transfer/products/{slug}. @throws PublicFormException 404, 410 transfer_form_off */
+	@Transactional(readOnly = true)
+	public TransferResponse.Product publicProduct(String slug) {
+		TransferSettings s = openSettings();
+		Product p = product(s, slug);
+		TransferProductService.Data d = p.data();
+		String type = KIND_OF_TYPE.entrySet().stream().filter((k) -> k.getValue().equals(d.kind())).findFirst()
+			.map(Map.Entry::getKey).orElse(null);
+		List<TransferResponse.ProductCar> cars = new ArrayList<>();
+		if (!p.golf()) {
+			for (Car car : offered(s, p)) {
+				TransferProductService.Price price = car.productPrice();
+				BigDecimal roundTrip = (price.roundTrip() != null) ? price.roundTrip().setScale(2)
+						: roundTripOf(s, price.oneWay());
+				cars.add(new TransferResponse.ProductCar(car.id(), car.name(), car.imageUrl(), car.capacity(),
+						car.maxBags(), price.oneWay().setScale(2), roundTrip));
+			}
+		}
+		TransferProductService.Rules r = d.rules();
+		TransferSettings.Hours hours = (r != null && r.serviceHours() != null)
+				? new TransferSettings.Hours(r.serviceHours().from(), r.serviceHours().to()) : s.window().serviceHours();
+		int notice = (r != null && r.minNoticeHours() != null) ? r.minNoticeHours() : s.window().minNoticeHours();
+		Integer cancel = (r != null && r.freeCancellation() != null) ? r.freeCancellation().hours()
+				: s.rules().freeCancellationHours();
+		boolean flight = (r != null && r.flightRequired() != null) ? r.flightRequired()
+				: s.rules().flightRequiredForAirportPickup();
+		return new TransferResponse.Product(p.slug(), p.name(), d.kind(), type, d.shortDescription(), d.route(),
+				d.zones(), p.golf() ? d.fixedPrice() : null, cars, p.golf() || (d.roundTripOn() && s.general().roundTrip()),
+				p.golf(), d.nightExtraOn(), new TransferResponse.ProductRules(hours, notice, cancel, flight));
+	}
+
+	/** One way x 2, minus the settings round-trip discount on each leg (rounded to the step). */
+	private static BigDecimal roundTripOf(TransferSettings s, BigDecimal oneWay) {
+		BigDecimal step = s.general().roundingStep();
+		BigDecimal off = round(oneWay.multiply(BigDecimal.valueOf(s.general().roundTripDiscountPercent()))
+			.divide(BigDecimal.valueOf(100), 2, RoundingMode.HALF_UP), step);
+		return oneWay.subtract(off).max(BigDecimal.ZERO).multiply(BigDecimal.TWO).setScale(2, RoundingMode.HALF_UP);
+	}
+
+	/**
+	 * The product checks of a trip: type, round trip, its own airport / golf course, the zones. Returns the zone
+	 * extra per leg (0 when there are no zones or for golf).
+	 */
+	private static BigDecimal productChecks(Product p, String type, boolean roundTrip, Point from, Point to,
+			Map<String, String> reasons) {
+		TransferProductService.Data d = p.data();
+		if (!d.kind().equals(KIND_OF_TYPE.get(type))) {
+			reasons.put("type", "product_mismatch");
+			return BigDecimal.ZERO;
+		}
+		if (p.golf() && !roundTrip) {
+			reasons.put("tripType", "round_trip_only");
+		}
+		else if (!p.golf() && roundTrip && !d.roundTripOn()) {
+			reasons.put("tripType", "off");
+		}
+		TransferProductService.Route route = d.route();
+		if (p.golf()) {
+			Point course = (from.golf() != null) ? from : to;
+			if (route == null || !course.golf().id().equals(route.golfCourseId())) {
+				reasons.put((course == from) ? "from" : "to", "golf_mismatch");
+			}
+		}
+		if ("AIRPORT".equals(d.kind())) {
+			Point airport = (from.airport() != null) ? from : to;
+			if (route == null || !airport.airport().id().equals(route.airportId())) {
+				reasons.put((airport == from) ? "from" : "to", "airport_mismatch");
+			}
+		}
+		TransferZones.Zones zones = d.zones();
+		if (zones == null || reasons.containsKey("from") || reasons.containsKey("to")) {
+			return BigDecimal.ZERO;
+		}
+		// The client's ends: city to city = the from city only (the one ring center); in a city = both; else the
+		// address end. The price is the zone of the first one.
+		List<String> fields = new ArrayList<>();
+		if ("IN_CITY".equals(d.kind())) {
+			fields.add("from");
+			fields.add("to");
+		}
+		else if ("CITY_TO_CITY".equals(d.kind())) {
+			fields.add("from");
+		}
+		else {
+			fields.add(from.address() ? "from" : "to");
+		}
+		BigDecimal extra = null;
+		for (String field : fields) {
+			Point end = "from".equals(field) ? from : to;
+			TransferZones.Match match = TransferZones.find(zones, end.lat(), end.lng());
+			if (match == null) {
+				reasons.put(field, "outside_area");
+			}
+			else if (extra == null) {
+				extra = match.price();
+			}
+		}
+		return (p.golf() || extra == null) ? BigDecimal.ZERO : extra;
 	}
 
 	// ---------------------------------------------------------------- (d) the request
@@ -229,7 +363,7 @@ public class TransferService {
 			reasons.put("vehicle", "required");
 		}
 		else {
-			car = offered(s).stream()
+			car = offered(s, (trip != null) ? trip.product() : null).stream()
 				.filter((c) -> c.id().toString().equalsIgnoreCase(in.vehicleClassId().strip()))
 				.findFirst()
 				.orElse(null);
@@ -430,8 +564,18 @@ public class TransferService {
 		lines.put("base", amount.base());
 		lines.put("night", amount.night());
 		lines.put("airportFee", amount.airportFee());
+		lines.put("zone", amount.zone());
 		lines.put("discount", amount.discount());
 		transfer.put("priceLines", lines);
+		if (trip.product() != null) {
+			// The transfer product it was priced with (a copy: the product may change later).
+			Map<String, Object> product = new LinkedHashMap<>();
+			product.put("id", trip.product().id());
+			product.put("slug", trip.product().slug());
+			product.put("name", trip.product().name());
+			product.put("kind", trip.product().data().kind());
+			transfer.put("product", product);
+		}
 		transfer.put("note", note);
 		String reference = newReference();
 		Timestamp now = Timestamp.from(this.clock.instant());
@@ -491,6 +635,7 @@ public class TransferService {
 		}
 		Point from = point(s, in.from(), "from", reasons);
 		Point to = point(s, in.to(), "to", reasons);
+		Product product = blank(in.productSlug()) ? null : product(s, in.productSlug());
 		if (from != null && to != null && type != null && !reasons.containsKey("type")) {
 			int airports = (from.airport() != null ? 1 : 0) + (to.airport() != null ? 1 : 0);
 			int golf = (from.golf() != null ? 1 : 0) + (to.golf() != null ? 1 : 0);
@@ -511,6 +656,11 @@ public class TransferService {
 					}
 				}
 			}
+		}
+		BigDecimal zoneExtra = BigDecimal.ZERO;
+		if (product != null && from != null && to != null && type != null && !reasons.containsKey("type")
+				&& !reasons.containsKey("from") && !reasons.containsKey("to")) {
+			zoneExtra = productChecks(product, type, roundTrip, from, to, reasons);
 		}
 		// Dates.
 		LocalDateTime pickup = when(s, in.pickup(), "pickup", reasons);
@@ -537,7 +687,7 @@ public class TransferService {
 			return null;
 		}
 		return new Trip(type, roundTrip, from, to, pickup, returnPickup, outbound, back, adults, children, bags,
-				golfBags, extras);
+				golfBags, extras, product, zoneExtra.setScale(2, RoundingMode.HALF_UP));
 	}
 
 	/** An end of the trip: a known airport or golf course, or an address inside the service area. */
@@ -691,9 +841,36 @@ public class TransferService {
 	 */
 	Price price(TransferSettings s, Trip trip, Car car) {
 		BigDecimal step = s.general().roundingStep();
-		LegAmount outbound = leg(s, trip.outbound(), trip.pickup(), trip.from(), trip.to(), car, trip.roundTrip(), step);
-		LegAmount back = trip.roundTrip()
-				? leg(s, trip.returnLeg(), trip.returnPickup(), trip.to(), trip.from(), car, true, step) : null;
+		LegAmount outbound;
+		LegAmount back;
+		if (trip.product() != null && trip.product().golf()) {
+			// GOLF: one fixed price for the whole trip (no km, night or fee), split over the two legs.
+			BigDecimal fixed = trip.product().data().fixedPrice().setScale(2, RoundingMode.HALF_UP);
+			BigDecimal half = fixed.divide(BigDecimal.TWO, 2, RoundingMode.HALF_UP);
+			BigDecimal zero = BigDecimal.ZERO.setScale(2);
+			outbound = new LegAmount(half, zero, zero, zero, zero, half);
+			back = trip.roundTrip() ? new LegAmount(fixed.subtract(half), zero, zero, zero, zero, fixed.subtract(half))
+					: null;
+		}
+		else if (trip.product() != null) {
+			TransferProductService.Price p = car.productPrice();
+			BigDecimal[] bases = { p.oneWay(), p.oneWay() };
+			boolean ownRoundTrip = trip.roundTrip() && p.roundTrip() != null;
+			if (ownRoundTrip) {
+				bases[0] = p.roundTrip().divide(BigDecimal.TWO, 2, RoundingMode.HALF_UP);
+				bases[1] = p.roundTrip().subtract(bases[0]);
+			}
+			boolean night = trip.product().data().nightExtraOn();
+			outbound = productLeg(s, bases[0], trip.pickup(), trip.zoneExtra(), night,
+					trip.roundTrip() && !ownRoundTrip, step);
+			back = trip.roundTrip() ? productLeg(s, bases[1], trip.returnPickup(), trip.zoneExtra(), night,
+					!ownRoundTrip, step) : null;
+		}
+		else {
+			outbound = leg(s, trip.outbound(), trip.pickup(), trip.from(), trip.to(), car, trip.roundTrip(), step);
+			back = trip.roundTrip()
+					? leg(s, trip.returnLeg(), trip.returnPickup(), trip.to(), trip.from(), car, true, step) : null;
+		}
 		List<Map<String, Object>> extraLines = new ArrayList<>();
 		BigDecimal extras = BigDecimal.ZERO.setScale(2);
 		for (Chosen chosen : trip.extras()) {
@@ -738,7 +915,31 @@ public class TransferService {
 				.divide(BigDecimal.valueOf(100), 2, RoundingMode.HALF_UP), step);
 			total = total.subtract(discount).max(BigDecimal.ZERO);
 		}
-		return new LegAmount(base, night, fee.setScale(2), discount, total.setScale(2));
+		return new LegAmount(base, night, fee.setScale(2), BigDecimal.ZERO.setScale(2), discount, total.setScale(2));
+	}
+
+	/**
+	 * A transfer product leg: its fixed car price (no km, no airport fee: fixed means fixed) + the night extra (when
+	 * the product follows it) + the zone extra; the settings round-trip discount on the car price when the product
+	 * has no own round-trip price.
+	 */
+	private static LegAmount productLeg(TransferSettings s, BigDecimal price, LocalDateTime pickup, BigDecimal zone,
+			boolean nightOn, boolean discountOn, BigDecimal step) {
+		BigDecimal base = price.setScale(2, RoundingMode.HALF_UP);
+		BigDecimal night = BigDecimal.ZERO.setScale(2);
+		TransferSettings.Night rule = s.night();
+		if (nightOn && rule.enabled() && rule.value() != null && inWindow(pickup.toLocalTime(), rule.from(), rule.to())) {
+			night = "percent".equals(rule.type())
+					? round(base.multiply(rule.value()).divide(BigDecimal.valueOf(100), 2, RoundingMode.HALF_UP), step)
+					: round(rule.value(), step);
+		}
+		BigDecimal discount = BigDecimal.ZERO.setScale(2);
+		if (discountOn && s.general().roundTripDiscountPercent() > 0) {
+			discount = round(base.multiply(BigDecimal.valueOf(s.general().roundTripDiscountPercent()))
+				.divide(BigDecimal.valueOf(100), 2, RoundingMode.HALF_UP), step);
+		}
+		BigDecimal total = base.add(night).add(zone).subtract(discount).max(BigDecimal.ZERO);
+		return new LegAmount(base, night, BigDecimal.ZERO.setScale(2), zone.setScale(2), discount, total.setScale(2));
 	}
 
 	/** In [from, to), across midnight when from > to. */
@@ -770,7 +971,10 @@ public class TransferService {
 	// ---------------------------------------------------------------- cars, settings, brand
 
 	/** The cars the form offers: a price row that is on, an active class with a capacity; smallest first. */
-	private List<Car> offered(TransferSettings s) {
+	private List<Car> offered(TransferSettings s, Product product) {
+		if (product != null && !product.golf()) {
+			return productCars(product);
+		}
 		Map<UUID, TransferSettings.ClassPrice> prices = new HashMap<>();
 		for (TransferSettings.ClassPrice p : s.prices()) {
 			if (p.active()) {
@@ -789,7 +993,34 @@ public class TransferService {
 				UUID cover = rs.getObject("cover", UUID.class);
 				cars.add(new Car(id, rs.getString("name"), rs.getString("description"), rs.getInt("capacity"),
 						rs.getObject("max_bags", Integer.class),
-						(cover != null) ? "/api/public/vehicle-classes/" + id + "/images/" + cover : null, price));
+						(cover != null) ? "/api/public/vehicle-classes/" + id + "/images/" + cover : null, price, null));
+			}
+		});
+		cars.sort(Comparator.comparingInt(Car::capacity));
+		return cars;
+	}
+
+	/** A transfer product's cars: its price rows that are on, for an active class with a capacity; smallest first. */
+	private List<Car> productCars(Product product) {
+		Map<UUID, TransferProductService.Price> prices = new HashMap<>();
+		for (TransferProductService.Price p : product.data().prices()) {
+			if (Boolean.TRUE.equals(p.active()) && p.oneWay() != null) {
+				prices.put(p.vehicleClassId(), p);
+			}
+		}
+		List<Car> cars = new ArrayList<>();
+		this.jdbc.query("""
+				SELECT v.id, v.name, v.description, v.capacity, v.max_bags,
+				       (SELECT i.id FROM vehicle_class_images i WHERE i.vehicle_class_id = v.id ORDER BY i.position
+				        LIMIT 1) AS cover
+				FROM vehicle_classes v WHERE v.active AND v.capacity IS NOT NULL ORDER BY v.display_order""", (rs) -> {
+			UUID id = rs.getObject("id", UUID.class);
+			TransferProductService.Price price = prices.get(id);
+			if (price != null) {
+				UUID cover = rs.getObject("cover", UUID.class);
+				cars.add(new Car(id, rs.getString("name"), rs.getString("description"), rs.getInt("capacity"),
+						rs.getObject("max_bags", Integer.class),
+						(cover != null) ? "/api/public/vehicle-classes/" + id + "/images/" + cover : null, null, price));
 			}
 		});
 		cars.sort(Comparator.comparingInt(Car::capacity));
@@ -963,7 +1194,7 @@ public class TransferService {
 
 	record Trip(String type, boolean roundTrip, Point from, Point to, LocalDateTime pickup, LocalDateTime returnPickup,
 			TransferRouter.Route outbound, TransferRouter.Route returnLeg, int adults, int children, int bags,
-			int golfBags, List<Chosen> extras) {
+			int golfBags, List<Chosen> extras, Product product, BigDecimal zoneExtra) {
 
 		TransferResponse.Routes routes() {
 			return new TransferResponse.Routes(
@@ -974,8 +1205,9 @@ public class TransferService {
 
 	}
 
+	/** @param productPrice the transfer product's price row (with a product, not golf), else null */
 	record Car(UUID id, String name, String description, int capacity, Integer maxBags, String imageUrl,
-			TransferSettings.ClassPrice price) {
+			TransferSettings.ClassPrice price, TransferProductService.Price productPrice) {
 
 		/** null, "people" or "bags". */
 		String tooSmall(Trip trip) {
@@ -1002,10 +1234,11 @@ public class TransferService {
 
 	}
 
-	record LegAmount(BigDecimal base, BigDecimal night, BigDecimal airportFee, BigDecimal discount, BigDecimal total) {
+	record LegAmount(BigDecimal base, BigDecimal night, BigDecimal airportFee, BigDecimal zone, BigDecimal discount,
+			BigDecimal total) {
 
 		TransferResponse.LegPrice view() {
-			return new TransferResponse.LegPrice(this.base, this.night, this.airportFee, this.total);
+			return new TransferResponse.LegPrice(this.base, this.night, this.airportFee, this.zone, this.total);
 		}
 
 	}

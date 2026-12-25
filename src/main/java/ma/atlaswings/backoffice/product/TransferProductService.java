@@ -278,7 +278,7 @@ public class TransferProductService {
 	}
 
 	/** Route ids no longer in settings or turned off there; price rows whose class is gone or off. */
-	private static List<String> missing(Data d, TransferSettings s, Map<UUID, Boolean> classes) {
+	public static List<String> missing(Data d, TransferSettings s, Map<UUID, Boolean> classes) {
 		Set<UUID> airports = new HashSet<>();
 		s.places().airports().stream().filter(TransferSettings.Airport::active).forEach((a) -> airports.add(a.id()));
 		Set<UUID> areas = new HashSet<>();

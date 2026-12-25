@@ -78,7 +78,27 @@ public final class TransferResponse {
 			BigDecimal discount, BigDecimal extras, BigDecimal total, PayNow payNow) {
 	}
 
-	public record LegPrice(BigDecimal base, BigDecimal night, BigDecimal airportFee, BigDecimal total) {
+	/** @param zone a transfer product's zone extra (0 without a product) */
+	public record LegPrice(BigDecimal base, BigDecimal night, BigDecimal airportFee, BigDecimal zone, BigDecimal total) {
+	}
+
+	/**
+	 * A published transfer product for the form (zones-contract.md 5). route: ids only (names are in /settings).
+	 * fixedPrice: GOLF only (the whole trip). cars: the other kinds, oneWay and roundTrip (computed when not set).
+	 * rules: the product's own values, else the settings ones.
+	 */
+	public record Product(String slug, String name, String kind, String type, String shortDescription,
+			ma.atlaswings.backoffice.product.TransferProductService.Route route,
+			ma.atlaswings.backoffice.product.TransferZones.Zones zones, BigDecimal fixedPrice, List<ProductCar> cars,
+			boolean roundTripOn, boolean roundTripOnly, boolean nightExtraOn, ProductRules rules) {
+	}
+
+	public record ProductCar(UUID vehicleClassId, String name, String imageUrl, int capacity, Integer maxBags,
+			BigDecimal oneWay, BigDecimal roundTrip) {
+	}
+
+	public record ProductRules(TransferSettings.Hours serviceHours, int minNoticeHours, Integer freeCancellationHours,
+			boolean flightRequired) {
 	}
 
 	/** @param returnReference roundTrip only; @param payment null = "Send request" (batch 11) */

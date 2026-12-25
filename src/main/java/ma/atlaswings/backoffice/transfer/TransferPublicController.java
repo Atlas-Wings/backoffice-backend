@@ -79,6 +79,16 @@ public class TransferPublicController {
 		return ResponseEntity.status(HttpStatus.CREATED).body(this.service.request(brand, body));
 	}
 
+	@Operation(summary = "A published transfer product for the form",
+			description = "name, kind, type (the form type), shortDescription, route ids, zones, fixedPrice (GOLF), cars "
+					+ "{vehicleClassId, name, imageUrl, capacity, maxBags, oneWay, roundTrip}, roundTripOn, roundTripOnly, "
+					+ "nightExtraOn, rules (resolved). 404 product_not_found, 410 transfer_form_off, 429.")
+	@GetMapping("/products/{slug}")
+	public TransferResponse.Product product(@PathVariable String slug, HttpServletRequest request) {
+		limit(this.reads, request);
+		return this.service.publicProduct(slug);
+	}
+
 	@Operation(summary = "Which zone of a published transfer product a point is in",
 			description = "Body {lat, lng}. {served, zone {id, name, radiusKm, price}} (design/transfer-product/"
 					+ "zones-contract.md 3b). 400 invalid_request, 404 product_not_found, 429 too_many_requests.")

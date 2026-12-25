@@ -12,12 +12,25 @@ import com.fasterxml.jackson.annotation.JsonProperty;
  * @param tripType oneWay or roundTrip
  * @param returnTrip roundTrip only ("return" in JSON): the pickup at {@code to}, back to {@code from}
  * @param payment batch 11: "deposit" | "full" = pay online now; null = "Send request"
+ * @param productSlug optional (design/transfer-product/zones-contract.md 6): price with this published transfer product
  */
 public record TransferRequest(String type, String tripType, End from, End to, When pickup,
 		@JsonProperty("return") When returnTrip, Integer adults, Integer children, Integer bags, Integer golfBags,
 		List<ExtraChoice> extras, String vehicleClassId, String flight, String returnFlight, String fullName,
 		Phone phone, String email, Messaging messaging, String language, String note, String website, String startedAt,
-		Map<String, Object> channel, Map<String, Object> browser, String payment, String promoCode) {
+		Map<String, Object> channel, Map<String, Object> browser, String payment, String promoCode,
+		String productSlug) {
+
+	/** Without a product. */
+	public TransferRequest(String type, String tripType, End from, End to, When pickup, When returnTrip, Integer adults,
+			Integer children, Integer bags, Integer golfBags, List<ExtraChoice> extras, String vehicleClassId,
+			String flight, String returnFlight, String fullName, Phone phone, String email, Messaging messaging,
+			String language, String note, String website, String startedAt, Map<String, Object> channel,
+			Map<String, Object> browser, String payment, String promoCode) {
+		this(type, tripType, from, to, pickup, returnTrip, adults, children, bags, golfBags, extras, vehicleClassId,
+				flight, returnFlight, fullName, phone, email, messaging, language, note, website, startedAt, channel,
+				browser, payment, promoCode, null);
+	}
 
 	/** Without a promo code (batch 17: optional, checked again by the server). */
 	public TransferRequest(String type, String tripType, End from, End to, When pickup, When returnTrip, Integer adults,
