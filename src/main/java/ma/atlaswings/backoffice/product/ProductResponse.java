@@ -52,13 +52,14 @@ public record ProductResponse(UUID id, String name, UUID categoryId, List<Catego
 	 * @param schedule weekdays and start times (startTimes = the times it makes)
 	 * @param people travelers or byType with the types and ages
 	 * @param tier null or STARTER, CLASSIC, MOST_POPULAR, PREMIUM, ULTIMATE (design t6e)
+	 * @param ribbon null or the option card's ribbon text, e.g. "Most popular"
 	 */
 	public record OptionResponse(UUID id, String name, String description, Integer durationMinutes,
 			List<String> startTimes, List<String> included, List<String> notIncluded, List<PriceResponse> prices,
 			ProductRequest.OptionPickup pickup, Capacity capacity, ProductRequest.OptionGuide guide,
 			ProductRequest.OptionDropoff dropoff, String privacy, ProductRequest.OptionItinerary itinerary,
 			ProductRequest.OptionSchedule schedule, ProductRequest.OptionPeople people, List<UUID> perkIds,
-			boolean active, List<ProductRequest.SafetyItem> safety, String tier) {
+			boolean active, List<ProductRequest.SafetyItem> safety, String tier, String ribbon) {
 	}
 
 	/** @param discountPercent null, or round((1 - price / oldPrice) x 100) */

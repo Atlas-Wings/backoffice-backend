@@ -129,16 +129,28 @@ public record ProductRequest(String name, UUID categoryId, String overview, Stri
 	 * @param active batch 17: off = not on the booking form (bookings already made stay); left out = on
 	 * @param safety batch 19: the option's safety items (booster, child seat), in order; null = none
 	 * @param tier design t6e: null (no tier) or STARTER, CLASSIC, MOST_POPULAR, PREMIUM, ULTIMATE; options of one
-	 * product may share a tier
+	 * product may share a tier (owner, 2026-12-25: no longer in the UI; kept as it is)
+	 * @param ribbon owner, 2026-12-25: an optional strip on the option card, e.g. "Most popular"; trimmed, empty =
+	 * null, one line, 24 characters at most
 	 */
 	public record Option(UUID id, String name, String description, Integer durationMinutes, List<String> startTimes,
 			List<String> included, List<String> notIncluded, List<OptionPrice> prices, OptionPickup pickup,
 			Capacity capacity, OptionGuide guide, OptionDropoff dropoff, String privacy, OptionItinerary itinerary,
 			OptionSchedule schedule, OptionPeople people, List<UUID> perkIds, Boolean active, List<SafetyItem> safety,
-			String tier) {
+			String tier, String ribbon) {
 
 		public Option {
 			active = !Boolean.FALSE.equals(active);
+		}
+
+		/** Without a ribbon. */
+		public Option(UUID id, String name, String description, Integer durationMinutes, List<String> startTimes,
+				List<String> included, List<String> notIncluded, List<OptionPrice> prices, OptionPickup pickup,
+				Capacity capacity, OptionGuide guide, OptionDropoff dropoff, String privacy, OptionItinerary itinerary,
+				OptionSchedule schedule, OptionPeople people, List<UUID> perkIds, Boolean active,
+				List<SafetyItem> safety, String tier) {
+			this(id, name, description, durationMinutes, startTimes, included, notIncluded, prices, pickup, capacity,
+					guide, dropoff, privacy, itinerary, schedule, people, perkIds, active, safety, tier, null);
 		}
 
 		/** Without a tier (design t6e). */
@@ -207,21 +219,24 @@ public record ProductRequest(String name, UUID categoryId, String overview, Stri
 		public Option withItinerary(OptionItinerary value) {
 			return new Option(this.id, this.name, this.description, this.durationMinutes, this.startTimes,
 					this.included, this.notIncluded, this.prices, this.pickup, this.capacity, this.guide, this.dropoff,
-					this.privacy, value, this.schedule, this.people, this.perkIds, this.active, this.safety, this.tier);
+					this.privacy, value, this.schedule, this.people, this.perkIds, this.active, this.safety, this.tier,
+					this.ribbon);
 		}
 
 		/** The same option with these perks. */
 		public Option withPerkIds(List<UUID> value) {
 			return new Option(this.id, this.name, this.description, this.durationMinutes, this.startTimes,
 					this.included, this.notIncluded, this.prices, this.pickup, this.capacity, this.guide, this.dropoff,
-					this.privacy, this.itinerary, this.schedule, this.people, value, this.active, this.safety, this.tier);
+					this.privacy, this.itinerary, this.schedule, this.people, value, this.active, this.safety, this.tier,
+					this.ribbon);
 		}
 
 		/** The same option with these people and prices. */
 		public Option withPeople(OptionPeople value, List<OptionPrice> pricesValue) {
 			return new Option(this.id, this.name, this.description, this.durationMinutes, this.startTimes,
 					this.included, this.notIncluded, pricesValue, this.pickup, this.capacity, this.guide, this.dropoff,
-					this.privacy, this.itinerary, this.schedule, value, this.perkIds, this.active, this.safety, this.tier);
+					this.privacy, this.itinerary, this.schedule, value, this.perkIds, this.active, this.safety, this.tier,
+					this.ribbon);
 		}
 
 		/** Without pickup zones, own capacity, guide or drop-off. */

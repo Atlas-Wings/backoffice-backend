@@ -470,7 +470,7 @@ final class ProductRules {
 					privacy(option.privacy(), at + ".privacy", reasons),
 					itinerary(option.itinerary(), at + ".itinerary", reasons), schedule, people, option.perkIds(),
 					option.active(), safety(option.safety(), at + ".safety", reasons),
-					tier(option.tier(), at + ".tier", reasons)));
+					tier(option.tier(), at + ".tier", reasons), ribbon(option.ribbon(), at + ".ribbon", reasons)));
 		}
 		return clean;
 	}
@@ -994,6 +994,25 @@ final class ProductRules {
 			return null;
 		}
 		return value.strip();
+	}
+
+	static final int RIBBON_MAX = 24;
+
+	/** Owner, 2026-12-25: the option card's ribbon; trimmed, empty = null, one line, 24 characters at most. */
+	static String ribbon(String value, String at, List<String> reasons) {
+		if (value == null || value.isBlank()) {
+			return null;
+		}
+		String clean = value.strip();
+		if (clean.chars().anyMatch(Character::isISOControl)) {
+			reasons.add(at + ": one line of plain text");
+			return null;
+		}
+		if (clean.codePointCount(0, clean.length()) > RIBBON_MAX) {
+			reasons.add(at + ": " + RIBBON_MAX + " characters at most");
+			return null;
+		}
+		return clean;
 	}
 
 	static String privacy(String value, String at, List<String> reasons) {
