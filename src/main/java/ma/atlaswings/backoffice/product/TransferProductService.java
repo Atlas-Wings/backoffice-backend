@@ -31,11 +31,16 @@ import tools.jackson.databind.json.JsonMapper;
  * TRANSFER: name, category, slug, active (= Published), images, labels and destinations are shared with day trips;
  * the rest is the {@code transfer} JSON ({@link Data}). Prices are fixed per car class; deposit, night extra values
  * and extras come from Transfer settings. Nothing here changes the transfer form yet.
+ * Zones and GOLF: design/transfer-product/zones-contract.md.
  */
 @Service
 public class TransferProductService {
 
-	public static final List<String> KINDS = List.of("AIRPORT", "CITY_TO_CITY", "IN_CITY");
+	/**
+	 * GOLF (owner, 2026-12-25): a special product to go and play golf: a pickup in its radius zone, its own golf
+	 * course and back, for ONE fixed price (fixedPrice; prices per car class are not used yet).
+	 */
+	public static final List<String> KINDS = List.of("AIRPORT", "CITY_TO_CITY", "IN_CITY", "GOLF");
 
 	public static final List<String> DIRECTIONS = List.of("BOTH", "FROM_AIRPORT", "TO_AIRPORT");
 
@@ -91,19 +96,34 @@ public class TransferProductService {
 
 	/**
 	 * Create / update body. status left out: DRAFT (create) or unchanged (update). labelIds / destinationIds left
-	 * out: none (create) or unchanged (update); optional for transfers.
+	 * out: none (create) or unchanged (update); optional for transfers. zones null or left out = none.
 	 */
 	public record Request(String status, String name, String kind, UUID categoryId, String shortDescription,
 			String slug, List<UUID> labelIds, List<UUID> destinationIds, Route route, List<Price> prices,
-			Boolean roundTripOn, Boolean nightExtraOn, Rules rules) {
+			Boolean roundTripOn, Boolean nightExtraOn, Rules rules, TransferZones.Zones zones, BigDecimal fixedPrice) {
+
+		public Request(String status, String name, String kind, UUID categoryId, String shortDescription,
+				String slug, List<UUID> labelIds, List<UUID> destinationIds, Route route, List<Price> prices,
+				Boolean roundTripOn, Boolean nightExtraOn, Rules rules) {
+			this(status, name, kind, categoryId, shortDescription, slug, labelIds, destinationIds, route, prices,
+					roundTripOn, nightExtraOn, rules, null, null);
+		}
+
 	}
 
 	/**
 	 * Only the fields of the kind are kept. AIRPORT: airportId, direction (BOTH default), areaIds (cities served).
-	 * CITY_TO_CITY: fromAreaId, toAreaId, bothWays (true default). IN_CITY: areaId.
+	 * CITY_TO_CITY: fromAreaId, toAreaId, bothWays (true default). IN_CITY: areaId. GOLF: fromAreaId (the hotel's
+	 * city), golfCourseId, bothWays (true default).
 	 */
 	public record Route(UUID airportId, String direction, List<UUID> areaIds, UUID fromAreaId, UUID toAreaId,
-			Boolean bothWays, UUID areaId) {
+			Boolean bothWays, UUID areaId, UUID golfCourseId) {
+
+		public Route(UUID airportId, String direction, List<UUID> areaIds, UUID fromAreaId, UUID toAreaId,
+				Boolean bothWays, UUID areaId) {
+			this(airportId, direction, areaIds, fromAreaId, toAreaId, bothWays, areaId, null);
+		}
+
 	}
 
 	/** EUR. roundTrip null = one way × 2 − the settings discount (the form computes it). */
@@ -124,7 +144,7 @@ public class TransferProductService {
 
 	/** The products.transfer JSON. */
 	public record Data(String kind, String shortDescription, Route route, List<Price> prices, boolean roundTripOn,
-			boolean nightExtraOn, Rules rules) {
+			boolean nightExtraOn, Rules rules, TransferZones.Zones zones, BigDecimal fixedPrice) {
 	}
 
 	public record Image(UUID id, String url, int position) {
@@ -140,14 +160,23 @@ public class TransferProductService {
 	public record View(UUID id, String type, String status, String name, String kind, UUID categoryId,
 			String shortDescription, String slug, List<LabelService.LabelRef> labels,
 			List<DestinationService.DestinationRef> destinations, Route route, List<Price> prices, boolean roundTripOn,
-			boolean nightExtraOn, Rules rules, List<Image> images, List<String> missing, List<String> warnings,
-			Instant createdAt, Instant updatedAt, UserResponse.Inviter updatedBy) {
+			boolean nightExtraOn, Rules rules, TransferZones.Zones zones, BigDecimal fixedPrice, List<Image> images,
+			List<String> missing,
+			List<String> warnings, Instant createdAt, Instant updatedAt, UserResponse.Inviter updatedBy) {
 	}
 
 	/** What the editor reads (no form-settings permission needed). */
 	public record Options(List<String> kinds, List<String> directions, boolean formActive, List<Airport> airports,
-			List<Ref> areas, List<VehicleClass> vehicleClasses, Defaults defaults,
+			List<Ref> areas, List<Ref> golfCourses, List<VehicleClass> vehicleClasses, Defaults defaults,
 			List<ProductService.CategoryOption> categories) {
+	}
+
+	/** The answer of a zone check. served false = the point is in no zone; zone null when served = no zones. */
+	public record ZoneCheck(boolean served, TransferZones.Match zone) {
+	}
+
+	/** The zone check body. */
+	public record ZonePoint(Double lat, Double lng) {
 	}
 
 	public record Airport(UUID id, String code, String name, BigDecimal fee) {
@@ -173,7 +202,9 @@ public class TransferProductService {
 			.toList();
 		List<Ref> areas = s.places().serviceArea().stream().filter(TransferSettings.Area::active)
 			.map((a) -> new Ref(a.id(), a.name())).toList();
-		return new Options(KINDS, DIRECTIONS, s.general().active(), airports, areas, vehicleClasses(),
+		List<Ref> golf = s.places().golfCourses().stream().filter(TransferSettings.GolfCourse::active)
+			.map((g) -> new Ref(g.id(), g.name())).toList();
+		return new Options(KINDS, DIRECTIONS, s.general().active(), airports, areas, golf, vehicleClasses(),
 				new Defaults(new Hours(s.window().serviceHours().from(), s.window().serviceHours().to()),
 						s.window().minNoticeHours(), s.rules().freeCancellationHours(),
 						s.rules().flightRequiredForAirportPickup(), s.general().roundTrip(),
@@ -232,7 +263,8 @@ public class TransferProductService {
 		return new View(r.id(), ProductService.TRANSFER, r.active() ? PUBLISHED : DRAFT, r.name(), r.data().kind(),
 				r.categoryId(), r.data().shortDescription(), r.slug(), this.labels.ofProduct(id),
 				this.destinations.ofProduct(id), r.data().route(), r.data().prices(), r.data().roundTripOn(),
-				r.data().nightExtraOn(), r.data().rules(), images, missing(r.data(), s, activeClasses()),
+				r.data().nightExtraOn(), r.data().rules(), r.data().zones(),
+				r.data().fixedPrice(), images, missing(r.data(), s, activeClasses()),
 				s.general().active() ? List.of() : List.of("transfer_form_off"), r.createdAt(), r.updatedAt(),
 				r.updatedBy());
 	}
@@ -251,6 +283,8 @@ public class TransferProductService {
 		s.places().airports().stream().filter(TransferSettings.Airport::active).forEach((a) -> airports.add(a.id()));
 		Set<UUID> areas = new HashSet<>();
 		s.places().serviceArea().stream().filter(TransferSettings.Area::active).forEach((a) -> areas.add(a.id()));
+		Set<UUID> golf = new HashSet<>();
+		s.places().golfCourses().stream().filter(TransferSettings.GolfCourse::active).forEach((g) -> golf.add(g.id()));
 		List<String> out = new ArrayList<>();
 		Route r = d.route();
 		if (r != null) {
@@ -273,6 +307,9 @@ public class TransferProductService {
 			if (r.areaId() != null && !areas.contains(r.areaId())) {
 				out.add("route.areaId");
 			}
+			if (r.golfCourseId() != null && !golf.contains(r.golfCourseId())) {
+				out.add("route.golfCourseId");
+			}
 		}
 		for (int i = 0; i < d.prices().size(); i++) {
 			if (!Boolean.TRUE.equals(classes.get(d.prices().get(i).vehicleClassId()))) {
@@ -280,6 +317,45 @@ public class TransferProductService {
 			}
 		}
 		return out;
+	}
+
+	// ---------------------------------------------------------------- zones
+
+	/** The back-office "Test a point". @throws ApiException 404, 409 wrong_product_type, 400 invalid_request */
+	@Transactional(readOnly = true)
+	public ZoneCheck zone(UUID id, ZonePoint point) {
+		ProductService.requireType(this.jdbc, id, ProductService.TRANSFER);
+		return check(row(id).data().zones(), point);
+	}
+
+	/** The public form: published transfer products only. @throws ApiException 404, 400 invalid_request */
+	@Transactional(readOnly = true)
+	public ZoneCheck publicZone(String slug, ZonePoint point) {
+		List<UUID> ids = (slug == null) ? List.of() : this.jdbc.queryForList(
+				"SELECT id FROM products WHERE slug = ? AND type = 'TRANSFER' AND active", UUID.class, slug);
+		if (ids.isEmpty()) {
+			throw new ApiException(HttpStatus.NOT_FOUND, "product_not_found", "Product not found");
+		}
+		return check(row(ids.get(0)).data().zones(), point);
+	}
+
+	private static ZoneCheck check(TransferZones.Zones zones, ZonePoint point) {
+		List<String> reasons = new ArrayList<>();
+		if (point == null) {
+			reasons.add("body: required");
+		}
+		else {
+			TransferZones.point(point.lat(), point.lng(), "", reasons);
+		}
+		if (!reasons.isEmpty()) {
+			throw ApiException.badRequest("invalid_request", "The point is not valid",
+					reasons.stream().map((r) -> r.startsWith(".") ? r.substring(1) : r).toList());
+		}
+		if (zones == null) {
+			return new ZoneCheck(true, null);
+		}
+		TransferZones.Match match = TransferZones.find(zones, point.lat(), point.lng());
+		return new ZoneCheck(match != null, match);
 	}
 
 	// ---------------------------------------------------------------- writing
@@ -410,6 +486,9 @@ public class TransferProductService {
 
 	/** The cheapest active one-way price (the list's "from"). */
 	private static BigDecimal priceFrom(Data d) {
+		if ("GOLF".equals(d.kind())) {
+			return d.fixedPrice();
+		}
 		return d.prices().stream()
 			.filter((p) -> Boolean.TRUE.equals(p.active()) && p.oneWay() != null)
 			.map(Price::oneWay)
@@ -439,7 +518,7 @@ public class TransferProductService {
 		}
 		String kind = body.kind();
 		if (kind == null || !KINDS.contains(kind)) {
-			reasons.add("kind: AIRPORT, CITY_TO_CITY or IN_CITY");
+			reasons.add("kind: AIRPORT, CITY_TO_CITY, IN_CITY or GOLF");
 			kind = null;
 		}
 		if (body.categoryId() == null) {
@@ -458,12 +537,24 @@ public class TransferProductService {
 		}
 		String slug = ProductRules.slug(body.slug(), reasons);
 		Route route = route(kind, body.route(), s, reasons);
-		List<Price> prices = prices(body.prices(), reasons);
+		boolean golf = "GOLF".equals(kind);
+		List<Price> prices = golf ? new ArrayList<>() : prices(body.prices(), reasons);
+		BigDecimal fixedPrice = null;
+		if (golf && body.fixedPrice() != null) {
+			BigDecimal p = body.fixedPrice();
+			if (p.signum() <= 0 || p.compareTo(PRICE_MAX) > 0 || p.stripTrailingZeros().scale() > 2) {
+				reasons.add("fixedPrice: more than 0, at most 100000, 2 decimals");
+			}
+			else {
+				fixedPrice = p.setScale(2, java.math.RoundingMode.UNNECESSARY);
+			}
+		}
 		Rules rules = rules(body.rules(), s, (before != null) ? before.rules() : null, reasons);
 		boolean roundTripOn = (body.roundTripOn() != null) ? body.roundTripOn() : s.general().roundTrip();
 		boolean nightExtraOn = !Boolean.FALSE.equals(body.nightExtraOn());
+		TransferZones.Zones zones = TransferZones.check(kind, body.zones(), reasons);
 		return new Checked(name, body.categoryId(), slug,
-				new Data(kind, description, route, prices, roundTripOn, nightExtraOn, rules));
+				new Data(kind, description, route, prices, roundTripOn, nightExtraOn, rules, zones, fixedPrice));
 	}
 
 	private static Route route(String kind, Route value, TransferSettings s, List<String> reasons) {
@@ -472,6 +563,18 @@ public class TransferProductService {
 		s.places().airports().forEach((a) -> airports.add(a.id()));
 		Set<UUID> areas = new HashSet<>();
 		s.places().serviceArea().forEach((a) -> areas.add(a.id()));
+		if ("GOLF".equals(kind)) {
+			if (r.fromAreaId() != null && !areas.contains(r.fromAreaId())) {
+				reasons.add("route.fromAreaId: not in the Transfer settings service area");
+			}
+			Set<UUID> golf = new HashSet<>();
+			s.places().golfCourses().forEach((g) -> golf.add(g.id()));
+			if (r.golfCourseId() != null && !golf.contains(r.golfCourseId())) {
+				reasons.add("route.golfCourseId: not in Transfer settings");
+			}
+			return new Route(null, null, null, r.fromAreaId(), null, !Boolean.FALSE.equals(r.bothWays()), null,
+					r.golfCourseId());
+		}
 		if ("AIRPORT".equals(kind)) {
 			if (r.airportId() != null && !airports.contains(r.airportId())) {
 				reasons.add("route.airportId: not in Transfer settings");
@@ -594,6 +697,9 @@ public class TransferProductService {
 		else if ("IN_CITY".equals(d.kind()) && (r == null || r.areaId() == null)) {
 			reasons.add("route: choose the city");
 		}
+		else if ("GOLF".equals(d.kind()) && (r == null || r.fromAreaId() == null || r.golfCourseId() == null)) {
+			reasons.add("route: choose the city and the golf course");
+		}
 		Map<UUID, Boolean> classes = activeClasses();
 		List<String> missing = missing(d, s, classes);
 		missing.stream().filter((m) -> m.startsWith("route")).findFirst()
@@ -610,7 +716,12 @@ public class TransferProductService {
 				}
 			}
 		}
-		if (!priced) {
+		if ("GOLF".equals(d.kind())) {
+			if (d.fixedPrice() == null) {
+				reasons.add("fixedPrice: set the golf price");
+			}
+		}
+		else if (!priced) {
 			reasons.add("prices: turn on at least one car class with a price");
 		}
 		if (!reasons.isEmpty()) {

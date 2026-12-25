@@ -94,7 +94,7 @@ public class SecurityConfig {
 				.permitAll()
 				// The public transfer form (TransferPublicController: limited per IP).
 				.requestMatchers(HttpMethod.POST, "/api/public/requests", "/api/public/transfer/quote",
-						"/api/public/transfer/requests", "/api/public/payments/cancel",
+						"/api/public/transfer/requests", "/api/public/transfer/products/*/zone", "/api/public/payments/cancel",
 						"/api/public/payments/stripe/webhook", "/api/public/holds", "/api/public/holds/*/release",
 						"/api/public/promo/check", "/api/public/leads")
 				.permitAll()

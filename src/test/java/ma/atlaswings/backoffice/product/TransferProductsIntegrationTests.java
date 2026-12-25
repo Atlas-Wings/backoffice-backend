@@ -1,6 +1,7 @@
 package ma.atlaswings.backoffice.product;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.net.http.HttpResponse;
 import java.util.UUID;
@@ -25,6 +26,8 @@ class TransferProductsIntegrationTests extends IntegrationTestBase {
 	private static final String MARRAKECH = "7a000000-0000-4000-8000-0000000000b1";
 
 	private static final String PALMERAIE = "7a000000-0000-4000-8000-0000000000b2";
+
+	private static final String GOLF = "7a000000-0000-4000-8000-0000000000d1";
 
 	private String original;
 
@@ -78,7 +81,7 @@ class TransferProductsIntegrationTests extends IntegrationTestBase {
 				   "golf":true},"roundTrip":true,"roundTripDiscountPercent":10,"roundingStep":1},
 				 "window":{"minNoticeHours":12,"maxMonthsAhead":12,"serviceHours":{"from":"00:00","to":"23:59"}},
 				 "places":{"airports":[{"id":"%s","code":"RAK","name":"Marrakech Menara","lat":31.6,"lng":-8.0,"fee":0}],
-				   "golfCourses":[],
+				   "golfCourses":[{"id":"%s","name":"Royal Golf","lat":31.59,"lng":-7.95}],
 				   "serviceArea":[{"id":"%s","name":"Marrakech","lat":31.65,"lng":-8.0,"radiusKm":40},
 				                  {"id":"%s","name":"Palmeraie","lat":31.67,"lng":-7.98,"radiusKm":10}],
 				   "inCityMaxKm":10},
@@ -88,7 +91,7 @@ class TransferProductsIntegrationTests extends IntegrationTestBase {
 				   "active":true}],
 				 "rules":{"flightRequiredForAirportPickup":true,"freeCancellationHours":24},
 				 "texts":{"trustLine":"","intro":"","infoBox":"","thankYou":"Thanks","termsLegalPageId":null}}"""
-			.formatted(formActive, AIRPORT, MARRAKECH, PALMERAIE));
+			.formatted(formActive, AIRPORT, GOLF, MARRAKECH, PALMERAIE));
 	}
 
 	private String body(String status, String route, String prices, String rules) {
@@ -115,7 +118,8 @@ class TransferProductsIntegrationTests extends IntegrationTestBase {
 		Client owner = loggedIn("owner@example.com");
 		// The editor's settings, without the form-settings permission.
 		JsonNode options = JSON.readTree(loggedIn("manager@example.com").get("/api/transfer-products/options").body());
-		assertThat(options.get("kinds").toString()).isEqualTo("[\"AIRPORT\",\"CITY_TO_CITY\",\"IN_CITY\"]");
+		assertThat(options.get("kinds").toString()).isEqualTo("[\"AIRPORT\",\"CITY_TO_CITY\",\"IN_CITY\",\"GOLF\"]");
+		assertThat(options.get("golfCourses").toString()).isEqualTo("[{\"id\":\"" + GOLF + "\",\"name\":\"Royal Golf\"}]");
 		assertThat(options.get("formActive").asBoolean()).isFalse();
 		assertThat(options.get("airports").get(0).get("code").asString()).isEqualTo("RAK");
 		assertThat(options.get("areas").size()).isEqualTo(2);
@@ -208,7 +212,7 @@ class TransferProductsIntegrationTests extends IntegrationTestBase {
 			.formatted("x".repeat(301), this.sedan, this.van, this.van));
 		assertThat(bad.statusCode()).isEqualTo(400);
 		assertThat(bad.body()).contains("invalid_product", "status: DRAFT or PUBLISHED", "name: 1 to 80 characters",
-				"kind: AIRPORT, CITY_TO_CITY or IN_CITY", "categoryId: required", "shortDescription: 300 characters at most",
+				"kind: AIRPORT, CITY_TO_CITY, IN_CITY or GOLF", "categoryId: required", "shortDescription: 300 characters at most",
 				"prices[0].oneWay: more than 0", "prices[1].oneWay: more than 0", "prices[1].roundTrip: null, or 0 to 100000",
 				"prices[2].vehicleClassId: already used", "rules.serviceHours: from and to",
 				"rules.minNoticeHours: 0 to 720", "rules.freeCancellation.hours: null (none) or 1 to 168");
@@ -249,6 +253,180 @@ class TransferProductsIntegrationTests extends IntegrationTestBase {
 		// A driver can't use them.
 		user("driver@example.com", Role.FLEET);
 		assertThat(loggedIn("driver@example.com").get("/api/transfer-products/options").statusCode()).isEqualTo(403);
+	}
+
+	private String transfer(String kind, String route, String zones) {
+		return """
+				{"name":"Zones %s","kind":"%s","categoryId":"%s","route":%s,"prices":%s,"zones":%s,"fixedPrice":%s}"""
+			.formatted(kind, kind, this.category, route, prices(), zones, "GOLF".equals(kind) ? "120.5" : "99");
+	}
+
+	private static JsonNode zone(Client client, String path, double lat, double lng) throws Exception {
+		HttpResponse<String> r = client.post(path, "{\"lat\":" + lat + ",\"lng\":" + lng + "}");
+		assertThat(r.statusCode()).as(r.body()).isEqualTo(200);
+		return JSON.readTree(r.body());
+	}
+
+	@Test
+	void golfHasOneFixedPriceAndRingsThatOnlyMarkThePickupArea() throws Exception {
+		Client owner = loggedIn("owner@example.com");
+		String rings = """
+				{"mode":"radius","center":{"lat":31.6295,"lng":-7.9811,"label":" Jemaa el-Fna "},
+				 "rings":[{"radiusKm":5,"price":0},{"radiusKm":15}]}""";
+		HttpResponse<String> made = owner.post("/api/transfer-products", transfer("GOLF", """
+				{"fromAreaId":"%s","golfCourseId":"%s","toAreaId":"%s","airportId":"%s"}"""
+			.formatted(MARRAKECH, GOLF, PALMERAIE, AIRPORT), rings));
+		assertThat(made.statusCode()).as(made.body()).isEqualTo(201);
+		JsonNode g = JSON.readTree(made.body());
+		String id = g.get("id").asString();
+		// Only the golf route fields are kept.
+		assertThat(g.get("route").get("golfCourseId").asString()).isEqualTo(GOLF);
+		assertThat(g.get("route").get("fromAreaId").asString()).isEqualTo(MARRAKECH);
+		assertThat(g.get("route").get("bothWays").asBoolean()).isTrue();
+		assertThat(g.get("route").get("toAreaId").isNull()).isTrue();
+		assertThat(g.get("route").get("airportId").isNull()).isTrue();
+		// One fixed price; car class prices are not used for golf.
+		assertThat(g.get("fixedPrice").decimalValue()).isEqualByComparingTo("120.5");
+		assertThat(g.get("prices").size()).isZero();
+		assertThat(this.jdbc.queryForObject("SELECT price_from FROM products WHERE id = ?::uuid",
+				java.math.BigDecimal.class, g.get("id").asString())).isEqualByComparingTo("120.5");
+		JsonNode z = g.get("zones");
+		assertThat(z.get("mode").asString()).isEqualTo("radius");
+		assertThat(z.get("center").get("label").asString()).isEqualTo("Jemaa el-Fna");
+		assertThat(z.get("polygons").isNull()).isTrue();
+		assertThat(z.get("rings").get(1).get("id").isNull()).isFalse();
+		assertThat(z.get("rings").get(0).get("price").isNull()).isTrue();
+		String inner = z.get("rings").get(0).get("id").asString();
+		String outer = z.get("rings").get(1).get("id").asString();
+
+		// The smallest ring that reaches the point; outside the last one = not served.
+		String path = "/api/transfer-products/" + id + "/zone";
+		JsonNode near = zone(owner, path, 31.6495, -7.9811);
+		assertThat(near.get("served").asBoolean()).isTrue();
+		assertThat(near.get("zone").get("id").asString()).isEqualTo(inner);
+		assertThat(near.get("zone").get("price").decimalValue()).isEqualByComparingTo("0");
+		JsonNode mid = zone(owner, path, 31.7195, -7.9811);
+		assertThat(mid.get("zone").get("id").asString()).isEqualTo(outer);
+		assertThat(mid.get("zone").get("radiusKm").decimalValue()).isEqualByComparingTo("15");
+		assertThat(mid.get("zone").get("price").decimalValue()).isEqualByComparingTo("0");
+		JsonNode far = zone(owner, path, 32.2, -7.9811);
+		assertThat(far.get("served").asBoolean()).isFalse();
+		assertThat(far.get("zone").isNull()).isTrue();
+
+		// Ids are kept on the next save; drawn zones are refused for golf.
+		HttpResponse<String> again = owner.put("/api/transfer-products/" + id, transfer("GOLF", """
+				{"fromAreaId":"%s","golfCourseId":"%s"}""".formatted(MARRAKECH, GOLF), JSON.writeValueAsString(z)));
+		assertThat(again.statusCode()).as(again.body()).isEqualTo(200);
+		assertThat(JSON.readTree(again.body()).get("zones").get("rings").get(0).get("id").asString()).isEqualTo(inner);
+		HttpResponse<String> wrong = owner.put("/api/transfer-products/" + id, transfer("GOLF", "null", """
+				{"mode":"drawn","polygons":[]}"""));
+		assertThat(wrong.statusCode()).isEqualTo(400);
+		assertThat(wrong.body()).contains(
+				"zones.mode: radius for CITY_TO_CITY and GOLF, drawn for AIRPORT and IN_CITY");
+		HttpResponse<String> badRings = owner.post("/api/transfer-products", transfer("CITY_TO_CITY", "null", """
+				{"mode":"radius","center":{"lat":95,"lng":-8},
+				 "rings":[{"radiusKm":10,"price":-1},{"radiusKm":10},{"radiusKm":301}]}"""));
+		assertThat(badRings.statusCode()).isEqualTo(400);
+		assertThat(badRings.body()).contains("zones.center.lat: -90 to 90",
+				"zones.rings[0].price: 0 to 100000 EUR, 2 decimals at most",
+				"zones.rings[1].radiusKm: must be bigger than the ring before",
+				"zones.rings[2].radiusKm: more than 0 and 300 km at most, 1 decimal at most");
+		assertThat(owner.post("/api/transfer-products", transfer("GOLF", """
+				{"fromAreaId":"%s","golfCourseId":"%s"}""".formatted(MARRAKECH, MARRAKECH), """
+				{"mode":"radius","center":{"lat":31.6,"lng":-8},"rings":[{"radiusKm":5,"price":10}]}""")).body())
+			.contains("route.golfCourseId: not in Transfer settings",
+					"zones.rings[0].price: golf rings have no price (leave it out)");
+		assertThat(owner.post("/api/transfer-products", transfer("GOLF", "null", "null").replace("120.5", "0"))
+			.body()).contains("fixedPrice: more than 0, at most 100000, 2 decimals");
+
+		// Publish needs both places; a golf course turned off shows as missing.
+		HttpResponse<String> half = owner.post("/api/transfer-products", transfer("GOLF", """
+				{"fromAreaId":"%s"}""".formatted(MARRAKECH), "null").replace("120.5", "null"));
+		String halfId = JSON.readTree(half.body()).get("id").asString();
+		assertThat(owner.postFile("/api/products/" + halfId + "/images", "a.png", PNG).statusCode()).isEqualTo(201);
+		assertThat(owner.post("/api/products/" + halfId + "/activate", "{}").body())
+			.contains("route: choose the city and the golf course", "fixedPrice: set the golf price")
+			.doesNotContain("prices: turn on");
+		this.jdbc.update("UPDATE transfer_settings SET settings = jsonb_set(settings, '{places,golfCourses,0,active}', "
+				+ "'false') WHERE id = 1");
+		assertThat(JSON.readTree(owner.get("/api/transfer-products/" + id).body()).get("missing").toString())
+			.isEqualTo("[\"route.golfCourseId\"]");
+		assertThat(JSON.readTree(owner.get("/api/transfer-products/options").body()).get("golfCourses").size())
+			.isZero();
+		// The database refuses an unknown kind.
+		assertThatThrownBy(() -> this.jdbc.update(
+				"UPDATE products SET transfer = jsonb_set(transfer, '{kind}', '\"BUS\"') WHERE id = ?::uuid", id))
+			.hasMessageContaining("products_transfer_kind_check");
+	}
+
+	@Test
+	void airportsUseDrawnZonesAndTheFirstOneWins() throws Exception {
+		Client owner = loggedIn("owner@example.com");
+		String drawn = """
+				{"mode":"drawn","polygons":[
+				 {"name":"Medina","price":0,"points":[{"lat":31.60,"lng":-8.02},{"lat":31.64,"lng":-8.02},
+				   {"lat":31.64,"lng":-7.97},{"lat":31.60,"lng":-7.97}]},
+				 {"name":"Palmeraie","price":15.5,"points":[{"lat":31.62,"lng":-8.00},{"lat":31.68,"lng":-8.00},
+				   {"lat":31.68,"lng":-7.93},{"lat":31.62,"lng":-7.93}]}]}""";
+		HttpResponse<String> made = owner.post("/api/transfer-products",
+				transfer("AIRPORT", airportRoute(MARRAKECH), drawn));
+		assertThat(made.statusCode()).as(made.body()).isEqualTo(201);
+		JsonNode p = JSON.readTree(made.body());
+		String id = p.get("id").asString();
+		String slug = p.get("slug").asString();
+		JsonNode polygons = p.get("zones").get("polygons");
+		assertThat(polygons.get(0).get("points").size()).isEqualTo(4);
+		assertThat(p.get("zones").get("rings").isNull()).isTrue();
+		// fixedPrice is for golf only.
+		assertThat(p.get("fixedPrice").isNull()).isTrue();
+		String medina = polygons.get(0).get("id").asString();
+		String palmeraie = polygons.get(1).get("id").asString();
+
+		String path = "/api/transfer-products/" + id + "/zone";
+		// In both: the first in the owner's order.
+		JsonNode both = zone(owner, path, 31.63, -7.99);
+		assertThat(both.get("zone").get("id").asString()).isEqualTo(medina);
+		assertThat(both.get("zone").get("name").asString()).isEqualTo("Medina");
+		assertThat(both.get("zone").get("radiusKm").isNull()).isTrue();
+		JsonNode second = zone(owner, path, 31.66, -7.95);
+		assertThat(second.get("zone").get("id").asString()).isEqualTo(palmeraie);
+		assertThat(second.get("zone").get("price").decimalValue()).isEqualByComparingTo("15.5");
+		assertThat(zone(owner, path, 31.70, -7.95).get("served").asBoolean()).isFalse();
+		HttpResponse<String> badPoint = owner.post(path, "{\"lat\":91,\"lng\":null}");
+		assertThat(badPoint.statusCode()).isEqualTo(400);
+		assertThat(badPoint.body()).contains("invalid_request", "lat: -90 to 90", "lng: -180 to 180");
+
+		// The checks.
+		HttpResponse<String> bad = owner.post("/api/transfer-products", transfer("IN_CITY", "null", """
+				{"mode":"drawn","polygons":[{"name":"A","points":[{"lat":31.6,"lng":-8.0},{"lat":31.7,"lng":-8.0}]},
+				 {"name":" a ","price":1.234,"points":[{"lat":31.6,"lng":-8.0},{"lat":31.7,"lng":-8.0},
+				   {"lat":31.7,"lng":181}]},{"name":"","points":null}]}"""));
+		assertThat(bad.statusCode()).isEqualTo(400);
+		assertThat(bad.body()).contains("zones.polygons[0].points: 3 to 100 points",
+				"zones.polygons[1].name: already used", "zones.polygons[1].price: 0 to 100000 EUR, 2 decimals at most",
+				"zones.polygons[1].points[2].lng: -180 to 180", "zones.polygons[2].name: 1 to 80 characters",
+				"zones.polygons[2].points: 3 to 100 points");
+		assertThat(owner.post("/api/transfer-products", transfer("AIRPORT", "null", """
+				{"mode":"radius","center":{"lat":31.6,"lng":-8},"rings":[{"radiusKm":5}]}""")).body())
+			.contains("zones.mode: radius for CITY_TO_CITY and GOLF");
+
+		// Public: published transfers only.
+		String publicPath = "/api/public/transfer/products/" + slug + "/zone";
+		assertThat(client().post(publicPath, "{\"lat\":31.63,\"lng\":-7.99}").statusCode()).isEqualTo(404);
+		assertThat(owner.postFile("/api/products/" + id + "/images", "a.png", PNG).statusCode()).isEqualTo(201);
+		HttpResponse<String> published = owner.post("/api/products/" + id + "/activate", "{}");
+		assertThat(published.statusCode()).as(published.body()).isEqualTo(200);
+		JsonNode pub = zone(client(), publicPath, 31.66, -7.95);
+		assertThat(pub.get("zone").get("name").asString()).isEqualTo("Palmeraie");
+		assertThat(client().post("/api/public/transfer/products/nope/zone", "{\"lat\":1,\"lng\":1}").statusCode())
+			.isEqualTo(404);
+
+		// No zones: served everywhere.
+		HttpResponse<String> none = owner.post("/api/transfer-products", transfer("IN_CITY", "null", "null"));
+		JsonNode free = zone(owner, "/api/transfer-products/" + JSON.readTree(none.body()).get("id").asString() + "/zone",
+				0, 0);
+		assertThat(free.get("served").asBoolean()).isTrue();
+		assertThat(free.get("zone").isNull()).isTrue();
 	}
 
 }

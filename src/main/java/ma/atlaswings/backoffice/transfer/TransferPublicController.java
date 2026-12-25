@@ -9,6 +9,7 @@ import jakarta.servlet.http.HttpServletRequest;
 
 import ma.atlaswings.backoffice.audit.ClientIp;
 import ma.atlaswings.backoffice.auth.AttemptLimiter;
+import ma.atlaswings.backoffice.product.TransferProductService;
 import ma.atlaswings.backoffice.publicform.PublicFormException;
 
 import org.springframework.http.HttpHeaders;
@@ -16,6 +17,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -41,8 +43,11 @@ public class TransferPublicController {
 
 	private final AttemptLimiter sends;
 
-	public TransferPublicController(TransferService service, Clock clock) {
+	private final TransferProductService products;
+
+	public TransferPublicController(TransferService service, TransferProductService products, Clock clock) {
 		this.service = service;
+		this.products = products;
 		this.reads = new AttemptLimiter(READS, Duration.ofMinutes(10), clock);
 		this.sends = new AttemptLimiter(SENDS, Duration.ofHours(1), clock);
 	}
@@ -72,6 +77,16 @@ public class TransferPublicController {
 			@RequestBody(required = false) TransferRequest body, HttpServletRequest request) {
 		limit(this.sends, request);
 		return ResponseEntity.status(HttpStatus.CREATED).body(this.service.request(brand, body));
+	}
+
+	@Operation(summary = "Which zone of a published transfer product a point is in",
+			description = "Body {lat, lng}. {served, zone {id, name, radiusKm, price}} (design/transfer-product/"
+					+ "zones-contract.md 3b). 400 invalid_request, 404 product_not_found, 429 too_many_requests.")
+	@PostMapping("/products/{slug}/zone")
+	public TransferProductService.ZoneCheck zone(@PathVariable String slug,
+			@RequestBody(required = false) TransferProductService.ZonePoint body, HttpServletRequest request) {
+		limit(this.reads, request);
+		return this.products.publicZone(slug, body);
 	}
 
 	@ExceptionHandler(PublicFormException.class)

@@ -52,6 +52,16 @@ public class TransferProductController {
 		return this.transfers.get(id);
 	}
 
+	@Operation(summary = "Test a point against the product's zones",
+			description = "Body {lat, lng}. {served, zone {id, name, radiusKm, price}}: served false = in no zone; zone "
+					+ "null with served true = the product has no zones. 400 invalid_request, 404, 409 wrong_product_type.")
+	@RequiresPermission("products.view")
+	@PostMapping("/{id}/zone")
+	public TransferProductService.ZoneCheck zone(@PathVariable UUID id,
+			@RequestBody(required = false) TransferProductService.ZonePoint body) {
+		return this.transfers.zone(id, body);
+	}
+
 	@Operation(summary = "New transfer product", description = "status DRAFT (default) or PUBLISHED. 400 "
 			+ "invalid_product {reasons}; 400 cannot_publish {reasons} (a cover photo is needed, so publish after "
 			+ "uploading images).")
