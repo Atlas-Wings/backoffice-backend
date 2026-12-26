@@ -90,14 +90,15 @@ public class SecurityConfig {
 				.requestMatchers(HttpMethod.GET, "/api/public/brands/*/logo", "/api/public/form",
 						"/api/public/availability", "/api/public/products/*/image", "/api/public/favicon",
 						"/api/public/workspace", "/api/public/legal", "/api/public/legal/*",
-						"/api/public/vehicle-classes/*/images/*", "/api/public/transfer/settings", "/api/public/transfer/products/*",
+						"/api/public/vehicle-classes/*/images/*", "/api/public/transfer/settings", "/api/public/transfer/products/*", "/api/public/transfer/holds/*",
 						"/api/public/catalog", "/api/public/catalog/transfers", "/api/public/catalog/products/*",
 						"/api/public/catalog/images/*",
 						"/api/public/payments/status", "/api/public/keys", "/api/public/holds/*")
 				.permitAll()
 				// The public transfer form (TransferPublicController: limited per IP).
 				.requestMatchers(HttpMethod.POST, "/api/public/requests", "/api/public/transfer/quote",
-						"/api/public/transfer/requests", "/api/public/transfer/products/*/zone", "/api/public/payments/cancel",
+						"/api/public/transfer/requests", "/api/public/transfer/products/*/zone", "/api/public/transfer/holds",
+						"/api/public/transfer/holds/*/release", "/api/public/payments/cancel",
 						"/api/public/payments/stripe/webhook", "/api/public/holds", "/api/public/holds/*/release",
 						"/api/public/promo/check", "/api/public/leads")
 				.permitAll()

@@ -28,8 +28,24 @@ public final class TransferResponse {
 	 * Online payment (batch 11): the effective rule ("default" resolved).
 	 * @param available the owner's switch + Stripe on the server, and the rule is not none
 	 */
+	/**
+	 * @param publishableKey and mode: Stripe.js for the in-page payment (design/transfer-hold-pay), when available
+	 * @param holdMinutes the hold time (Form settings > Payment), as the booking form
+	 */
 	public record Payment(boolean available, int timeToPayMinutes, String depositType, BigDecimal depositValue,
-			boolean allowFullPayment) {
+			boolean allowFullPayment,
+			@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) String publishableKey,
+			@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) String mode,
+			int holdMinutes) {
+	}
+
+	/** POST /api/public/transfer/holds (design/transfer-hold-pay): the hold and the price it keeps. */
+	public record HoldCreated(String token, java.time.Instant expiresAt, java.time.Instant serverNow, int holdMinutes,
+			Price price) {
+	}
+
+	/** GET /api/public/transfer/holds/{token}: ACTIVE, RELEASED, EXPIRED or CONVERTED. */
+	public record HoldStatus(String status, java.time.Instant expiresAt, java.time.Instant serverNow) {
 	}
 
 	/** @param deposit null when the rule has no deposit; @param full the total */

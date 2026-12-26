@@ -95,6 +95,10 @@ public class TransferService {
 
 	private final ma.atlaswings.backoffice.promo.PromoService promos;
 
+	/** The transfer form's holds (design/transfer-hold-pay). */
+	@org.springframework.beans.factory.annotation.Autowired
+	private TransferHolds holds;
+
 	/** Batch 23: receipts. */
 	@org.springframework.beans.factory.annotation.Autowired
 	private ma.atlaswings.backoffice.billing.Billing billing;
@@ -181,9 +185,11 @@ public class TransferService {
 
 	private TransferResponse.Payment paymentView(TransferSettings s) {
 		ma.atlaswings.backoffice.product.ProductRequest.Payment rule = rule(s);
-		return new TransferResponse.Payment(onlineAvailable() && !"none".equals(rule.depositType()),
-				this.formSettings.current().payment().timeToPayMinutes(), rule.depositType(), rule.depositValue(),
-				ma.atlaswings.backoffice.product.PaymentRules.fullAllowed(rule));
+		boolean available = onlineAvailable() && !"none".equals(rule.depositType());
+		return new TransferResponse.Payment(available, this.formSettings.current().payment().timeToPayMinutes(),
+				rule.depositType(), rule.depositValue(), ma.atlaswings.backoffice.product.PaymentRules.fullAllowed(rule),
+				available ? this.formSettings.publishableKey() : null, available ? this.formSettings.paymentMode() : null,
+				this.formSettings.current().payment().holdMinutes());
 	}
 
 	// ---------------------------------------------------------------- (c) the quote
@@ -338,6 +344,144 @@ public class TransferService {
 		return (p.golf() || extra == null) ? BigDecimal.ZERO : extra;
 	}
 
+	// ---------------------------------------------------------------- holds (design/transfer-hold-pay)
+
+	/** A hold's stored price, with exact amounts on the extra lines. */
+	private Price heldPrice(String text) {
+		Price p = this.json.readValue(text, Price.class);
+		List<Map<String, Object>> lines = new ArrayList<>();
+		for (Map<String, Object> line : p.extraLines()) {
+			Map<String, Object> copy = new LinkedHashMap<>(line);
+			Object amount = copy.get("amount");
+			if (amount != null && !(amount instanceof BigDecimal)) {
+				copy.put("amount", new BigDecimal(String.valueOf(amount)).setScale(2, RoundingMode.HALF_UP));
+			}
+			lines.add(copy);
+		}
+		return new Price(p.outbound(), p.returnLeg(), p.discount(), p.extras(), p.total(), lines);
+	}
+
+	/** The car the client chose: offered, and big enough when people or bags are told (reasons.vehicle). */
+	private Car car(TransferSettings s, Trip trip, TransferRequest in, Map<String, String> reasons) {
+		if (blank(in.vehicleClassId())) {
+			reasons.put("vehicle", "required");
+			return null;
+		}
+		Car car = offered(s, (trip != null) ? trip.product() : null).stream()
+			.filter((c) -> c.id().toString().equalsIgnoreCase(in.vehicleClassId().strip()))
+			.findFirst()
+			.orElse(null);
+		if (car == null) {
+			reasons.put("vehicle", "not_offered");
+		}
+		else if (trip != null && car.tooSmall(trip) != null) {
+			reasons.put("vehicle", "too_small");
+		}
+		return car;
+	}
+
+	/** What a hold keeps, normalised: the request must send the same trip, car, product and promo. */
+	String tripKey(TransferRequest in, Car car) {
+		Map<String, Object> key = new LinkedHashMap<>();
+		key.put("type", trim(in.type()));
+		key.put("tripType", trim(in.tripType()));
+		key.put("from", end(in.from()));
+		key.put("to", end(in.to()));
+		key.put("pickup", (in.pickup() != null) ? trim(in.pickup().date()) + " " + trim(in.pickup().time()) : null);
+		key.put("return", ("roundTrip".equals(trim(in.tripType())) && in.returnTrip() != null)
+				? trim(in.returnTrip().date()) + " " + trim(in.returnTrip().time()) : null);
+		key.put("adults", (in.adults() != null) ? in.adults() : 1);
+		key.put("children", (in.children() != null) ? in.children() : 0);
+		key.put("bags", in.bags());
+		key.put("golfBags", in.golfBags());
+		java.util.TreeMap<String, Integer> extras = new java.util.TreeMap<>();
+		if (in.extras() != null) {
+			for (TransferRequest.ExtraChoice e : in.extras()) {
+				if (e != null && !blank(e.id())) {
+					extras.put(e.id().strip().toLowerCase(Locale.ROOT), (e.quantity() != null) ? e.quantity() : 1);
+				}
+			}
+		}
+		key.put("extras", extras);
+		key.put("productSlug", blank(in.productSlug()) ? null : in.productSlug().strip().toLowerCase(Locale.ROOT));
+		key.put("vehicleClassId", car.id().toString());
+		key.put("promoCode", blank(in.promoCode()) ? null : in.promoCode().strip().toUpperCase(Locale.ROOT));
+		return this.json.writeValueAsString(key);
+	}
+
+	private static Map<String, Object> end(TransferRequest.End end) {
+		if (end == null) {
+			return null;
+		}
+		Map<String, Object> m = new LinkedHashMap<>();
+		m.put("kind", trim(end.kind()));
+		m.put("airportId", blank(end.airportId()) ? null : end.airportId().strip().toLowerCase(Locale.ROOT));
+		m.put("golfCourseId", blank(end.golfCourseId()) ? null : end.golfCourseId().strip().toLowerCase(Locale.ROOT));
+		m.put("lat", end.lat());
+		m.put("lng", end.lng());
+		return m;
+	}
+
+	/**
+	 * Holds a quote: everything the request checks (trip, product, car, promo), priced like /quote, kept for the hold
+	 * time. @throws PublicFormException 400 invalid_request, 409 promo_invalid, 410 transfer_form_off, 429
+	 * too_many_holds
+	 */
+	@Transactional
+	public TransferResponse.HoldCreated hold(String brandParam, TransferRequest in, String visitor) {
+		if (in == null) {
+			throw invalid(Map.of("body", "required"));
+		}
+		Brand brand = brand(brandParam);
+		TransferSettings s = openSettings();
+		Map<String, String> reasons = new LinkedHashMap<>();
+		Trip trip = trip(s, in, reasons);
+		Car car = car(s, trip, in, reasons);
+		if (!reasons.isEmpty()) {
+			throw invalid(reasons);
+		}
+		Price price = price(s, trip, car);
+		if (!blank(in.promoCode())) {
+			try {
+				this.promos.evaluate(in.promoCode(), "transfer", null, price.total(), null, false);
+			}
+			catch (ma.atlaswings.backoffice.promo.PromoService.Rejected ex) {
+				throw ma.atlaswings.backoffice.promo.PublicPromoController.invalid(ex);
+			}
+		}
+		int minutes = this.formSettings.current().payment().holdMinutes();
+		java.time.Instant now = this.clock.instant();
+		java.time.Instant expiresAt = now.plusSeconds(minutes * 60L).truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
+		this.holds.lockVisitor(visitor);
+		if (!blank(in.replaceToken())) {
+			this.holds.release(in.replaceToken());
+		}
+		if (this.holds.activeFor(visitor) >= TransferHolds.MAX_PER_VISITOR) {
+			throw new PublicFormException(HttpStatus.TOO_MANY_REQUESTS, "too_many_holds",
+					"You are already holding spots. Finish or release them first.");
+		}
+		String token = this.holds.create(brand.id(), tripKey(in, car), car.id(), this.json.writeValueAsString(price),
+				visitor, expiresAt);
+		return new TransferResponse.HoldCreated(token, expiresAt, now, minutes, price.view(rule(s)));
+	}
+
+	/** @throws PublicFormException 404 hold_not_found */
+	@Transactional(readOnly = true)
+	public TransferResponse.HoldStatus holdStatus(String token) {
+		TransferHolds.Hold hold = this.holds.find(token);
+		if (hold == null) {
+			throw new PublicFormException(HttpStatus.NOT_FOUND, "hold_not_found", "No such hold");
+		}
+		java.time.Instant now = this.clock.instant();
+		return new TransferResponse.HoldStatus(hold.statusAt(now), hold.expiresAt(), now);
+	}
+
+	/** The client leaves or changes the trip (unknown token: nothing). */
+	@Transactional
+	public void releaseHold(String token) {
+		this.holds.release(token);
+	}
+
 	// ---------------------------------------------------------------- (d) the request
 
 	/**
@@ -360,20 +504,20 @@ public class TransferService {
 		Trip trip = trip(s, in, reasons);
 
 		// The car.
-		Car car = null;
-		if (blank(in.vehicleClassId())) {
-			reasons.put("vehicle", "required");
-		}
-		else {
-			car = offered(s, (trip != null) ? trip.product() : null).stream()
-				.filter((c) -> c.id().toString().equalsIgnoreCase(in.vehicleClassId().strip()))
-				.findFirst()
-				.orElse(null);
-			if (car == null) {
-				reasons.put("vehicle", "not_offered");
+		Car car = car(s, trip, in, reasons);
+		// The hold (design/transfer-hold-pay): still ACTIVE, and for this very quote (the booking form's codes).
+		TransferHolds.Hold hold = null;
+		if (!blank(in.holdToken())) {
+			hold = this.holds.find(in.holdToken());
+			if (hold == null || !hold.activeAt(this.clock.instant())) {
+				throw new PublicFormException(HttpStatus.CONFLICT, "hold_expired",
+						"Your time to book ran out. Hold your spot again.");
 			}
-			else if (trip != null && car.tooSmall(trip) != null) {
-				reasons.put("vehicle", "too_small");
+			if (reasons.isEmpty() && car != null
+					&& (!this.json.readTree(hold.tripKey()).equals(this.json.readTree(tripKey(in, car)))
+							|| !hold.brandId().equals(brand.id()))) {
+				throw new PublicFormException(HttpStatus.CONFLICT, "hold_mismatch",
+						"Your choices changed after the spot was held. Hold your spot again.");
 			}
 		}
 		// Flights: a pickup AT an airport needs one (rule on).
@@ -429,7 +573,8 @@ public class TransferService {
 		}
 
 		// The price, again on the server, and the bookings (one per leg).
-		Price price = price(s, trip, car);
+		// With a hold: the price it keeps (the same amounts, whatever changed since).
+		Price price = (hold != null) ? heldPrice(hold.price()) : price(s, trip, car);
 		UUID productId = this.catalog.productId();
 		TransferCatalog.Option option = TransferCatalog.OPTIONS.get(trip.type());
 		Map<String, Object> details = new LinkedHashMap<>();
@@ -488,6 +633,9 @@ public class TransferService {
 					trip.returnPickup(), returnFlight, car, price.returnLeg(), List.of(), productId, option, brand,
 					channelId, details, contact, note, rule, deposits[1], backPromo, false);
 		}
+		if (hold != null) {
+			this.holds.convert(hold.token(), outboundId);
+		}
 		if (choice == null) {
 			// Batch 15: "New booking" to the staff (the outbound leg; a "Pay" booking tells them when it is paid).
 			this.bookingEmails.staff(outboundId);
@@ -498,9 +646,19 @@ public class TransferService {
 			.stream()
 			.findFirst()
 			.orElse("https://transfer.atlaswings.ma");
+		String description = "Transfer " + option.name() + " (" + outboundReference + ")";
+		if (hold != null) {
+			// The new form pays on its own page, like the booking form (one PaymentIntent for both legs); the time to
+			// pay is the hold's.
+			java.time.Instant deadline = hold.expiresAt().isAfter(this.clock.instant()) ? hold.expiresAt()
+					: this.clock.instant();
+			ma.atlaswings.backoffice.payment.OnlinePaymentService.Start start = this.payments.startIntent(ids,
+					outboundReference, choice, rule(s), payTotal, email, description, deadline);
+			return new TransferResponse.Created(outboundReference, returnReference, start);
+		}
 		ma.atlaswings.backoffice.payment.OnlinePaymentService.Start start = this.payments.start(ids, outboundReference,
-				choice, rule(s), payTotal, email, "Transfer " + option.name() + " (" + outboundReference + ")",
-				formUrl, this.formSettings.current().payment().timeToPayMinutes());
+				choice, rule(s), payTotal, email, description, formUrl,
+				this.formSettings.current().payment().timeToPayMinutes());
 		return new TransferResponse.Created(outboundReference, returnReference, start);
 	}
 

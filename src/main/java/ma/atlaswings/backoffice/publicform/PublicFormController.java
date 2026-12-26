@@ -160,6 +160,11 @@ public class PublicFormController {
 	}
 
 	/** sha-256 of the IP and the browser: who holds what (at most 2 active holds each). */
+	/** The visitor hash (sha-256 of the IP and the browser), for the transfer form's holds too. */
+	public static String visitorOf(HttpServletRequest request) {
+		return visitor(request);
+	}
+
 	static String visitor(HttpServletRequest request) {
 		String ua = request.getHeader("User-Agent");
 		String text = ClientIp.of(request).client() + "|" + ((ua != null) ? ua : "");

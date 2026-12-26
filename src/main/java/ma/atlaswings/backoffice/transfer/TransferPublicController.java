@@ -43,6 +43,9 @@ public class TransferPublicController {
 
 	private final AttemptLimiter sends;
 
+	/** Holds: as the booking form (60 per 10 minutes). */
+	private final AttemptLimiter holdLimit;
+
 	private final TransferProductService products;
 
 	public TransferPublicController(TransferService service, TransferProductService products, Clock clock) {
@@ -50,6 +53,7 @@ public class TransferPublicController {
 		this.products = products;
 		this.reads = new AttemptLimiter(READS, Duration.ofMinutes(10), clock);
 		this.sends = new AttemptLimiter(SENDS, Duration.ofHours(1), clock);
+		this.holdLimit = new AttemptLimiter(60, Duration.ofMinutes(10), clock);
 	}
 
 	@Operation(summary = "What the transfer form needs",
@@ -77,6 +81,35 @@ public class TransferPublicController {
 			@RequestBody(required = false) TransferRequest body, HttpServletRequest request) {
 		limit(this.sends, request);
 		return ResponseEntity.status(HttpStatus.CREATED).body(this.service.request(brand, body));
+	}
+
+	@Operation(summary = "Hold a quote (design/transfer-hold-pay)",
+			description = "The quote body + vehicleClassId (+ replaceToken) → 201 {token, expiresAt, serverNow, "
+					+ "holdMinutes, price}: the price is kept for holdMinutes. 400 invalid_request {reasons}, 409 "
+					+ "promo_invalid, 410 transfer_form_off, 429 too_many_holds / too_many_requests.")
+	@PostMapping("/holds")
+	public ResponseEntity<TransferResponse.HoldCreated> hold(@RequestParam(required = false) String brand,
+			@RequestBody(required = false) TransferRequest body, HttpServletRequest request) {
+		limit(this.holdLimit, request);
+		return ResponseEntity.status(HttpStatus.CREATED)
+			.body(this.service.hold(brand, body, ma.atlaswings.backoffice.publicform.PublicFormController.visitorOf(request)));
+	}
+
+	@Operation(summary = "A transfer hold's status", description = "{status ACTIVE | RELEASED | EXPIRED | CONVERTED, "
+			+ "expiresAt, serverNow}. 404 hold_not_found.")
+	@GetMapping("/holds/{token}")
+	public TransferResponse.HoldStatus holdStatus(@PathVariable String token, HttpServletRequest request) {
+		limit(this.reads, request);
+		return this.service.holdStatus(token);
+	}
+
+	@Operation(summary = "Release a transfer hold", description = "POST (sendBeacon). 204, also for an unknown or "
+			+ "ended hold.")
+	@PostMapping("/holds/{token}/release")
+	public ResponseEntity<Void> releaseHold(@PathVariable String token, HttpServletRequest request) {
+		limit(this.reads, request);
+		this.service.releaseHold(token);
+		return ResponseEntity.noContent().build();
 	}
 
 	@Operation(summary = "A published transfer product for the form",
@@ -112,6 +145,7 @@ public class TransferPublicController {
 	public void clearLimits() {
 		this.reads.clear();
 		this.sends.clear();
+		this.holdLimit.clear();
 	}
 
 	private static void limit(AttemptLimiter limiter, HttpServletRequest request) {
