@@ -262,7 +262,8 @@ public class Billing {
 
 	/**
 	 * The Billing page: one row per booking, newest first.
-	 * @param dateField issued (the receipt's issue date, default) or trip
+	 * @param dateField issued (the receipt's issue date, default), invoiceIssued (the invoice's issue date; bookings
+	 * without an invoice are left out when from/to is set) or trip
 	 * @throws ApiException 400 invalid_filter
 	 */
 	@Transactional(readOnly = true)
@@ -274,15 +275,17 @@ public class Billing {
 		LocalDate fromDate = date(from, "from", reasons);
 		LocalDate toDate = date(to, "to", reasons);
 		String field = (dateField == null || dateField.isBlank()) ? "issued" : dateField.strip();
-		if (!field.equals("issued") && !field.equals("trip")) {
-			reasons.add("dateField: issued or trip");
+		if (!field.equals("issued") && !field.equals("invoiceIssued") && !field.equals("trip")) {
+			reasons.add("dateField: issued, invoiceIssued or trip");
 		}
 		if (!reasons.isEmpty()) {
 			throw ApiException.badRequest("invalid_filter", "Check the filters", reasons);
 		}
 		StringBuilder where = new StringBuilder(" WHERE 1 = 1");
 		List<Object> args = new ArrayList<>();
-		String day = field.equals("trip") ? "b.trip_date" : "(r.issued_at AT TIME ZONE '" + this.zone.getId() + "')::date";
+		String day = field.equals("trip") ? "b.trip_date"
+				: "(" + (field.equals("invoiceIssued") ? "i" : "r") + ".issued_at AT TIME ZONE '" + this.zone.getId()
+						+ "')::date";
 		if (fromDate != null) {
 			where.append(" AND ").append(day).append(" >= ?");
 			args.add(java.sql.Date.valueOf(fromDate));

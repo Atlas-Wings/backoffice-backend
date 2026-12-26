@@ -86,7 +86,8 @@ public class BillingController {
 
 	@Operation(summary = "The Billing page", description = "One row per booking, newest first. search (reference, "
 			+ "customer, product, R-/F- number), from/to (dates) on dateField = issued (the receipt's issue date, "
-			+ "default) or trip, hasInvoice, page, size (25). counts: all, withInvoice, withoutInvoice (hasInvoice "
+			+ "default), invoiceIssued (the invoice's issue date: bookings without an invoice are left out) or trip, "
+			+ "hasInvoice, page, size (25). counts: all, withInvoice, withoutInvoice (hasInvoice "
 			+ "left out).")
 	@RequiresPermission("bookings.view")
 	@GetMapping("/api/billing")

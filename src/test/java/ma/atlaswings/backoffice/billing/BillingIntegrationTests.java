@@ -117,6 +117,13 @@ class BillingIntegrationTests extends IntegrationTestBase {
 		assertThat(ok(owner.get("/api/billing?dateField=trip&from=" + this.day.plusDays(1))).get("totalItems").asLong())
 			.isZero();
 		assertThat(owner.get("/api/billing?dateField=paid").statusCode()).isEqualTo(400);
+		assertThat(owner.get("/api/billing?dateField=paid").body()).contains("dateField: issued, invoiceIssued or trip");
+		// The invoice's issue date: only the booking with an invoice.
+		JsonNode invoiced = ok(owner.get("/api/billing?dateField=invoiceIssued&from=" + today + "&to=" + today));
+		assertThat(invoiced.get("totalItems").asLong()).isEqualTo(1);
+		assertThat(invoiced.get("items").get(0).get("invoice").get("number").asString()).isEqualTo("F-" + year() + "-0001");
+		assertThat(ok(owner.get("/api/billing?dateField=invoiceIssued&from=" + LocalDate.parse(today).plusDays(1)))
+			.get("totalItems").asLong()).isZero();
 		assertThat(this.jdbc.queryForObject("SELECT count(*) FROM audit_log WHERE action = 'BILLING_INVOICE_CREATED' "
 				+ "AND target_id = ?", Integer.class, second)).isEqualTo(1);
 	}
