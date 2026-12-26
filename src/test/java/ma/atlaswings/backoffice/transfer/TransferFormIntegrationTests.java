@@ -403,6 +403,20 @@ class TransferFormIntegrationTests extends IntegrationTestBase {
 	}
 
 	@Test
+	void anyFlightTextIsKeptAsTyped() throws Exception {
+		user("owner@example.com", Role.OWNER);
+		Client owner = loggedIn("owner@example.com");
+		ok(owner.put("/api/config/transfer-settings", settings(true, prices(), false, 10, extras())));
+		// An odd flight is never refused: trimmed, control characters out, upper case, cut at 20.
+		created(client().post(requests(), request(trip("oneWay", 2, 2, "10:00", null, ""), this.sedan,
+				"\"flight\":\"  ryanair fr-1234\\t\\u0007 late? \",")));
+		created(client().post(requests(), request(trip("oneWay", 2, 2, "11:00", null, ""), this.sedan,
+				"\"flight\":\"<b>EasyJet U2 1234 from Paris CDG</b>\",")));
+		assertThat(this.jdbc.queryForList("SELECT flight FROM bookings ORDER BY start_time", String.class))
+			.containsExactly("RYANAIR FR-1234 LATE", "<B>EASYJET U2 1234 F");
+	}
+
+	@Test
 	void legDepositsAreSplitLikeTheTotals() {
 		var fixed = new ma.atlaswings.backoffice.product.ProductRequest.Payment("fixed", new BigDecimal("5.00"), true);
 		var none = ma.atlaswings.backoffice.product.PaymentRules.NONE;

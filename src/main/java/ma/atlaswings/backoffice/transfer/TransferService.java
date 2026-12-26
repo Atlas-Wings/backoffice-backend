@@ -59,8 +59,8 @@ public class TransferService {
 
 	private static final Pattern EMAIL = Pattern.compile("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$");
 
-	/** A flight number: 2 letters or digits (the airline), an optional space, 1 to 4 digits, an optional letter. */
-	private static final Pattern FLIGHT = Pattern.compile("^[A-Z0-9]{2}\\s?[0-9]{1,4}[A-Z]?$");
+	/** The flight as typed: one plain line, at most this long (longer is cut). The form only hints at odd ones. */
+	static final int FLIGHT_MAX = 20;
 
 	private static final Duration MIN_FILL_TIME = Duration.ofSeconds(3);
 
@@ -991,16 +991,14 @@ public class TransferService {
 
 	private static String flight(String given, boolean needed, TransferSettings s, String field,
 			Map<String, String> reasons) {
-		String flight = blank(given) ? null : given.strip().toUpperCase(Locale.ROOT).replaceAll("\\s+", " ");
-		if (flight == null) {
+		// Owner, 2026-12-26: never refused for its format; control characters out, spaces collapsed, upper case.
+		String flight = (given == null) ? ""
+				: given.replaceAll("\\p{Cntrl}", " ").replaceAll("\\s+", " ").strip().toUpperCase(Locale.ROOT);
+		if (flight.isEmpty()) {
 			// Owner, 2026-12-26: the flight is always optional; the flight-required settings are kept but ignored.
 			return null;
 		}
-		if (!FLIGHT.matcher(flight).matches()) {
-			reasons.put(field, "invalid");
-			return null;
-		}
-		return flight;
+		return (flight.length() > FLIGHT_MAX) ? flight.substring(0, FLIGHT_MAX).strip() : flight;
 	}
 
 	// ---------------------------------------------------------------- the price
