@@ -42,7 +42,7 @@ import org.springframework.security.crypto.password.PasswordEncoder;
  */
 @SpringBootTest(webEnvironment = WebEnvironment.RANDOM_PORT,
 		properties = { "app.bootstrap.password-file=target/test-bootstrap/owner-password.txt",
-			"app.storage.local-dir=target/test-uploads" })
+			"app.storage.local-dir=target/test-uploads", "app.billing.rates.enabled=false" })
 @Import({ TestcontainersConfiguration.class, IntegrationTestBase.TestBeans.class })
 public abstract class IntegrationTestBase {
 

@@ -134,6 +134,11 @@ public enum AuditAction {
 	DESTINATION_DELETED(AuditCategory.PRODUCTS),
 	/** Batch 23: the owner created a booking's invoice (target BOOKING, new {number}). */
 	BILLING_INVOICE_CREATED(AuditCategory.OPERATIONS),
+	/**
+	 * Billing edit (owner, 2026-12-26): a receipt or invoice was changed after issue (target BILLING_DOCUMENT, old/new =
+	 * the number and the changed fields).
+	 */
+	BILLING_DOCUMENT_EDITED(AuditCategory.OPERATIONS),
 	/** Batch 21: staff deleted unfinished bookings (new {count}). */
 	LEADS_DELETED(AuditCategory.OPERATIONS),
 	/** Batch 20: staff agreed a price with the client (old {total}, new {total, deposit, computedTotal}). */

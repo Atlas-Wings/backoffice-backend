@@ -13,11 +13,7 @@ import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Base64;
-import java.util.HashSet;
 import java.util.List;
-import java.util.Map;
-import java.util.Set;
-import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import com.openhtmltopdf.pdfboxout.PdfRendererBuilder;
@@ -45,9 +41,6 @@ public class BillingPdf {
 	static final Pattern LABEL_TIMES = Pattern.compile("^(.*\\S)\\s*×\\s*(\\d+)$");
 
 	static final Pattern DETAIL_TIMES = Pattern.compile("^×\\s*(\\d+)$");
-
-	private static final Map<String, String> LABELS = Map.of("Pickup", "Prise en charge", "Drop-off", "Dépose",
-			"Price agreed with you", "Ajustement de prix");
 
 	private static final String MARK = mark();
 
@@ -81,31 +74,44 @@ public class BillingPdf {
 	}
 
 	/** A printed line: the unit price HT, the quantity, and the line's HT and TTC. */
-	record Line(String date, String detail, BigDecimal price, int quantity, BigDecimal ht, BigDecimal ttc) {
+	record Line(String date, String detail, BigDecimal price, BigDecimal quantity, BigDecimal ht, BigDecimal ttc) {
 	}
 
-	/** The document's XHTML (well-formed: openhtmltopdf reads it as XML). */
+	/** "02" for whole numbers, else "1,50". */
+	static String quantity(BigDecimal q) {
+		BigDecimal s = q.stripTrailingZeros();
+		if (s.scale() <= 0) {
+			return String.format("%02d", s.intValueExact());
+		}
+		return s.toPlainString().replace('.', ',');
+	}
+
+	/**
+	 * The document's XHTML (well-formed: openhtmltopdf reads it as XML). Billing edit: the current version (number,
+	 * client, currency, lines, TVA rate and mode, notes, exchange rate); never edited = as issued.
+	 */
 	String html(Billing.Stored doc) {
 		JsonNode s = doc.snapshot();
 		boolean invoice = Billing.INVOICE.equals(doc.type());
 		Issuer is = this.issuers.forType(doc.type());
-		BigDecimal rate = is.vatRate();
+		BillingData.Data d = (doc.data() != null) ? doc.data() : BillingData.initial(doc.number(), s, is.vatRate());
 		String issued = doc.issuedAt().atZone(this.zone).toLocalDate().format(DAY);
 		StringBuilder h = new StringBuilder(16_000);
 		h.append("<?xml version=\"1.0\" encoding=\"UTF-8\"?><html xmlns=\"http://www.w3.org/1999/xhtml\" lang=\"fr\">")
-			.append("<head><title>").append(e(doc.number())).append("</title><style>").append(CSS)
+			.append("<head><title>").append(e(d.number())).append("</title><style>").append(CSS)
 			.append("</style></head><body>");
 		footer(h, is);
 		header(h, is);
 		h.append("<div class=\"ti\">").append(e(is.title())).append("</div><div class=\"ti-sub\">")
-			.append(invoice ? "Facture" : "Reçu").append(" n° ").append(e(doc.number())).append("  ·  émis le ")
+			.append(invoice ? "Facture" : "Reçu").append(" n° ").append(e(d.number())).append("  ·  émis le ")
 			.append(issued).append("</div>");
 		if ("CANCELLED".equals(doc.bookingStatus())) {
 			h.append("<div class=\"band\">Réservation annulée</div>");
 		}
-		cards(h, is, doc, issued);
-		table(h, lines(s, rate), invoice, rate);
-		totals(h, s, is, invoice);
+		cards(h, is, doc, d, issued);
+		table(h, lines(d, BillingData.tripDate(s)), invoice, d.tax().rate());
+		totals(h, d, BillingData.totals(d, BillingData.decimal(s.path("paid"))), invoice);
+		notes(h, d);
 		bottom(h, is);
 		h.append("</body></html>");
 		return h.toString();
@@ -133,18 +139,23 @@ public class BillingPdf {
 			.append("</b><br/>").append(e(is.phone2())).append("</td></tr></table><div class=\"rule\"></div>");
 	}
 
-	private static void cards(StringBuilder h, Issuer is, Billing.Stored doc, String issued) {
-		JsonNode c = doc.snapshot().path("customer");
+	private static void cards(StringBuilder h, Issuer is, Billing.Stored doc, BillingData.Data d, String issued) {
+		BillingData.Client c = d.client();
 		h.append("<table class=\"cards\"><colgroup><col style=\"width:58%\"/><col/></colgroup><tr>")
 			.append("<td style=\"padding-right:4mm\"><div class=\"card\">")
 			.append("<div class=\"card-h\">Client</div><table class=\"kv\">");
-		kv(h, "Nom", text(c.path("name")));
-		kv(h, "E-mail", text(c.path("email")));
-		kv(h, "Tél", text(c.path("phone")));
+		if (c != null) {
+			kv(h, "Nom", c.name());
+			kv(h, "Société", c.company());
+			kv(h, "Adresse", (c.address() != null) ? c.address().replaceAll("\\s*[\\r\\n]+\\s*", ", ") : null);
+			kv(h, "ICE / ID fiscal", c.taxId());
+			kv(h, "E-mail", c.email());
+			kv(h, "Tél", c.phone());
+		}
 		h.append("</table></div></td><td><div class=\"card\"><div class=\"card-h\">").append(e(is.docLabel()))
 			.append("</div><table class=\"kv\">");
 		kv(h, "Date", issued);
-		h.append("<tr><th>Numéro</th><td><span class=\"pill\">").append(e(doc.number())).append("</span></td></tr>");
+		h.append("<tr><th>Numéro</th><td><span class=\"pill\">").append(e(d.number())).append("</span></td></tr>");
 		kv(h, "Réservation", text(doc.snapshot().path("booking").path("reference")));
 		h.append("</table></div></td></tr></table>");
 	}
@@ -161,8 +172,7 @@ public class BillingPdf {
 			boolean free = l.ttc().signum() == 0;
 			h.append("<tr><td class=\"c-date\">").append(e(l.date())).append("</td><td><div class=\"cut\">")
 				.append(e(cut(l.detail()))).append("</div></td><td class=\"num\">").append(number(l.price()))
-				.append("</td><td class=\"c-q\">").append(free ? "–" : String.format("%02d", l.quantity()))
-				.append("</td>");
+				.append("</td><td class=\"c-q\">").append(free ? "–" : quantity(l.quantity())).append("</td>");
 			if (invoice) {
 				h.append("<td class=\"c-q\">").append(percent(rate)).append("</td>");
 			}
@@ -172,31 +182,50 @@ public class BillingPdf {
 		h.append("</tbody></table>");
 	}
 
-	/** Totals from the snapshot's total (TTC); invoices add the amount in words. */
-	private static void totals(StringBuilder h, JsonNode s, Issuer is, boolean invoice) {
-		String cur = is.currency();
-		BigDecimal rate = is.vatRate();
-		BigDecimal ttc = decimal(s.path("total"));
-		BigDecimal ht = ht(ttc, rate);
-		BigDecimal paid = decimal(s.path("paid"));
+	/** Totals (HT, TVA in or on top, TTC); invoices add the amount in words; MAD prints the exchange rate. */
+	private static void totals(StringBuilder h, BillingData.Data d, BillingData.Totals t, boolean invoice) {
+		String cur = d.currency();
+		BigDecimal rate = d.tax().rate();
+		boolean added = BillingData.ADDED.equals(d.tax().mode());
 		h.append("<div class=\"tot-wrap\"><table class=\"tot\">");
 		if (rate.signum() > 0) {
-			h.append("<tr><td>Total HT</td><td class=\"num\">").append(money(ht, cur)).append("</td></tr>")
-				.append("<tr><td>TVA ").append(percent(rate)).append("</td><td class=\"num\">")
-				.append(money(ttc.subtract(ht), cur)).append("</td></tr>");
+			h.append("<tr><td>Total HT</td><td class=\"num\">").append(money(t.ht(), cur)).append("</td></tr>")
+				.append("<tr><td>TVA ").append(percent(rate)).append(added ? " (en sus)" : " (incluse)")
+				.append("</td><td class=\"num\">").append(money(t.tva(), cur)).append("</td></tr>");
 		}
-		h.append("<tr class=\"grand\"><td>Total TTC</td><td class=\"num\">").append(money(ttc, cur)).append("</td></tr>");
-		if (paid.signum() > 0) {
-			h.append("<tr class=\"paid\"><td>Déjà payé</td><td class=\"num\">").append(money(paid, cur))
+		h.append("<tr class=\"grand\"><td>Total TTC</td><td class=\"num\">").append(money(t.ttc(), cur))
+			.append("</td></tr>");
+		if (t.paid().signum() > 0) {
+			h.append("<tr class=\"paid\"><td>Déjà payé</td><td class=\"num\">").append(money(t.paid(), cur))
 				.append("</td></tr><tr class=\"paid\"><td>Reste à payer</td><td class=\"num\">")
-				.append(money(decimal(s.path("leftToPay")), cur)).append("</td></tr>");
+				.append(money(t.due(), cur)).append("</td></tr>");
 		}
 		h.append("</table><div class=\"clear\"></div></div>");
+		if (d.exchange() != null && d.exchange().rate() != null) {
+			BillingData.Exchange x = d.exchange();
+			String day = (x.rateDate() != null) ? LocalDate.parse(x.rateDate()).format(DAY) : null;
+			h.append("<div class=\"fx muted\">Taux de change : 1 EUR = ")
+				.append(x.rate().stripTrailingZeros().toPlainString().replace('.', ',')).append("\u00a0MAD (")
+				.append(Boolean.TRUE.equals(x.manual()) ? "taux manuel" : e(x.source()))
+				.append((day != null) ? ", " + day : "").append(")</div>");
+		}
 		if (invoice) {
 			h.append("<div class=\"words\"><div class=\"words-box\"><div class=\"muted\">")
-				.append("Arrêté la présente facture à la somme de :</div><b>").append(e(FrenchAmount.of(ttc, cur)))
+				.append("Arrêté la présente facture à la somme de :</div><b>").append(e(t.amountInWords()))
 				.append("</b></div></div>");
 		}
+	}
+
+	private static void notes(StringBuilder h, BillingData.Data d) {
+		if (d.notes() == null || d.notes().isBlank()) {
+			return;
+		}
+		h.append("<div class=\"notes\"><div class=\"ct-h\">Notes</div><div>");
+		String[] parts = d.notes().split("\\r?\\n");
+		for (int i = 0; i < parts.length; i++) {
+			h.append((i > 0) ? "<br/>" : "").append(e(parts[i]));
+		}
+		h.append("</div></div>");
 	}
 
 	private static void bottom(StringBuilder h, Issuer is) {
@@ -219,53 +248,25 @@ public class BillingPdf {
 		h.append("</table></td></tr></table>");
 	}
 
-	/** The snapshot's lines, priced: Qté from "label × N" (or detail "× N"), else 1; date = trip date. */
-	static List<Line> lines(JsonNode s, BigDecimal rate) {
-		JsonNode trip = s.path("trip");
-		String date = text(trip.path("date"));
-		date = (date != null) ? LocalDate.parse(date).format(DAY) : "–";
-		Set<String> people = new HashSet<>();
-		for (JsonNode p : trip.path("people")) {
-			people.add(p.path("label").asString(""));
-		}
-		String product = text(trip.path("product"));
-		String option = text(trip.path("option"));
-		String time = text(trip.path("time"));
-		String what = ((product != null) ? product : "") + ((option != null) ? " · " + option : "")
-				+ ((time != null) ? " (" + time + ")" : "");
+	/** The document's lines, priced: the unit price HT, the line's HT and TTC; date = trip date. */
+	static List<Line> lines(BillingData.Data d, String date) {
 		List<Line> out = new ArrayList<>();
-		for (JsonNode l : s.path("lines")) {
-			String label = l.path("label").asString("");
-			String detail = text(l.path("detail"));
-			int quantity = 1;
-			Matcher m = LABEL_TIMES.matcher(label);
-			if (m.matches()) {
-				label = m.group(1);
-				quantity = Integer.parseInt(m.group(2));
-			}
-			else if (detail != null && (m = DETAIL_TIMES.matcher(detail)).matches()) {
-				quantity = Integer.parseInt(m.group(1));
-				detail = null;
-			}
-			quantity = Math.max(quantity, 1);
-			if (label.startsWith("Promo ")) {
-				label = "Code promo " + label.substring(6);
-			}
-			label = LABELS.getOrDefault(label, label);
-			String text = (people.contains(label) && !what.isBlank()) ? what + " – " + label : label;
-			if (detail != null) {
-				text = text + " – " + detail;
-			}
-			BigDecimal ttc = decimal(l.path("amount"));
-			BigDecimal ht = ht(ttc, rate);
-			out.add(new Line(date, text, ht.divide(BigDecimal.valueOf(quantity), 2, RoundingMode.HALF_UP), quantity, ht,
-					ttc));
+		for (BillingData.Line l : d.lines()) {
+			BillingData.Amounts a = BillingData.amounts(l, d.tax());
+			BigDecimal unitHt = BillingData.ADDED.equals(d.tax().mode()) ? l.unitPrice()
+					: ht(l.unitPrice(), d.tax().rate());
+			out.add(new Line(date, l.label(), unitHt, l.quantity(), a.ht(), a.ttc()));
 		}
 		return out;
 	}
 
+	/** The snapshot's lines as issued (tests). */
+	static List<Line> lines(JsonNode s, BigDecimal rate) {
+		return lines(BillingData.initial(null, s, rate), BillingData.tripDate(s));
+	}
+
 	static BigDecimal ht(BigDecimal ttc, BigDecimal rate) {
-		return ttc.multiply(BigDecimal.valueOf(100)).divide(BigDecimal.valueOf(100).add(rate), 2, RoundingMode.HALF_UP);
+		return BillingData.ht(ttc, rate);
 	}
 
 	/** At most {@link #DETAIL_MAX} characters, the last one "…" when cut. */
@@ -410,6 +411,8 @@ public class BillingPdf {
 			.tot tr.paid td { color: #52525b; font-size: 8pt; }
 			.clear { clear: both; }
 			.words { padding-top: 6mm; page-break-inside: avoid; }
+			.fx { margin-top: 2mm; font-size: 7.6pt; text-align: right; }
+			.notes { margin-top: 6mm; font-size: 8pt; page-break-inside: avoid; }
 			.words-box { border-left: 0.9mm solid #18181b; padding: 1.2mm 0 1.2mm 3.5mm; }
 			.words-box .muted { font-size: 7.8pt; }
 			.words-box b { font-size: 10pt; }

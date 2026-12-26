@@ -103,15 +103,25 @@ public class Billing {
 				type, year);
 		Integer last = this.jdbc.queryForObject(
 				"SELECT last_seq FROM billing_counters WHERE type = ? AND year = ? FOR UPDATE", Integer.class, type, year);
+		BillingEdits.lockNumbers(this.jdbc);
 		int seq = ((last != null) ? last : 0) + 1;
+		String number = number(type, year, seq);
+		// Billing edit: a number an edited document took is skipped.
+		while (BillingEdits.numberTaken(this.jdbc, type, number, null)) {
+			seq++;
+			number = number(type, year, seq);
+		}
 		this.jdbc.update("UPDATE billing_counters SET last_seq = ? WHERE type = ? AND year = ?", seq, type, year);
-		String number = (RECEIPT.equals(type) ? "R-" : "F-") + year + "-" + String.format(Locale.ROOT, "%04d", seq);
 		UUID id = UUID.randomUUID();
 		this.jdbc.update("""
 				INSERT INTO billing_documents (id, type, number, year, seq, booking_id, issued_at, issued_by, snapshot)
 				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb)""", id, type, number, year, seq, bookingId, Timestamp.from(now),
 				actorId, JSON.writeValueAsString(snapshot(bookingId)));
 		return new Doc(id, type, number, now, null);
+	}
+
+	private static String number(String type, int year, int seq) {
+		return (RECEIPT.equals(type) ? "R-" : "F-") + year + "-" + String.format(Locale.ROOT, "%04d", seq);
 	}
 
 	/** The booking as it is now (the document keeps it as it was). */
@@ -222,7 +232,8 @@ public class Billing {
 		Doc receipt = null;
 		Doc invoice = null;
 		for (Doc d : this.jdbc.query("""
-				SELECT d.id, d.type, d.number, d.issued_at, d.issued_by, u.display_name FROM billing_documents d
+				SELECT d.id, d.type, coalesce(c.number, d.number) AS number, d.issued_at, d.issued_by, u.display_name
+				FROM billing_documents d LEFT JOIN billing_document_current c ON c.document_id = d.id
 				LEFT JOIN users u ON u.id = d.issued_by WHERE d.booking_id = ?""", (rs, n) -> new Doc(
 				rs.getObject("id", UUID.class), rs.getString("type"), rs.getString("number"),
 				rs.getTimestamp("issued_at").toInstant(),
@@ -284,14 +295,17 @@ public class Billing {
 			String like = "%" + search.strip().toLowerCase(Locale.ROOT).replace("\\", "\\\\").replace("%", "\\%")
 				.replace("_", "\\_") + "%";
 			where.append(" AND (lower(b.reference) LIKE ? OR lower(b.customer_name) LIKE ? OR lower(coalesce(p.name, "
-					+ "'transfer')) LIKE ? OR lower(coalesce(r.number, '')) LIKE ? OR lower(coalesce(i.number, '')) LIKE ?)");
+					+ "'transfer')) LIKE ? OR lower(coalesce(rc.number, r.number, '')) LIKE ? "
+					+ "OR lower(coalesce(ic.number, i.number, '')) LIKE ?)");
 			for (int n = 0; n < 5; n++) {
 				args.add(like);
 			}
 		}
 		String from_ = " FROM bookings b LEFT JOIN products p ON p.id = b.product_id"
 				+ " LEFT JOIN billing_documents r ON r.booking_id = b.id AND r.type = 'RECEIPT'"
-				+ " LEFT JOIN billing_documents i ON i.booking_id = b.id AND i.type = 'INVOICE'";
+				+ " LEFT JOIN billing_documents i ON i.booking_id = b.id AND i.type = 'INVOICE'"
+				+ " LEFT JOIN billing_document_current rc ON rc.document_id = r.id"
+				+ " LEFT JOIN billing_document_current ic ON ic.document_id = i.id";
 		Map<String, Long> counts = new LinkedHashMap<>();
 		this.jdbc.query("SELECT count(*) AS all_, count(i.id) AS with_" + from_ + where,
 				(org.springframework.jdbc.core.RowCallbackHandler) (rs) -> {
@@ -308,7 +322,8 @@ public class Billing {
 		pageArgs.add((long) p * s);
 		List<Row> rows = this.jdbc.query("""
 				SELECT b.id, b.reference, b.customer_name, coalesce(p.name, 'Transfer') AS product, b.trip_date, b.status,
-				       b.total, r.id AS r_id, r.number AS r_number, r.issued_at AS r_at, i.id AS i_id, i.number AS i_number,
+				       b.total, r.id AS r_id, coalesce(rc.number, r.number) AS r_number, r.issued_at AS r_at, i.id AS i_id,
+				       coalesce(ic.number, i.number) AS i_number,
 				       i.issued_at AS i_at""" + from_ + where + " ORDER BY b.created_at DESC, b.id LIMIT ? OFFSET ?",
 				(rs, n) -> new Row(new BookingRef(rs.getObject("id", UUID.class), rs.getString("reference"),
 						rs.getString("customer_name"), rs.getString("product"), rs.getDate("trip_date").toLocalDate(),
@@ -335,19 +350,32 @@ public class Billing {
 		}
 	}
 
-	/** A stored document, for its PDF. */
-	public record Stored(UUID id, String type, String number, Instant issuedAt, JsonNode snapshot, String bookingStatus) {
+	/**
+	 * A stored document, for its PDF.
+	 * @param data the current version (billing edit); null = as issued (read from the snapshot)
+	 */
+	public record Stored(UUID id, String type, String number, Instant issuedAt, JsonNode snapshot, String bookingStatus,
+			BillingData.Data data) {
+
+		public Stored(UUID id, String type, String number, Instant issuedAt, JsonNode snapshot, String bookingStatus) {
+			this(id, type, number, issuedAt, snapshot, bookingStatus, null);
+		}
+
 	}
 
 	/** @throws ApiException 404 document_not_found */
 	@Transactional(readOnly = true)
 	public Stored stored(UUID id) {
 		List<Stored> found = this.jdbc.query("""
-				SELECT d.id, d.type, d.number, d.issued_at, d.snapshot::text AS snapshot, b.status
-				FROM billing_documents d LEFT JOIN bookings b ON b.id = d.booking_id WHERE d.id = ?""",
+				SELECT d.id, d.type, coalesce(c.number, d.number) AS number, d.issued_at, d.snapshot::text AS snapshot,
+				       b.status, c.data::text AS data
+				FROM billing_documents d LEFT JOIN bookings b ON b.id = d.booking_id
+				LEFT JOIN billing_document_current c ON c.document_id = d.id WHERE d.id = ?""",
 				(rs, n) -> new Stored(rs.getObject("id", UUID.class), rs.getString("type"), rs.getString("number"),
 						rs.getTimestamp("issued_at").toInstant(), JSON.readTree(rs.getString("snapshot")),
-						rs.getString("status")), id);
+						rs.getString("status"),
+						(rs.getString("data") != null) ? JSON.readValue(rs.getString("data"), BillingData.Data.class)
+								: null), id);
 		if (found.isEmpty()) {
 			throw new ApiException(HttpStatus.NOT_FOUND, "document_not_found", "Document not found");
 		}

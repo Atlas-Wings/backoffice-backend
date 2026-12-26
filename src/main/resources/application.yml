@@ -103,6 +103,11 @@ app:
     # git). Empty = the straight-line km x 1.3 estimate (dev, tests).
     google-server-key: ${GOOGLE_MAPS_SERVER_KEY:}
   billing:
+    # The daily EUR -> MAD rate for MAD documents (design/billing-edit/contract.md 4): ExchangeRate-API Open Access
+    # (open.er-api.com, free, no key, attribution shown in the editor), asked once a day, server side only, 5 s.
+    # false = never asks outside (the owner types the rate).
+    rates:
+      enabled: ${BILLING_RATES_ENABLED:true}
     # Issuer details on the PDFs (batch 23b). Receipts = Atlas Wings LLC, invoices = Atlas Wings SARL AU. Bank numbers
     # and legal IDs are set on the server only (never in git); an empty value is not printed (no bank box without an
     # IBAN/RIB). Names, phones and addresses live in BillingIssuers. TVA rate in %, default 10.

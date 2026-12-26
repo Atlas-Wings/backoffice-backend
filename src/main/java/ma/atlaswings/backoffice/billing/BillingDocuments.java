@@ -31,15 +31,34 @@ public class BillingDocuments {
 
 	private final BillingIssuers issuers;
 
-	public BillingDocuments(JdbcTemplate jdbc, BillingIssuers issuers) {
+	private final BillingEdits edits;
+
+	public BillingDocuments(JdbcTemplate jdbc, BillingIssuers issuers, BillingEdits edits) {
 		this.jdbc = jdbc;
 		this.issuers = issuers;
+		this.edits = edits;
 	}
 
+	/**
+	 * Billing edit (design/billing-edit/contract.md): version (1 = as issued), edited, document (the editable content,
+	 * for PUT) and totals. The older fields (customer, lines, subtotal, taxRate, tax, total, paid, due) follow the
+	 * current version once the document is edited.
+	 */
 	public record View(UUID id, String type, String number, Instant issuedAt, Billing.Ref issuedBy, String source,
 			BookingInfo booking, Billing.Ref brand, JsonNode issuer, Customer customer, Trip trip, List<Line> lines,
 			String currency, BigDecimal subtotal, Discount discount, BigDecimal taxRate, BigDecimal tax, BigDecimal total,
-			BigDecimal paid, BigDecimal due, JsonNode payments) {
+			BigDecimal paid, BigDecimal due, JsonNode payments, int version, boolean edited, Document document,
+			BillingData.Totals totals, Instant updatedAt) {
+	}
+
+	/** The editable document, with each line's TTC total. */
+	public record Document(String number, BillingData.Client client, String currency, List<DocLine> lines,
+			BillingData.Tax tax, String notes, BillingData.Exchange exchange) {
+	}
+
+	/** @param total the line's TTC */
+	public record DocLine(String label, BigDecimal quantity, BigDecimal unitPrice, BigDecimal unitPriceEur,
+			BigDecimal total) {
 	}
 
 	/** @param status the booking's status now (null if the booking is gone) */
@@ -67,21 +86,37 @@ public class BillingDocuments {
 	/** @throws ApiException 404 document_not_found */
 	@Transactional(readOnly = true)
 	public View view(UUID id) {
-		List<View> found = this.jdbc.query("""
-				SELECT d.id, d.type, d.number, d.issued_at, d.issued_by, u.display_name, d.booking_id,
-				       d.snapshot::text AS snapshot, b.status
-				FROM billing_documents d LEFT JOIN users u ON u.id = d.issued_by
-				LEFT JOIN bookings b ON b.id = d.booking_id WHERE d.id = ?""", (rs, n) -> view(
-				rs.getObject("id", UUID.class), rs.getString("type"), rs.getString("number"),
-				rs.getTimestamp("issued_at").toInstant(),
-				(rs.getObject("issued_by") != null) ? new Billing.Ref(rs.getObject("issued_by", UUID.class),
-						rs.getString("display_name")) : null,
-				rs.getObject("booking_id", UUID.class), rs.getString("status"), JSON.readTree(rs.getString("snapshot"))),
-				id);
-		if (found.isEmpty()) {
-			throw new ApiException(HttpStatus.NOT_FOUND, "document_not_found", "Document not found");
+		BillingEdits.Current c = this.edits.current(id);
+		View v = view(c.id(), c.type(), c.number(), c.issuedAt(), c.issuedBy(), c.bookingId(), c.bookingStatus(),
+				c.snapshot());
+		BillingData.Data data = c.data();
+		BillingData.Totals totals = BillingData.totals(data, c.paidEur());
+		List<DocLine> docLines = new ArrayList<>();
+		for (BillingData.Line l : data.lines()) {
+			docLines.add(new DocLine(l.label(), l.quantity(), l.unitPrice(), l.unitPriceEur(),
+					BillingData.amounts(l, data.tax()).ttc()));
 		}
-		return found.get(0);
+		Document document = new Document(data.number(), data.client(), data.currency(), docLines, data.tax(),
+				data.notes(), data.exchange());
+		if (!c.edited()) {
+			return new View(v.id(), v.type(), v.number(), v.issuedAt(), v.issuedBy(), v.source(), v.booking(), v.brand(),
+					v.issuer(), v.customer(), v.trip(), v.lines(), v.currency(), v.subtotal(), v.discount(), v.taxRate(),
+					v.tax(), v.total(), v.paid(), v.due(), v.payments(), 1, false, document, totals, null);
+		}
+		// Edited: the older fields follow the current version.
+		BillingData.Client cl = data.client();
+		List<Line> lines = new ArrayList<>();
+		BigDecimal subtotal = BigDecimal.ZERO.setScale(2);
+		for (DocLine l : docLines) {
+			lines.add(new Line(l.label(), null, l.quantity().intValue(), l.unitPrice(), l.total()));
+			subtotal = subtotal.add(l.total());
+		}
+		BigDecimal rate = data.tax().rate();
+		return new View(v.id(), v.type(), c.number(), v.issuedAt(), v.issuedBy(), v.source(), v.booking(), v.brand(),
+				v.issuer(), new Customer(cl.name(), cl.email(), cl.phone(), cl.address(), v.customer().country()),
+				v.trip(), lines, data.currency(), subtotal, null, (rate.signum() > 0) ? rate : null,
+				(rate.signum() > 0) ? totals.tva() : null, totals.ttc(), totals.paid(), totals.due(), v.payments(),
+				c.version(), true, document, totals, c.updatedAt());
 	}
 
 	private View view(UUID id, String type, String number, Instant issuedAt, Billing.Ref issuedBy, UUID bookingId,
@@ -135,7 +170,8 @@ public class BillingDocuments {
 				new BookingInfo(bookingId, text(b.path("reference")), status), brand,
 				s.path("issuer").isObject() ? s.path("issuer") : null, customer, trip, lines,
 				(text(s.path("currency")) != null) ? text(s.path("currency")) : "EUR", subtotal, discount,
-				(tax != null) ? rate : null, tax, total, decimal(s.path("paid")), decimal(s.path("leftToPay")), payments);
+				(tax != null) ? rate : null, tax, total, decimal(s.path("paid")), decimal(s.path("leftToPay")), payments,
+				1, false, null, null, null);
 	}
 
 	private static String text(JsonNode node) {
