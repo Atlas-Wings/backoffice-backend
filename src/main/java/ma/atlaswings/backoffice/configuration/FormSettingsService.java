@@ -571,8 +571,10 @@ public class FormSettingsService {
 			}
 
 			/** The fonts the forms offer (ids); jakarta = Plus Jakarta Sans. Add one here. */
+			/** Owner, 2026-12-26: 10 more (figtree … playfair). */
 			public static final List<String> FONTS = List.of("jakarta", "inter", "dm-sans", "manrope", "poppins",
-					"outfit");
+					"outfit", "figtree", "montserrat", "work-sans", "source-sans-3", "lexend", "nunito", "quicksand",
+					"rubik", "lora", "playfair");
 
 			/** 50, 55, … 150 (%). */
 			public static boolean validSize(int size) {

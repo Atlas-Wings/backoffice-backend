@@ -385,7 +385,8 @@ class SpotHoldIntegrationTests extends IntegrationTestBase {
 				with.apply("{\"accent\":\"#00a37b\",\"size\":92,\"font\":\"comic-sans\"}"));
 		assertThat(bad.statusCode()).isEqualTo(400);
 		assertThat(bad.body()).contains("appearance.accent: low_contrast", "appearance.size: 50 to 150, in steps of 5",
-				"appearance.font: one of jakarta, inter, dm-sans, manrope, poppins, outfit");
+				"appearance.font: one of jakarta, inter, dm-sans, manrope, poppins, outfit, figtree, montserrat, "
+						+ "work-sans, source-sans-3, lexend, nunito, quicksand, rubik, lora, playfair");
 		assertThat(owner.put("/api/config/form-settings", with.apply("{\"accent\":\"teal\"}")).body())
 			.contains("appearance.accent: a colour like #008768");
 		assertThat(owner.put("/api/config/form-settings", with.apply("{\"accent\":\"#FFCC00\"}")).body())
@@ -396,6 +397,12 @@ class SpotHoldIntegrationTests extends IntegrationTestBase {
 		// A good look: saved, and both forms get it.
 		JsonNode saved = ok(owner.put("/api/config/form-settings",
 				with.apply("{\"accent\":\"#1D4ED8\",\"size\":110,\"font\":\"inter\"}")));
+		// Owner, 2026-12-26: the new fonts are accepted.
+		for (String font : new String[] { "figtree", "source-sans-3", "playfair" }) {
+			assertThat(owner.put("/api/config/form-settings", with.apply("{\"font\":\"" + font + "\"}")).statusCode())
+				.as(font).isEqualTo(200);
+		}
+		ok(owner.put("/api/config/form-settings", with.apply("{\"accent\":\"#1D4ED8\",\"size\":110,\"font\":\"inter\"}")));
 		assertThat(saved.get("appearance").toString())
 			.isEqualTo("{\"accent\":\"#1d4ed8\",\"size\":110,\"font\":\"inter\",\"header\":\"logo_name\",\"corners\":\"" + CORNERS + "\",\"background\":null}");
 		assertThat(ok(client().get("/api/public/form?brand=" + BRAND + "&product=" + this.productId)).get("formSettings")
