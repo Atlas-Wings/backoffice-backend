@@ -47,6 +47,16 @@ class FaviconIntegrationTests extends IntegrationTestBase {
 		assertThat(ok(visitor.get("/api/public/workspace")).get("faviconUrl").isNull()).isTrue();
 		// The forms' header: "by Atlas Wings".
 		assertThat(ok(visitor.get("/api/public/workspace")).get("companyName").asString()).isEqualTo("Atlas Wings");
+		// The forms' look (Form settings > Appearance), the same object the forms get; cached 60 s.
+		var ws = visitor.get("/api/public/workspace");
+		JsonNode look = ok(ws).get("formAppearance");
+		assertThat(look.get("accent").asString()).startsWith("#");
+		assertThat(look.has("size")).isTrue();
+		assertThat(look.has("font")).isTrue();
+		assertThat(look.has("header")).isTrue();
+		assertThat(look.has("corners")).isTrue();
+		assertThat(look.has("background")).isTrue();
+		assertThat(ws.headers().firstValue("Cache-Control").orElse("")).contains("max-age=60", "public");
 		assertError(visitor.get("/api/public/favicon"), 404, "favicon_not_found");
 
 		// A 400 x 300 PNG becomes a 256 x 256 PNG (centre crop).

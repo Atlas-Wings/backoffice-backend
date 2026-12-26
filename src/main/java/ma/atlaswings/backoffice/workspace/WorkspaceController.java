@@ -27,21 +27,31 @@ public class WorkspaceController {
 
 	private final String companyName;
 
+	private final ma.atlaswings.backoffice.configuration.FormSettingsService formSettings;
+
 	public WorkspaceController(FaviconService favicon, AppearanceService appearance,
-			@org.springframework.beans.factory.annotation.Value("${app.company-name:Atlas Wings}") String companyName) {
+			@org.springframework.beans.factory.annotation.Value("${app.company-name:Atlas Wings}") String companyName,
+			ma.atlaswings.backoffice.configuration.FormSettingsService formSettings) {
 		this.favicon = favicon;
 		this.appearance = appearance;
 		this.companyName = companyName;
+		this.formSettings = formSettings;
 	}
 
 	@Operation(summary = "The workspace look (public)",
-			description = "{faviconUrl, appearance, companyName}: no login, so the login page looks like the app. "
+			description = "{faviconUrl, appearance, companyName, formAppearance}: no login, so the login page looks "
+					+ "like the app. formAppearance: the public forms' look (Form settings > Appearance: accent, size, "
+					+ "font, header, corners, background), the same object the booking and transfer forms get, so their "
+					+ "loader has the colour on a first visit. Cached 60 s. "
 					+ "companyName: the provider's name for the forms (\"by Atlas Wings\"). faviconUrl: "
 					+ "\"/api/public/favicon?v=…\" or null (default icon). appearance: the same fields as "
 					+ "/api/me/preferences, the same for every user.")
 	@GetMapping("/api/public/workspace")
-	public Workspace workspace() {
-		return new Workspace(this.favicon.url(), this.appearance.current(), this.companyName);
+	public org.springframework.http.ResponseEntity<Workspace> workspace() {
+		return org.springframework.http.ResponseEntity.ok()
+			.cacheControl(org.springframework.http.CacheControl.maxAge(java.time.Duration.ofSeconds(60)).cachePublic())
+			.body(new Workspace(this.favicon.url(), this.appearance.current(), this.companyName,
+					this.formSettings.current().appearance()));
 	}
 
 	@Operation(summary = "Change the workspace appearance (OWNER only)",
@@ -59,8 +69,10 @@ public class WorkspaceController {
 	 * @param faviconUrl with its version, or null (the default icon)
 	 * @param appearance the workspace appearance
 	 * @param companyName the provider's name (app.company-name, default "Atlas Wings"), e.g. "by Atlas Wings"
+	 * @param formAppearance the forms' look (one for both forms; Form settings > Appearance), not the back office's
 	 */
-	public record Workspace(String faviconUrl, AppearancePreferences appearance, String companyName) {
+	public record Workspace(String faviconUrl, AppearancePreferences appearance, String companyName,
+			ma.atlaswings.backoffice.configuration.FormSettingsService.FormSettings.Appearance formAppearance) {
 	}
 
 }
