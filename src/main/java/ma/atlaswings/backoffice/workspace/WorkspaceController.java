@@ -25,18 +25,23 @@ public class WorkspaceController {
 
 	private final AppearanceService appearance;
 
-	public WorkspaceController(FaviconService favicon, AppearanceService appearance) {
+	private final String companyName;
+
+	public WorkspaceController(FaviconService favicon, AppearanceService appearance,
+			@org.springframework.beans.factory.annotation.Value("${app.company-name:Atlas Wings}") String companyName) {
 		this.favicon = favicon;
 		this.appearance = appearance;
+		this.companyName = companyName;
 	}
 
 	@Operation(summary = "The workspace look (public)",
-			description = "{faviconUrl, appearance}: no login, so the login page looks like the app. faviconUrl: "
+			description = "{faviconUrl, appearance, companyName}: no login, so the login page looks like the app. "
+					+ "companyName: the provider's name for the forms (\"by Atlas Wings\"). faviconUrl: "
 					+ "\"/api/public/favicon?v=…\" or null (default icon). appearance: the same fields as "
 					+ "/api/me/preferences, the same for every user.")
 	@GetMapping("/api/public/workspace")
 	public Workspace workspace() {
-		return new Workspace(this.favicon.url(), this.appearance.current());
+		return new Workspace(this.favicon.url(), this.appearance.current(), this.companyName);
 	}
 
 	@Operation(summary = "Change the workspace appearance (OWNER only)",
@@ -53,8 +58,9 @@ public class WorkspaceController {
 	/**
 	 * @param faviconUrl with its version, or null (the default icon)
 	 * @param appearance the workspace appearance
+	 * @param companyName the provider's name (app.company-name, default "Atlas Wings"), e.g. "by Atlas Wings"
 	 */
-	public record Workspace(String faviconUrl, AppearancePreferences appearance) {
+	public record Workspace(String faviconUrl, AppearancePreferences appearance, String companyName) {
 	}
 
 }

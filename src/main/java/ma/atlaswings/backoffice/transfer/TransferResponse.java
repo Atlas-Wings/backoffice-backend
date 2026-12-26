@@ -16,7 +16,8 @@ public final class TransferResponse {
 			int roundTripDiscountPercent, Window window, List<Place> airports, List<Place> golfCourses,
 			List<Area> serviceArea, List<VehicleClass> vehicleClasses, List<Extra> extras, Rules rules, Texts texts,
 			Payment payment,
-			ma.atlaswings.backoffice.configuration.FormSettingsService.FormSettings.Appearance appearance) {
+			ma.atlaswings.backoffice.configuration.FormSettingsService.FormSettings.Appearance appearance,
+			List<String> languages) {
 	}
 
 	/**

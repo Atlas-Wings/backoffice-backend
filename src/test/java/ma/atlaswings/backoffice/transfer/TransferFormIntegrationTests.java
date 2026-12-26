@@ -136,6 +136,10 @@ class TransferFormIntegrationTests extends IntegrationTestBase {
 
 		JsonNode publicSettings = ok(visitor.get("/api/public/transfer/settings?brand=" + BRAND));
 		assertThat(publicSettings.get("currency").asString()).isEqualTo("EUR");
+		// The forms' header: the Form settings languages, as the booking form gets them.
+		assertThat(publicSettings.get("languages").isArray()).isTrue();
+		assertThat(publicSettings.get("languages").toString())
+			.isEqualTo(ok(owner.get("/api/config/form-settings")).get("contact").get("languages").toString());
 		// Batch 16c: the forms' look (defaults = today's teal, 90 %, Plus Jakarta Sans).
 		assertThat(publicSettings.get("appearance").toString())
 			.isEqualTo("{\"accent\":\"#008768\",\"size\":90,\"font\":\"jakarta\",\"header\":\"logo_name\",\"corners\":\"" + CORNERS + "\",\"background\":null}");

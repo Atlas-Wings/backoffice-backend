@@ -45,6 +45,8 @@ class FaviconIntegrationTests extends IntegrationTestBase {
 		Client visitor = client();
 		long logStart = this.jdbc.queryForObject("SELECT coalesce(max(id), 0) FROM audit_log", Long.class);
 		assertThat(ok(visitor.get("/api/public/workspace")).get("faviconUrl").isNull()).isTrue();
+		// The forms' header: "by Atlas Wings".
+		assertThat(ok(visitor.get("/api/public/workspace")).get("companyName").asString()).isEqualTo("Atlas Wings");
 		assertError(visitor.get("/api/public/favicon"), 404, "favicon_not_found");
 
 		// A 400 x 300 PNG becomes a 256 x 256 PNG (centre crop).
