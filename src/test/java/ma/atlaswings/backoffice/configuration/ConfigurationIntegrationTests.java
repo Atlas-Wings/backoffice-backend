@@ -335,7 +335,8 @@ class ConfigurationIntegrationTests extends IntegrationTestBase {
 	void channelStats() throws Exception {
 		user("owner@example.com", Role.OWNER);
 		Client client = loggedIn("owner@example.com");
-		// Nothing writes visits yet (the dev profile seeds sample data, tests never use it).
+		// Visits come from POST /api/public/visits (VisitsIntegrationTests); here, rows written directly. Requests and
+		// bookings come from the real form bookings, not from the table's requests column.
 		assertThat(this.jdbc.queryForObject("SELECT count(*) FROM channel_visits_daily", Integer.class)).isZero();
 		JsonNode brand = created(client.post("/api/config/brands", "{\"name\":\"Atlas\",\"websiteUrl\":\"atlas.ma\"}"));
 		String direct = this.jdbc.queryForObject("SELECT id::text FROM channels WHERE code = 'direct'", String.class);
@@ -349,9 +350,10 @@ class ConfigurationIntegrationTests extends IntegrationTestBase {
 		assertThat(daily.get("bucket").asString()).isEqualTo("day");
 		JsonNode line = line(daily, "direct");
 		assertThat(line.get("visits").asLong()).isEqualTo(19);
-		assertThat(line.get("requests").asLong()).isEqualTo(3);
-		assertThat(line.get("series").toString()).isEqualTo("[{\"start\":\"2026-01-01\",\"visits\":14,\"requests\":3},"
-				+ "{\"start\":\"2026-01-02\",\"visits\":0,\"requests\":0},{\"start\":\"2026-01-03\",\"visits\":5,\"requests\":0}]");
+		assertThat(line.get("requests").asLong()).isZero();
+		assertThat(line.get("series").toString()).isEqualTo("[{\"start\":\"2026-01-01\",\"visits\":14,\"requests\":0,"
+				+ "\"bookings\":0},{\"start\":\"2026-01-02\",\"visits\":0,\"requests\":0,\"bookings\":0},"
+				+ "{\"start\":\"2026-01-03\",\"visits\":5,\"requests\":0,\"bookings\":0}]");
 		assertThat(line(daily, "seo").get("visits").asLong()).isZero();
 		assertThat(line(daily, "seo").get("series").size()).isEqualTo(3);
 
@@ -364,8 +366,10 @@ class ConfigurationIntegrationTests extends IntegrationTestBase {
 		assertThat(weekly.get("bucket").asString()).isEqualTo("week");
 		JsonNode series = line(weekly, "direct").get("series");
 		assertThat(series.size()).isEqualTo(18);
-		assertThat(series.get(0).toString()).isEqualTo("{\"start\":\"2026-01-01\",\"visits\":19,\"requests\":3}");
-		assertThat(series.get(1).toString()).isEqualTo("{\"start\":\"2026-01-05\",\"visits\":7,\"requests\":1}");
+		assertThat(series.get(0).toString())
+			.isEqualTo("{\"start\":\"2026-01-01\",\"visits\":19,\"requests\":0,\"bookings\":0}");
+		assertThat(series.get(1).toString())
+			.isEqualTo("{\"start\":\"2026-01-05\",\"visits\":7,\"requests\":0,\"bookings\":0}");
 		assertThat(series.get(17).get("start").asString()).isEqualTo("2026-04-27");
 
 		assertError(client.get("/api/config/channels/stats?from=2026-01-01"), 400, "invalid_range");

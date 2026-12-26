@@ -98,6 +98,7 @@ public class SecurityConfig {
 				// The public transfer form (TransferPublicController: limited per IP).
 				.requestMatchers(HttpMethod.POST, "/api/public/requests", "/api/public/transfer/quote",
 						"/api/public/transfer/requests", "/api/public/transfer/products/*/zone", "/api/public/transfer/holds",
+						"/api/public/visits",
 						"/api/public/transfer/holds/*/release", "/api/public/payments/cancel",
 						"/api/public/payments/stripe/webhook", "/api/public/holds", "/api/public/holds/*/release",
 						"/api/public/promo/check", "/api/public/leads")
@@ -205,6 +206,14 @@ public class SecurityConfig {
 		catalog.setExposedHeaders(List.of("ETag", "Retry-After"));
 		catalog.setAllowCredentials(false);
 		catalog.setMaxAge(Duration.ofHours(1));
+		// Brand website visits (channels/visits-contract.md): the same sites, POST only.
+		CorsConfiguration visits = new CorsConfiguration();
+		visits.setAllowedOriginPatterns(sites);
+		visits.setAllowedMethods(List.of("POST"));
+		visits.setAllowedHeaders(List.of("Content-Type"));
+		visits.setAllowCredentials(false);
+		visits.setMaxAge(Duration.ofHours(1));
+		source.registerCorsConfiguration("/api/public/visits", visits);
 		source.registerCorsConfiguration("/api/public/catalog", catalog);
 		source.registerCorsConfiguration("/api/public/catalog/**", catalog);
 		source.registerCorsConfiguration("/api/public/**", config);

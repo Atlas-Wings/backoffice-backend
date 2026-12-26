@@ -1298,10 +1298,13 @@ public class TransferService {
 
 	private UUID channel(Map<String, String> tracking) {
 		String code = tracking.getOrDefault("aw_ch", tracking.get("utm_source"));
-		List<UUID> found = (code == null)
-				? this.jdbc.queryForList("SELECT id FROM channels WHERE code = 'direct'", UUID.class)
+		List<UUID> found = (code == null) ? List.of()
 				: this.jdbc.queryForList("SELECT id FROM channels WHERE code = ? AND active", UUID.class,
 						code.toLowerCase(Locale.ROOT));
+		if (found.isEmpty()) {
+			// No code, or an unknown or inactive one (owner, 2026-12-26: like visits): Direct.
+			found = this.jdbc.queryForList("SELECT id FROM channels WHERE code = 'direct'", UUID.class);
+		}
 		return found.isEmpty() ? null : found.get(0);
 	}
 

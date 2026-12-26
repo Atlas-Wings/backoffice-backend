@@ -38,9 +38,13 @@ public class ChannelStats {
 
 	private final ChannelRepository channels;
 
-	public ChannelStats(JdbcTemplate jdbc, ChannelRepository channels) {
+	private final String zone;
+
+	public ChannelStats(JdbcTemplate jdbc, ChannelRepository channels,
+			@org.springframework.beans.factory.annotation.Value("${app.time-zone}") String zone) {
 		this.jdbc = jdbc;
 		this.channels = channels;
+		this.zone = zone;
 	}
 
 	/**
@@ -58,21 +62,39 @@ public class ChannelStats {
 		boolean weekly = days > DAILY_MAX_DAYS;
 		List<LocalDate> buckets = buckets(first, last, weekly);
 
-		// channel id -> bucket start -> {visits, requests}
+		// channel id -> bucket start -> {visits, requests, bookings}
 		Map<UUID, Map<LocalDate, long[]>> counts = new HashMap<>();
-		String sql = "SELECT channel_id, day, sum(visits) AS visits, sum(requests) AS requests "
+		// Visits: the brand websites (channels/visits-contract.md).
+		String sql = "SELECT channel_id, day, sum(visits) AS visits "
 				+ "FROM channel_visits_daily WHERE day >= ? AND day <= ?"
 				+ ((brandId != null) ? " AND brand_id = ?" : "") + " GROUP BY channel_id, day";
 		Object[] args = (brandId != null) ? new Object[] { Date.valueOf(first), Date.valueOf(last), brandId }
 				: new Object[] { Date.valueOf(first), Date.valueOf(last) };
 		this.jdbc.query(sql, (RowCallbackHandler) (row) -> {
-			LocalDate day = row.getObject("day", LocalDate.class);
-			LocalDate bucket = weekly ? weekStart(day, first) : day;
-			long[] values = counts.computeIfAbsent(row.getObject("channel_id", UUID.class), (key) -> new HashMap<>())
-				.computeIfAbsent(bucket, (key) -> new long[2]);
-			values[0] += row.getLong("visits");
-			values[1] += row.getLong("requests");
+			add(counts, row.getObject("channel_id", UUID.class), row.getObject("day", LocalDate.class), first, weekly, 0,
+					row.getLong("visits"));
 		}, args);
+		// Requests and bookings: the real form bookings of both forms (a transfer round trip once: its outbound leg);
+		// no channel (before 2026-12-26, unknown code) = Direct.
+		List<UUID> direct = this.jdbc.queryForList("SELECT id FROM channels WHERE code = 'direct'", UUID.class);
+		UUID directId = direct.isEmpty() ? null : direct.get(0);
+		String bookings = "SELECT b.channel_id, (b.created_at AT TIME ZONE ?)::date AS day, count(*) AS requests, "
+				+ "count(*) FILTER (WHERE b.status IN ('CONFIRMED', 'ASSIGNED', 'DONE')) AS bookings FROM bookings b "
+				+ "WHERE b.source = 'FORM' AND (b.transfer IS NULL OR coalesce(b.transfer ->> 'leg', 'outbound') = 'outbound') "
+				+ "AND (b.created_at AT TIME ZONE ?)::date BETWEEN ? AND ?" + ((brandId != null) ? " AND b.brand_id = ?" : "")
+				+ " GROUP BY 1, 2";
+		Object[] bookingArgs = (brandId != null)
+				? new Object[] { this.zone, this.zone, Date.valueOf(first), Date.valueOf(last), brandId }
+				: new Object[] { this.zone, this.zone, Date.valueOf(first), Date.valueOf(last) };
+		this.jdbc.query(bookings, (RowCallbackHandler) (row) -> {
+			UUID channel = row.getObject("channel_id", UUID.class);
+			UUID id = (channel != null) ? channel : directId;
+			if (id != null) {
+				LocalDate day = row.getObject("day", LocalDate.class);
+				add(counts, id, day, first, weekly, 1, row.getLong("requests"));
+				add(counts, id, day, first, weekly, 2, row.getLong("bookings"));
+			}
+		}, bookingArgs);
 
 		List<ChannelStatsResponse.ChannelLine> lines = new ArrayList<>();
 		for (Channel channel : this.channels.findAllOrdered()) {
@@ -80,16 +102,25 @@ public class ChannelStats {
 			List<ChannelStatsResponse.Point> series = new ArrayList<>();
 			long visits = 0;
 			long requests = 0;
+			long booked = 0;
 			for (LocalDate bucket : buckets) {
-				long[] values = mine.getOrDefault(bucket, new long[2]);
-				series.add(new ChannelStatsResponse.Point(bucket, values[0], values[1]));
+				long[] values = mine.getOrDefault(bucket, new long[3]);
+				series.add(new ChannelStatsResponse.Point(bucket, values[0], values[1], values[2]));
 				visits += values[0];
 				requests += values[1];
+				booked += values[2];
 			}
 			lines.add(new ChannelStatsResponse.ChannelLine(channel.getId(), channel.getName(), channel.getCode(),
-					channel.isBuiltIn(), channel.isActive(), visits, requests, series));
+					channel.isBuiltIn(), channel.isActive(), visits, requests, booked, series));
 		}
 		return new ChannelStatsResponse(first, last, weekly ? "week" : "day", brandId, lines);
+	}
+
+	private static void add(Map<UUID, Map<LocalDate, long[]>> counts, UUID channel, LocalDate day, LocalDate first,
+			boolean weekly, int index, long value) {
+		LocalDate bucket = weekly ? weekStart(day, first) : day;
+		counts.computeIfAbsent(channel, (key) -> new HashMap<>()).computeIfAbsent(bucket, (key) -> new long[3])[index]
+				+= value;
 	}
 
 	/** Bucket starts: every day, or every Monday (the first bucket starts at from). */

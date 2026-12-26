@@ -1343,11 +1343,14 @@ public class PublicFormService {
 				.findFirst()
 				.orElse(null);
 		}
+		// Owner, 2026-12-26 (channels/visits-contract.md): an unknown or inactive code counts as Direct, like visits.
 		return this.jdbc
 			.queryForList("SELECT id FROM channels WHERE code = ? AND active", UUID.class,
 					code.toLowerCase(Locale.ROOT))
 			.stream()
 			.findFirst()
+			.or(() -> this.jdbc.queryForList("SELECT id FROM channels WHERE code = 'direct'", UUID.class).stream()
+				.findFirst())
 			.orElse(null);
 	}
 

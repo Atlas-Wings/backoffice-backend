@@ -15,12 +15,17 @@ import java.util.UUID;
 public record ChannelStatsResponse(LocalDate from, LocalDate to, String bucket, UUID brandId,
 		List<ChannelLine> channels) {
 
+	/**
+	 * @param visits the brand websites' visits (POST /api/public/visits)
+	 * @param requests the requests sent on both forms (a transfer round trip once), from the bookings
+	 * @param bookings of those requests, the ones that became a booking (CONFIRMED, ASSIGNED, DONE)
+	 */
 	public record ChannelLine(UUID channelId, String name, String code, boolean builtIn, boolean active, long visits,
-			long requests, List<Point> series) {
+			long requests, long bookings, List<Point> series) {
 	}
 
 	/** @param start the bucket's first day */
-	public record Point(LocalDate start, long visits, long requests) {
+	public record Point(LocalDate start, long visits, long requests, long bookings) {
 	}
 
 }
