@@ -429,4 +429,26 @@ class TransferProductsIntegrationTests extends IntegrationTestBase {
 		assertThat(free.get("zone").isNull()).isTrue();
 	}
 
+	@Test
+	void eachTransferHasItsOwnInfoBox() throws Exception {
+		Client owner = loggedIn("owner@example.com");
+		String body = transfer("IN_CITY", "null", "null");
+		HttpResponse<String> made = owner.post("/api/transfer-products",
+				body.substring(0, body.lastIndexOf('}')) + ",\"infoBox\":\"  Meet your driver at the riad door.  \"}");
+		assertThat(made.statusCode()).as(made.body()).isEqualTo(201);
+		JsonNode p = JSON.readTree(made.body());
+		assertThat(p.get("infoBox").asString()).isEqualTo("Meet your driver at the riad door.");
+		String id = p.get("id").asString();
+		assertThat(JSON.readTree(owner.get("/api/transfer-products/" + id).body()).get("infoBox").asString())
+			.isEqualTo("Meet your driver at the riad door.");
+		// Blank = none; too long = refused.
+		JsonNode blank = JSON.readTree(owner.put("/api/transfer-products/" + id,
+				body.substring(0, body.lastIndexOf('}')) + ",\"infoBox\":\"   \"}").body());
+		assertThat(blank.get("infoBox").isNull()).isTrue();
+		HttpResponse<String> tooLong = owner.post("/api/transfer-products",
+				body.substring(0, body.lastIndexOf('}')) + ",\"infoBox\":\"" + "x".repeat(1001) + "\"}");
+		assertThat(tooLong.statusCode()).isEqualTo(400);
+		assertThat(tooLong.body()).contains("infoBox: 1000 characters at most");
+	}
+
 }

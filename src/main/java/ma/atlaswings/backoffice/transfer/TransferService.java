@@ -266,7 +266,7 @@ public class TransferService {
 				: s.rules().flightRequiredForAirportPickup();
 		return new TransferResponse.Product(p.slug(), p.name(), d.kind(), type, d.shortDescription(), d.route(),
 				d.zones(), p.golf() ? d.fixedPrice() : null, cars, p.golf() || (d.roundTripOn() && s.general().roundTrip()),
-				p.golf(), d.nightExtraOn(), new TransferResponse.ProductRules(hours, notice, cancel, flight));
+				p.golf(), d.nightExtraOn(), new TransferResponse.ProductRules(hours, notice, cancel, flight), d.infoBox());
 	}
 
 	/** One way x 2, minus the settings round-trip discount on each leg (rounded to the step). */

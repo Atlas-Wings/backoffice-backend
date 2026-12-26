@@ -52,6 +52,9 @@ public class TransferProductService {
 
 	static final int SHORT_DESCRIPTION_MAX = 300;
 
+	/** The same limit as Transfer settings texts.infoBox. */
+	static final int INFO_BOX_MAX = 1000;
+
 	static final BigDecimal PRICE_MAX = new BigDecimal("100000");
 
 	private static final Pattern HH_MM = Pattern.compile("([01][0-9]|2[0-3]):[0-5][0-9]");
@@ -96,17 +99,27 @@ public class TransferProductService {
 
 	/**
 	 * Create / update body. status left out: DRAFT (create) or unchanged (update). labelIds / destinationIds left
-	 * out: none (create) or unchanged (update); optional for transfers. zones null or left out = none.
+	 * out: none (create) or unchanged (update); optional for transfers. zones null or left out = none. infoBox
+	 * (owner, 2026-12-26: per product, was Transfer settings texts.infoBox): 1000 characters at most, blank = null.
 	 */
 	public record Request(String status, String name, String kind, UUID categoryId, String shortDescription,
 			String slug, List<UUID> labelIds, List<UUID> destinationIds, Route route, List<Price> prices,
-			Boolean roundTripOn, Boolean nightExtraOn, Rules rules, TransferZones.Zones zones, BigDecimal fixedPrice) {
+			Boolean roundTripOn, Boolean nightExtraOn, Rules rules, TransferZones.Zones zones, BigDecimal fixedPrice,
+			String infoBox) {
+
+		public Request(String status, String name, String kind, UUID categoryId, String shortDescription,
+				String slug, List<UUID> labelIds, List<UUID> destinationIds, Route route, List<Price> prices,
+				Boolean roundTripOn, Boolean nightExtraOn, Rules rules, TransferZones.Zones zones,
+				BigDecimal fixedPrice) {
+			this(status, name, kind, categoryId, shortDescription, slug, labelIds, destinationIds, route, prices,
+					roundTripOn, nightExtraOn, rules, zones, fixedPrice, null);
+		}
 
 		public Request(String status, String name, String kind, UUID categoryId, String shortDescription,
 				String slug, List<UUID> labelIds, List<UUID> destinationIds, Route route, List<Price> prices,
 				Boolean roundTripOn, Boolean nightExtraOn, Rules rules) {
 			this(status, name, kind, categoryId, shortDescription, slug, labelIds, destinationIds, route, prices,
-					roundTripOn, nightExtraOn, rules, null, null);
+					roundTripOn, nightExtraOn, rules, null, null, null);
 		}
 
 	}
@@ -144,7 +157,7 @@ public class TransferProductService {
 
 	/** The products.transfer JSON. */
 	public record Data(String kind, String shortDescription, Route route, List<Price> prices, boolean roundTripOn,
-			boolean nightExtraOn, Rules rules, TransferZones.Zones zones, BigDecimal fixedPrice) {
+			boolean nightExtraOn, Rules rules, TransferZones.Zones zones, BigDecimal fixedPrice, String infoBox) {
 	}
 
 	public record Image(UUID id, String url, int position) {
@@ -160,7 +173,8 @@ public class TransferProductService {
 	public record View(UUID id, String type, String status, String name, String kind, UUID categoryId,
 			String shortDescription, String slug, List<LabelService.LabelRef> labels,
 			List<DestinationService.DestinationRef> destinations, Route route, List<Price> prices, boolean roundTripOn,
-			boolean nightExtraOn, Rules rules, TransferZones.Zones zones, BigDecimal fixedPrice, List<Image> images,
+			boolean nightExtraOn, Rules rules, TransferZones.Zones zones, BigDecimal fixedPrice, String infoBox,
+			List<Image> images,
 			List<String> missing,
 			List<String> warnings, Instant createdAt, Instant updatedAt, UserResponse.Inviter updatedBy) {
 	}
@@ -264,7 +278,7 @@ public class TransferProductService {
 				r.categoryId(), r.data().shortDescription(), r.slug(), this.labels.ofProduct(id),
 				this.destinations.ofProduct(id), r.data().route(), r.data().prices(), r.data().roundTripOn(),
 				r.data().nightExtraOn(), r.data().rules(), r.data().zones(),
-				r.data().fixedPrice(), images, missing(r.data(), s, activeClasses()),
+				r.data().fixedPrice(), r.data().infoBox(), images, missing(r.data(), s, activeClasses()),
 				s.general().active() ? List.of() : List.of("transfer_form_off"), r.createdAt(), r.updatedAt(),
 				r.updatedBy());
 	}
@@ -536,6 +550,11 @@ public class TransferProductService {
 			reasons.add("shortDescription: " + SHORT_DESCRIPTION_MAX + " characters at most");
 		}
 		String slug = ProductRules.slug(body.slug(), reasons);
+		// The info box (was Transfer settings texts.infoBox, same limit): trimmed, blank = null.
+		String infoBox = (body.infoBox() != null && !body.infoBox().isBlank()) ? body.infoBox().strip() : null;
+		if (infoBox != null && infoBox.length() > INFO_BOX_MAX) {
+			reasons.add("infoBox: " + INFO_BOX_MAX + " characters at most");
+		}
 		Route route = route(kind, body.route(), s, reasons);
 		boolean golf = "GOLF".equals(kind);
 		List<Price> prices = golf ? new ArrayList<>() : prices(body.prices(), reasons);
@@ -554,7 +573,7 @@ public class TransferProductService {
 		boolean nightExtraOn = !Boolean.FALSE.equals(body.nightExtraOn());
 		TransferZones.Zones zones = TransferZones.check(kind, body.zones(), reasons);
 		return new Checked(name, body.categoryId(), slug,
-				new Data(kind, description, route, prices, roundTripOn, nightExtraOn, rules, zones, fixedPrice));
+				new Data(kind, description, route, prices, roundTripOn, nightExtraOn, rules, zones, fixedPrice, infoBox));
 	}
 
 	private static Route route(String kind, Route value, TransferSettings s, List<String> reasons) {

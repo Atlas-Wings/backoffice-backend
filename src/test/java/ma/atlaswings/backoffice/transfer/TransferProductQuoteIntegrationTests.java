@@ -94,7 +94,8 @@ class TransferProductQuoteIntegrationTests extends IntegrationTestBase {
 				   "freeCancellation":null,"flightRequired":true},
 				 "zones":{"mode":"drawn","polygons":[{"id":"%s","name":"Medina","price":5,"points":[
 				   {"lat":31.68,"lng":-8.02},{"lat":31.72,"lng":-8.02},{"lat":31.72,"lng":-7.98},{"lat":31.68,"lng":-7.98}]}]},
-				 "fixedPrice":null}""".formatted(AIRPORT, AREA, this.sedan, this.van, UUID.randomUUID()));
+				 "fixedPrice":null,"infoBox":"Your driver waits at arrivals with a name sign."}"""
+			.formatted(AIRPORT, AREA, this.sedan, this.van, UUID.randomUUID()));
 		product("draft-transfer", false, """
 				{"kind":"IN_CITY","shortDescription":null,"route":{"areaId":"%s"},"prices":[],"roundTripOn":true,
 				 "nightExtraOn":true,"rules":null,"zones":null,"fixedPrice":null}""".formatted(AREA));
@@ -189,6 +190,9 @@ class TransferProductQuoteIntegrationTests extends IntegrationTestBase {
 		assertThat(airport.get("fixedPrice").isNull()).isTrue();
 		assertThat(airport.get("roundTripOnly").asBoolean()).isFalse();
 		assertThat(airport.get("rules").get("minNoticeHours").asInt()).isEqualTo(12);
+		// Each product's own info box (owner, 2026-12-26).
+		assertThat(airport.get("infoBox").asString()).isEqualTo("Your driver waits at arrivals with a name sign.");
+		assertThat(golf.get("infoBox").isNull()).isTrue();
 		JsonNode sedan = airport.get("cars").get(0);
 		assertThat(sedan.get("vehicleClassId").asString()).isEqualTo(this.sedan);
 		assertThat(sedan.get("oneWay").decimalValue()).isEqualByComparingTo("30");

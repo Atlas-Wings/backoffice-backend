@@ -95,7 +95,7 @@ public final class TransferResponse {
 	public record Product(String slug, String name, String kind, String type, String shortDescription,
 			ma.atlaswings.backoffice.product.TransferProductService.Route route,
 			ma.atlaswings.backoffice.product.TransferZones.Zones zones, BigDecimal fixedPrice, List<ProductCar> cars,
-			boolean roundTripOn, boolean roundTripOnly, boolean nightExtraOn, ProductRules rules) {
+			boolean roundTripOn, boolean roundTripOnly, boolean nightExtraOn, ProductRules rules, String infoBox) {
 	}
 
 	public record ProductCar(UUID vehicleClassId, String name, String imageUrl, int capacity, Integer maxBags,
