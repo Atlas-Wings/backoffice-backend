@@ -111,7 +111,9 @@ public class PublicFormService {
 			BookingService bookings, ProductImageService images, Clock clock,
 			@Value("${app.time-zone}") String timeZone, ma.atlaswings.backoffice.payment.OnlinePaymentService payments,
 			RequestClaims claims, ma.atlaswings.backoffice.booking.BookingEmails bookingEmails, SpotHolds holds,
-			org.springframework.transaction.PlatformTransactionManager transactions, BookingLeads leads) {
+			org.springframework.transaction.PlatformTransactionManager transactions, BookingLeads leads,
+			ma.atlaswings.backoffice.visits.VisitService visits) {
+		this.visits = visits;
 		this.holds = holds;
 		this.leads = leads;
 		this.transactions = new org.springframework.transaction.support.TransactionTemplate(transactions);
@@ -1332,27 +1334,15 @@ public class PublicFormService {
 	}
 
 	/**
-	 * The channel: aw_ch, else utm_source, when it is the code of an active channel. No tracking
-	 * at all = Direct. An unknown code = no channel (the values stay in the form details).
+	 * The channel: aw_ch, else utm_source, when it is the code of an active channel; utm_medium=referral → utm_source
+	 * is a referrer host (visit rules). Else Direct. The raw values stay in the form details.
 	 */
 	private UUID channel(Map<String, String> tracking) {
-		String code = tracking.getOrDefault("aw_ch", tracking.get("utm_source"));
-		if (code == null) {
-			return this.jdbc.queryForList("SELECT id FROM channels WHERE code = 'direct'", UUID.class)
-				.stream()
-				.findFirst()
-				.orElse(null);
-		}
-		// Owner, 2026-12-26 (channels/visits-contract.md): an unknown or inactive code counts as Direct, like visits.
-		return this.jdbc
-			.queryForList("SELECT id FROM channels WHERE code = ? AND active", UUID.class,
-					code.toLowerCase(Locale.ROOT))
-			.stream()
-			.findFirst()
-			.or(() -> this.jdbc.queryForList("SELECT id FROM channels WHERE code = 'direct'", UUID.class).stream()
-				.findFirst())
-			.orElse(null);
+		// Owner, 2026-12-26 (channels/visits-contract.md): the visits' rules; unknown or inactive = Direct.
+		return this.visits.bookingChannel(tracking);
 	}
+
+	private final ma.atlaswings.backoffice.visits.VisitService visits;
 
 	// ---------------------------------------------------------------- brand and product
 

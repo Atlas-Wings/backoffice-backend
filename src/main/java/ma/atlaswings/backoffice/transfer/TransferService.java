@@ -108,7 +108,8 @@ public class TransferService {
 			@Value("${app.time-zone}") String timeZone, FormSettingsService formSettings,
 			ma.atlaswings.backoffice.payment.OnlinePaymentService payments,
 			ma.atlaswings.backoffice.booking.BookingEmails bookingEmails,
-			ma.atlaswings.backoffice.promo.PromoService promos) {
+			ma.atlaswings.backoffice.promo.PromoService promos, ma.atlaswings.backoffice.visits.VisitService visits) {
+		this.visits = visits;
 		this.promos = promos;
 		this.bookingEmails = bookingEmails;
 		this.formSettings = formSettings;
@@ -1295,16 +1296,11 @@ public class TransferService {
 	}
 
 	private UUID channel(Map<String, String> tracking) {
-		String code = tracking.getOrDefault("aw_ch", tracking.get("utm_source"));
-		List<UUID> found = (code == null) ? List.of()
-				: this.jdbc.queryForList("SELECT id FROM channels WHERE code = ? AND active", UUID.class,
-						code.toLowerCase(Locale.ROOT));
-		if (found.isEmpty()) {
-			// No code, or an unknown or inactive one (owner, 2026-12-26: like visits): Direct.
-			found = this.jdbc.queryForList("SELECT id FROM channels WHERE code = 'direct'", UUID.class);
-		}
-		return found.isEmpty() ? null : found.get(0);
+		// The visits' rules (channels/visits-contract.md): utm_medium=referral reads utm_source as a host; else Direct.
+		return this.visits.bookingChannel(tracking);
 	}
+
+	private final ma.atlaswings.backoffice.visits.VisitService visits;
 
 	private LocalDate today() {
 		return LocalDate.now(this.clock.withZone(this.zone));

@@ -105,6 +105,30 @@ class VisitsIntegrationTests extends IntegrationTestBase {
 	}
 
 	@Test
+	void anUntaggedReferralBookingGetsTheVisitChannel() {
+		this.jdbc.update("UPDATE channels SET active = false WHERE code = 'facebook'");
+		this.jdbc.update("""
+				INSERT INTO channels (id, name, code, active, built_in, created_at, updated_at)
+				VALUES (gen_random_uuid(), 'Facebook ads', 'fb', true, false, now(), now())""");
+		java.util.function.Function<String, String> code = (id) -> (id == null) ? null
+				: this.jdbc.queryForObject("SELECT code FROM channels WHERE id = ?::uuid", String.class, id);
+		java.util.function.Function<java.util.Map<String, String>, String> of = (tracking) -> {
+			UUID id = this.service.bookingChannel(tracking);
+			return code.apply((id != null) ? id.toString() : null);
+		};
+		// The website passes utm_source=<referrer host>&utm_medium=referral for an untagged visit.
+		assertThat(of.apply(java.util.Map.of("utm_source", "www.google.com", "utm_medium", "referral"))).isEqualTo("seo");
+		assertThat(of.apply(java.util.Map.of("utm_source", "l.facebook.com", "utm_medium", "Referral"))).isEqualTo("fb");
+		assertThat(of.apply(java.util.Map.of("utm_source", "blog.example.org", "utm_medium", "referral")))
+			.isEqualTo("direct");
+		// An active code wins; without referral an unknown code is Direct; aw_ch is never read as a host.
+		assertThat(of.apply(java.util.Map.of("utm_source", "FB", "utm_medium", "cpc"))).isEqualTo("fb");
+		assertThat(of.apply(java.util.Map.of("utm_source", "www.google.com"))).isEqualTo("direct");
+		assertThat(of.apply(java.util.Map.of("aw_ch", "www.google.com", "utm_medium", "referral"))).isEqualTo("direct");
+		assertThat(of.apply(java.util.Map.of())).isEqualTo("direct");
+	}
+
+	@Test
 	void theStatsShowVisitsRequestsAndBookingsPerChannel() throws Exception {
 		user("owner@example.com", Role.OWNER);
 		Client owner = loggedIn("owner@example.com");

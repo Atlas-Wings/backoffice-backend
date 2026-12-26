@@ -101,6 +101,33 @@ public class VisitService {
 		return code;
 	}
 
+	/**
+	 * The channel of a form booking, by the same rules as visits: aw_ch, else utm_source, when it is an active code.
+	 * Else, with utm_medium=referral and no aw_ch, utm_source is the referrer host the website passed on (search
+	 * engine → SEO, facebook.com → fb, ...). Else Direct (also for an unknown or inactive code).
+	 * @return the channel id, or null when even Direct is missing
+	 */
+	public UUID bookingChannel(Map<String, String> tracking) {
+		String aw = tracking.get("aw_ch");
+		String source = tracking.get("utm_source");
+		String given = (aw != null) ? aw : source;
+		String code = (given != null) ? given.strip().toLowerCase(Locale.ROOT) : "";
+		String found;
+		if (CODE.matcher(code).matches() && active(code)) {
+			found = code;
+		}
+		else if (aw == null && source != null && "referral".equalsIgnoreCase(String.valueOf(tracking.get("utm_medium")).strip())) {
+			found = channel(null, referrer(source, ""));
+		}
+		else {
+			found = active("direct") ? "direct" : null;
+		}
+		return (found == null) ? null
+				: this.jdbc.queryForList("SELECT id FROM channels WHERE code = ?", UUID.class, found).stream()
+					.findFirst()
+					.orElse(null);
+	}
+
 	/** The referrer host, lower case, without www.; null when none or the site itself / the forms. */
 	private String referrer(String host, String site) {
 		if (host == null || host.isBlank()) {
@@ -122,7 +149,7 @@ public class VisitService {
 		if (h.startsWith("www.")) {
 			h = h.substring(4);
 		}
-		if (h.isEmpty() || h.length() > 253 || h.equals(site) || this.ownHosts.contains(h)) {
+		if (h.isEmpty() || h.length() > 253 || (!site.isEmpty() && h.equals(site)) || this.ownHosts.contains(h)) {
 			return null;
 		}
 		return h;
