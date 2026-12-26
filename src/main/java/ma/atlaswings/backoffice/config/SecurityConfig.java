@@ -70,7 +70,8 @@ public class SecurityConfig {
 			AppProperties properties, Clock clock,
 			@Value("${springdoc.api-docs.enabled:true}") boolean apiDocsEnabled,
 			@Value("${springdoc.swagger-ui.enabled:true}") boolean swaggerUiEnabled,
-			@Value("${app.public-form.allowed-origins}") List<String> publicOrigins) throws Exception {
+			@Value("${app.public-form.allowed-origins}") List<String> publicOrigins,
+			@Value("${app.catalog.allowed-origins:}") List<String> catalogOrigins) throws Exception {
 		// Belt and braces: even if someone turns springdoc on by mistake, prod never opens these paths.
 		boolean openApiDocs = (apiDocsEnabled || swaggerUiEnabled) && !environment.acceptsProfiles(Profiles.of("prod"));
 		http.authorizeHttpRequests((requests) -> {
@@ -90,6 +91,8 @@ public class SecurityConfig {
 						"/api/public/availability", "/api/public/products/*/image", "/api/public/favicon",
 						"/api/public/workspace", "/api/public/legal", "/api/public/legal/*",
 						"/api/public/vehicle-classes/*/images/*", "/api/public/transfer/settings", "/api/public/transfer/products/*",
+						"/api/public/catalog", "/api/public/catalog/transfers", "/api/public/catalog/products/*",
+						"/api/public/catalog/images/*",
 						"/api/public/payments/status", "/api/public/keys", "/api/public/holds/*")
 				.permitAll()
 				// The public transfer form (TransferPublicController: limited per IP).
@@ -130,7 +133,7 @@ public class SecurityConfig {
 		// The public form sends no cookies (credentials: omit), so there is nothing for CSRF to protect.
 		http.csrf((csrf) -> csrf.spa().csrfTokenRepository(csrfTokenRepository)
 			.ignoringRequestMatchers("/api/public/**"));
-		http.cors((cors) -> cors.configurationSource(publicCors(publicOrigins, properties.baseUrl())));
+		http.cors((cors) -> cors.configurationSource(publicCors(publicOrigins, properties.baseUrl(), catalogOrigins)));
 		http.securityContext((context) -> context.securityContextRepository(securityContextRepository));
 		http.requestCache((cache) -> cache.requestCache(new NullRequestCache()));
 		// Login and logout are our own JSON endpoints (AuthController).
@@ -169,6 +172,13 @@ public class SecurityConfig {
 	 * public transfer quote through its own /api proxy, so the Origin is the back office.
 	 */
 	static CorsConfigurationSource publicCors(List<String> origins, String backOfficeUrl) {
+		return publicCors(origins, backOfficeUrl, List.of());
+	}
+
+	/**
+	 * The forms' origins on /api/public/**; the brand websites (app.catalog.allowed-origins) too on the catalog GETs.
+	 */
+	static CorsConfigurationSource publicCors(List<String> origins, String backOfficeUrl, List<String> catalogOrigins) {
 		List<String> allowed = new java.util.ArrayList<>(
 				origins.stream().map(String::strip).filter((o) -> !o.isEmpty()).toList());
 		String backOffice = origin(backOfficeUrl);
@@ -183,6 +193,19 @@ public class SecurityConfig {
 		config.setAllowCredentials(false);
 		config.setMaxAge(Duration.ofHours(1));
 		UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
+		// Website catalog (design/website-catalog/contract.md): GET only, the forms' origins + the brand sites.
+		List<String> sites = new java.util.ArrayList<>(allowed);
+		(catalogOrigins != null ? catalogOrigins : List.<String>of()).stream().map(String::strip)
+			.filter((o) -> !o.isEmpty() && !sites.contains(o)).forEach(sites::add);
+		CorsConfiguration catalog = new CorsConfiguration();
+		catalog.setAllowedOriginPatterns(sites);
+		catalog.setAllowedMethods(List.of("GET"));
+		catalog.setAllowedHeaders(List.of("Accept", "If-None-Match"));
+		catalog.setExposedHeaders(List.of("ETag", "Retry-After"));
+		catalog.setAllowCredentials(false);
+		catalog.setMaxAge(Duration.ofHours(1));
+		source.registerCorsConfiguration("/api/public/catalog", catalog);
+		source.registerCorsConfiguration("/api/public/catalog/**", catalog);
 		source.registerCorsConfiguration("/api/public/**", config);
 		return source;
 	}

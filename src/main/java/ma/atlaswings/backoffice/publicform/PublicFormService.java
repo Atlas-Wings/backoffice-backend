@@ -1384,7 +1384,14 @@ public class PublicFormService {
 			id = UUID.fromString(ref.strip());
 		}
 		catch (IllegalArgumentException ex) {
-			throw productError(HttpStatus.NOT_FOUND, "product_not_found", "This product does not exist", brand);
+			// Website catalog (owner, 2026-12-26): a link may carry the product's slug (?p=ouzoud-waterfalls).
+			List<UUID> bySlug = this.jdbc.queryForList(
+					"SELECT id FROM products WHERE slug = ? AND type = 'DAY_TRIP' AND system_key IS NULL", UUID.class,
+					cut(ref.strip().toLowerCase(java.util.Locale.ROOT), 120));
+			if (bySlug.isEmpty()) {
+				throw productError(HttpStatus.NOT_FOUND, "product_not_found", "This product does not exist", brand);
+			}
+			id = bySlug.get(0);
 		}
 		// System products (the transfer form's "Transfer", V51) and transfer products are never on the booking form.
 		if (!this.jdbc.queryForList("SELECT id FROM products WHERE id = ? AND (system_key IS NOT NULL OR type <> 'DAY_TRIP')",

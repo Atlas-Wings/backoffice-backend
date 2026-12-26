@@ -26,4 +26,23 @@ class PublicCorsTests {
 		assertThat(SecurityConfig.origin("not a url")).isNull();
 	}
 
+	@Test
+	void brandSitesMayReadTheCatalogOnly() {
+		var source = SecurityConfig.publicCors(List.of("https://book.atlaswings.ma"), "https://hub.atlaswings.ma",
+				List.of("https://daytrip.ma", "https://www.daytrip.ma", "https://*.vercel.app"));
+		CorsConfiguration catalog = source.getCorsConfiguration(new MockHttpServletRequest("GET", "/api/public/catalog"));
+		assertThat(catalog.checkOrigin("https://daytrip.ma")).isEqualTo("https://daytrip.ma");
+		assertThat(catalog.checkOrigin("https://www.daytrip.ma")).isEqualTo("https://www.daytrip.ma");
+		assertThat(catalog.checkOrigin("https://website-daytrip-git-main.vercel.app")).isNotNull();
+		assertThat(catalog.checkOrigin("https://evil.example")).isNull();
+		assertThat(catalog.checkHttpMethod(org.springframework.http.HttpMethod.GET)).isNotNull();
+		assertThat(catalog.checkHttpMethod(org.springframework.http.HttpMethod.POST)).isNull();
+		assertThat(source.getCorsConfiguration(new MockHttpServletRequest("GET", "/api/public/catalog/products/x"))
+			.checkOrigin("https://daytrip.ma")).isNotNull();
+		// The forms' paths stay closed to the brand sites.
+		CorsConfiguration quote = source
+			.getCorsConfiguration(new MockHttpServletRequest("POST", "/api/public/transfer/quote"));
+		assertThat(quote.checkOrigin("https://daytrip.ma")).isNull();
+	}
+
 }
