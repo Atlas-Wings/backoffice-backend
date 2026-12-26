@@ -181,6 +181,11 @@ class TransferFormIntegrationTests extends IntegrationTestBase {
 		assertThat(sedanOf(four).get("tooSmall").asString()).isEqualTo("people");
 		JsonNode bags = ok(visitor.post(quote(), trip("oneWay", 2, 5, "10:00", null, "")));
 		assertThat(sedanOf(bags).get("tooSmall").asString()).isEqualTo("bags");
+		// Bags not told (owner, 2026-12-26): optional, and no car is left out for bags.
+		JsonNode untold = ok(visitor.post(quote(), trip("oneWay", 2, 5, "10:00", null, "")
+			.replace(",\"bags\":5,\"golfBags\":0", "")));
+		assertThat(sedanOf(untold).get("fits").asBoolean()).isTrue();
+		assertThat(sedanOf(untold).get("tooSmall").isNull()).isTrue();
 
 		// Night extra (22:00-06:00, 20 % of the base): 25 + 5 + 5 = 35.
 		ok(owner.put("/api/config/transfer-settings", settings(true, prices(), true, 10, extras())));
@@ -250,10 +255,10 @@ class TransferFormIntegrationTests extends IntegrationTestBase {
 		Client visitor = client();
 		String body = request(trip("roundTrip", 2, 2, "10:00", "18:00",
 				",\"extras\":[{\"id\":\"" + CHILD_SEAT + "\",\"quantity\":2}]"), this.sedan, "\"flight\":\"at 805\",");
-		// A pickup AT the airport needs the flight number.
-		HttpResponse<String> noFlight = visitor.post(requests(), request(trip("oneWay", 2, 2, "10:00", null, ""),
+		// The flight number is always optional (owner, 2026-12-26), even with flightRequiredForAirportPickup on.
+		HttpResponse<String> noFlight = visitor.post(requests(), request(trip("oneWay", 4, 2, "10:00", null, ""),
 				this.sedan, ""));
-		assertThat(noFlight.body()).contains("\"flight\":\"required\"");
+		assertThat(noFlight.body()).contains("too_small").doesNotContain("\"flight\"");
 		assertThat(visitor.post(requests(), request(trip("oneWay", 4, 2, "10:00", null, ""), this.sedan,
 				"\"flight\":\"AT805\",")).body()).contains("\"vehicle\":\"too_small\"");
 

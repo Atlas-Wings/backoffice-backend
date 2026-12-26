@@ -670,8 +670,9 @@ public class TransferService {
 		// People, bags, extras.
 		int adults = count(in.adults(), 1, 60, reasons);
 		int children = count(in.children(), 0, 60, reasons);
-		int bags = count(in.bags(), 0, 60, reasons);
-		int golfBags = count(in.golfBags(), 0, 60, reasons);
+		// Owner, 2026-12-26: bags are optional; null = not told (the cars are then not checked for bags).
+		Integer bags = optionalCount(in.bags(), 0, 60, reasons);
+		Integer golfBags = optionalCount(in.golfBags(), 0, 60, reasons);
 		List<Chosen> extras = extras(s, in.extras(), reasons);
 		if (from == null || to == null || reasons.containsKey("type") || reasons.containsKey("from")
 				|| reasons.containsKey("to")) {
@@ -788,6 +789,17 @@ public class TransferService {
 		return at;
 	}
 
+	/** null stays null (not told); a number must be min..max. */
+	private static Integer optionalCount(Integer value, int min, int max, Map<String, String> reasons) {
+		if (value == null) {
+			return null;
+		}
+		if (value < min || value > max) {
+			reasons.put("tickets", "invalid");
+		}
+		return value;
+	}
+
 	private static int count(Integer value, int min, int max, Map<String, String> reasons) {
 		int n = (value != null) ? value : min;
 		if (n < min || n > max) {
@@ -823,9 +835,7 @@ public class TransferService {
 			Map<String, String> reasons) {
 		String flight = blank(given) ? null : given.strip().toUpperCase(Locale.ROOT).replaceAll("\\s+", " ");
 		if (flight == null) {
-			if (needed && s.rules().flightRequiredForAirportPickup()) {
-				reasons.put(field, "required");
-			}
+			// Owner, 2026-12-26: the flight is always optional; the flight-required settings are kept but ignored.
 			return null;
 		}
 		if (!FLIGHT.matcher(flight).matches()) {
@@ -1195,8 +1205,8 @@ public class TransferService {
 	}
 
 	record Trip(String type, boolean roundTrip, Point from, Point to, LocalDateTime pickup, LocalDateTime returnPickup,
-			TransferRouter.Route outbound, TransferRouter.Route returnLeg, int adults, int children, int bags,
-			int golfBags, List<Chosen> extras, Product product, BigDecimal zoneExtra) {
+			TransferRouter.Route outbound, TransferRouter.Route returnLeg, int adults, int children, Integer bags,
+			Integer golfBags, List<Chosen> extras, Product product, BigDecimal zoneExtra) {
 
 		TransferResponse.Routes routes() {
 			return new TransferResponse.Routes(
@@ -1216,7 +1226,10 @@ public class TransferService {
 			if (trip.adults() + trip.children() > this.capacity) {
 				return "people";
 			}
-			if (this.maxBags != null && trip.bags() + trip.golfBags() > this.maxBags) {
+			// Bags not told (both null): no bag check (owner, 2026-12-26).
+			boolean told = trip.bags() != null || trip.golfBags() != null;
+			int bags = ((trip.bags() != null) ? trip.bags() : 0) + ((trip.golfBags() != null) ? trip.golfBags() : 0);
+			if (told && this.maxBags != null && bags > this.maxBags) {
 				return "bags";
 			}
 			return null;

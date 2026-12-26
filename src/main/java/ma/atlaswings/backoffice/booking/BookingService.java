@@ -1847,9 +1847,17 @@ public class BookingService {
 		card.append('\n').append("Route: ").append(transfer.path("from").path("label").asString(""))
 			.append(" → ").append(transfer.path("to").path("label").asString(""))
 			.append(" (").append(transfer.path("km").asDouble()).append(" km)");
-		card.append('\n').append("Bags: ").append(transfer.path("bags").asInt());
-		if (transfer.path("golfBags").asInt() > 0) {
-			card.append(", golf bags: ").append(transfer.path("golfBags").asInt());
+		// Bags are optional (owner, 2026-12-26): no line when not told (or 0).
+		int bags = transfer.path("bags").asInt(0);
+		int golfBags = transfer.path("golfBags").asInt(0);
+		if (bags > 0 && golfBags > 0) {
+			card.append('\n').append("Bags: ").append(bags).append(", golf bags: ").append(golfBags);
+		}
+		else if (bags > 0) {
+			card.append('\n').append("Bags: ").append(bags);
+		}
+		else if (golfBags > 0) {
+			card.append('\n').append("Golf bags: ").append(golfBags);
 		}
 		if (transfer.hasNonNull("linkedReference")) {
 			card.append('\n').append("return".equals(transfer.path("leg").asString()) ? "Outbound: " : "Return: ")
