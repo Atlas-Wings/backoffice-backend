@@ -49,12 +49,38 @@ public final class BillingData {
 	/**
 	 * @param unitPrice in the document currency: TTC when the tax is INCLUDED, HT when ADDED
 	 * @param unitPriceEur the EUR price a MAD price comes from (null = none)
+	 * @param taxRate the line's TVA rate (owner, 2026-12-26: per line); null (stored before) = the document's rate
+	 * @param taxMode the line's INCLUDED or ADDED (owner, 2026-12-26: per line); null = the document's mode
 	 */
-	public record Line(String label, BigDecimal quantity, BigDecimal unitPrice, BigDecimal unitPriceEur) {
+	public record Line(String label, BigDecimal quantity, BigDecimal unitPrice, BigDecimal unitPriceEur,
+			BigDecimal taxRate, String taxMode) {
+
+		public Line(String label, BigDecimal quantity, BigDecimal unitPrice, BigDecimal unitPriceEur) {
+			this(label, quantity, unitPrice, unitPriceEur, null, null);
+		}
+
+		public Line(String label, BigDecimal quantity, BigDecimal unitPrice, BigDecimal unitPriceEur,
+				BigDecimal taxRate) {
+			this(label, quantity, unitPrice, unitPriceEur, taxRate, null);
+		}
+
+		/** The same line with this unit price (and EUR price). */
+		Line withPrices(BigDecimal unit, BigDecimal eur) {
+			return new Line(this.label, this.quantity, unit, eur, this.taxRate, this.taxMode);
+		}
+
 	}
 
-	/** @param mode INCLUDED or ADDED */
+	/**
+	 * Only the defaults a new line is pre-filled with: each line has its own rate and mode.
+	 * @param rate the default TVA rate
+	 * @param mode the default INCLUDED or ADDED
+	 */
 	public record Tax(BigDecimal rate, String mode) {
+	}
+
+	/** One TVA row: the rate, the HT it is on, and the TVA amount. */
+	public record TaxLine(BigDecimal rate, BigDecimal base, BigDecimal amount) {
 	}
 
 	/** @param mode AUTO, RATE or MANUAL; @param rateDate YYYY-MM-DD */
@@ -65,9 +91,13 @@ public final class BillingData {
 	public record Amounts(BigDecimal ht, BigDecimal tva, BigDecimal ttc) {
 	}
 
-	/** @param paid and due in the document currency */
+	/**
+	 * @param tva all the TVA rows together
+	 * @param taxes one row per rate, lowest rate first
+	 * @param paid and due in the document currency
+	 */
 	public record Totals(BigDecimal ht, BigDecimal tva, BigDecimal ttc, BigDecimal paid, BigDecimal due,
-			String amountInWords) {
+			String amountInWords, List<TaxLine> taxes) {
 	}
 
 	/** The document as issued: from its snapshot. */
@@ -77,7 +107,10 @@ public final class BillingData {
 				text(c.path("phone")));
 		String currency = (text(s.path("currency")) != null) ? text(s.path("currency")) : "EUR";
 		BigDecimal rate = s.path("taxRate").isNumber() ? s.path("taxRate").decimalValue() : issuerRate;
-		return new Data(number, client, currency, initialLines(s), new Tax(rate, INCLUDED), null, null);
+		List<Line> lines = initialLines(s).stream()
+			.map((l) -> new Line(l.label(), l.quantity(), l.unitPrice(), l.unitPriceEur(), rate, INCLUDED))
+			.toList();
+		return new Data(number, client, currency, lines, new Tax(rate, INCLUDED), null, null);
 	}
 
 	/** The snapshot's lines, with the PDF's text: Qté from "label × N" (or detail "× N"), else 1. */
@@ -125,7 +158,7 @@ public final class BillingData {
 				q = BigDecimal.ONE;
 				unit = amount;
 			}
-			out.add(new Line(text, q, unit, "EUR".equals(currency) ? unit : null));
+			out.add(new Line(text, q, unit, "EUR".equals(currency) ? unit : null, null));
 		}
 		return out;
 	}
@@ -136,11 +169,25 @@ public final class BillingData {
 		return (date != null) ? LocalDate.parse(date).format(DAY) : "–";
 	}
 
-	/** One line: quantity x unit price, then the TVA in or on top. */
+	/** The line's TVA rate (the document's for a line stored before rates per line). */
+	public static BigDecimal rateOf(Line l, Tax tax) {
+		BigDecimal rate = (l.taxRate() != null) ? l.taxRate() : tax.rate();
+		return (rate != null) ? rate : BigDecimal.TEN;
+	}
+
+	/** The line's INCLUDED or ADDED (the document's for a line stored before modes per line). */
+	public static String modeOf(Line l, Tax tax) {
+		if (l.taxMode() != null) {
+			return l.taxMode();
+		}
+		return (tax != null && ADDED.equals(tax.mode())) ? ADDED : INCLUDED;
+	}
+
+	/** One line: quantity x unit price, then its TVA in or on top. */
 	public static Amounts amounts(Line l, Tax tax) {
-		BigDecimal rate = tax.rate();
+		BigDecimal rate = rateOf(l, tax);
 		BigDecimal base = l.quantity().multiply(l.unitPrice()).setScale(2, RoundingMode.HALF_UP);
-		if (ADDED.equals(tax.mode())) {
+		if (ADDED.equals(modeOf(l, tax))) {
 			BigDecimal tva = base.multiply(rate).divide(BigDecimal.valueOf(100), 2, RoundingMode.HALF_UP);
 			return new Amounts(base, tva, base.add(tva));
 		}
@@ -149,27 +196,28 @@ public final class BillingData {
 	}
 
 	/**
-	 * INCLUDED: TTC = the lines, HT = TTC x 100 / (100 + rate). ADDED: HT = the lines, TVA = HT x rate / 100.
+	 * Computed per line (each its own rate and mode, {@link #amounts}), then one TVA row per rate: its lines' HT and
+	 * TVA added up. HT, TVA and TTC are the sums.
 	 * @param paidEur what the booking paid (EUR), converted with the document's rate for MAD
 	 */
 	public static Totals totals(Data d, BigDecimal paidEur) {
-		BigDecimal sum = BigDecimal.ZERO.setScale(2);
+		java.util.TreeMap<BigDecimal, BigDecimal[]> rows = new java.util.TreeMap<>();
+		BigDecimal ht = BigDecimal.ZERO.setScale(2);
+		BigDecimal tva = BigDecimal.ZERO.setScale(2);
 		for (Line l : d.lines()) {
-			sum = sum.add(l.quantity().multiply(l.unitPrice()).setScale(2, RoundingMode.HALF_UP));
+			Amounts a = amounts(l, d.tax());
+			BigDecimal[] row = rows.computeIfAbsent(rateOf(l, d.tax()).stripTrailingZeros(),
+					(r) -> new BigDecimal[] { BigDecimal.ZERO.setScale(2), BigDecimal.ZERO.setScale(2) });
+			row[0] = row[0].add(a.ht());
+			row[1] = row[1].add(a.tva());
+			ht = ht.add(a.ht());
+			tva = tva.add(a.tva());
 		}
-		BigDecimal rate = d.tax().rate();
-		BigDecimal ht;
-		BigDecimal tva;
-		BigDecimal ttc;
-		if (ADDED.equals(d.tax().mode())) {
-			ht = sum;
-			tva = sum.multiply(rate).divide(BigDecimal.valueOf(100), 2, RoundingMode.HALF_UP);
-			ttc = ht.add(tva);
-		}
-		else {
-			ttc = sum;
-			ht = ht(sum, rate);
-			tva = ttc.subtract(ht);
+		BigDecimal ttc = ht.add(tva);
+		List<TaxLine> taxes = new ArrayList<>();
+		for (Map.Entry<BigDecimal, BigDecimal[]> e : rows.entrySet()) {
+			BigDecimal rate = e.getKey();
+			taxes.add(new TaxLine(rate.scale() < 0 ? rate.setScale(0) : rate, e.getValue()[0], e.getValue()[1]));
 		}
 		BigDecimal paid = (paidEur != null) ? paidEur : BigDecimal.ZERO;
 		if ("MAD".equals(d.currency())) {
@@ -177,7 +225,8 @@ public final class BillingData {
 					? paid.multiply(d.exchange().rate()).setScale(2, RoundingMode.HALF_UP) : BigDecimal.ZERO;
 		}
 		paid = paid.setScale(2, RoundingMode.HALF_UP);
-		return new Totals(ht, tva, ttc, paid, ttc.subtract(paid).max(BigDecimal.ZERO), FrenchAmount.of(ttc, d.currency()));
+		return new Totals(ht, tva, ttc, paid, ttc.subtract(paid).max(BigDecimal.ZERO), FrenchAmount.of(ttc, d.currency()),
+				taxes);
 	}
 
 	static BigDecimal ht(BigDecimal ttc, BigDecimal rate) {

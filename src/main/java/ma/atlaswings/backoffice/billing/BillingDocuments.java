@@ -56,9 +56,9 @@ public class BillingDocuments {
 			BillingData.Tax tax, String notes, BillingData.Exchange exchange) {
 	}
 
-	/** @param total the line's TTC */
+	/** @param taxRate the line's TVA rate; @param taxMode INCLUDED or ADDED; @param total the line's TTC */
 	public record DocLine(String label, BigDecimal quantity, BigDecimal unitPrice, BigDecimal unitPriceEur,
-			BigDecimal total) {
+			BigDecimal taxRate, String taxMode, BigDecimal total) {
 	}
 
 	/** @param status the booking's status now (null if the booking is gone) */
@@ -94,6 +94,7 @@ public class BillingDocuments {
 		List<DocLine> docLines = new ArrayList<>();
 		for (BillingData.Line l : data.lines()) {
 			docLines.add(new DocLine(l.label(), l.quantity(), l.unitPrice(), l.unitPriceEur(),
+					BillingData.rateOf(l, data.tax()), BillingData.modeOf(l, data.tax()),
 					BillingData.amounts(l, data.tax()).ttc()));
 		}
 		Document document = new Document(data.number(), data.client(), data.currency(), docLines, data.tax(),
@@ -111,11 +112,13 @@ public class BillingDocuments {
 			lines.add(new Line(l.label(), null, l.quantity().intValue(), l.unitPrice(), l.total()));
 			subtotal = subtotal.add(l.total());
 		}
-		BigDecimal rate = data.tax().rate();
+		// One rate on every line: that rate; several: null (see totals.taxes).
+		BigDecimal rate = (totals.taxes().size() == 1) ? totals.taxes().get(0).rate()
+				: totals.taxes().isEmpty() ? BigDecimal.ZERO : null;
 		return new View(v.id(), v.type(), c.number(), v.issuedAt(), v.issuedBy(), v.source(), v.booking(), v.brand(),
 				v.issuer(), new Customer(cl.name(), cl.email(), cl.phone(), cl.address(), v.customer().country()),
-				v.trip(), lines, data.currency(), subtotal, null, (rate.signum() > 0) ? rate : null,
-				(rate.signum() > 0) ? totals.tva() : null, totals.ttc(), totals.paid(), totals.due(), v.payments(),
+				v.trip(), lines, data.currency(), subtotal, null, (rate == null || rate.signum() > 0) ? rate : null,
+				(rate == null || rate.signum() > 0) ? totals.tva() : null, totals.ttc(), totals.paid(), totals.due(), v.payments(),
 				c.version(), true, document, totals, c.updatedAt());
 	}
 

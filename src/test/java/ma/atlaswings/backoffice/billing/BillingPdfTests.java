@@ -67,7 +67,7 @@ class BillingPdfTests {
 		assertThat(t.text()).contains("PRO FORMA", "Reçu n° R-2026-0042", "émis le 15/05/2026", "Atlas Wings LLC · USA",
 				"Fairway Escapes Ltd", "AW-1042", "TRANSFERT / DÉTAIL",
 				"Al Maaden Golf · Morning (08:30)", "– Adults", "Prise en charge – Marrakech centre", "Code promo SPRING",
-				"Total HT 330,00 €", "TVA 10 % (incluse) 33,00 €", "Total TTC 363,00 €", "Déjà payé 100,00 €",
+				"Total HT 330,00 €", "TVA 10 % 33,00 €", "Total TTC 363,00 €", "Déjà payé 100,00 €",
 				"Reste à payer 263,00 €", "CONTACTS", "EIN : 00-0000000", "[State of registration]", "Page 1/1");
 		// Qté from "× N"; unit price HT = line HT / Qté.
 		assertThat(t.text()).contains("100,00 02 200,00 220,00").contains("20,00 03 60,00 66,00");
@@ -89,7 +89,7 @@ class BillingPdfTests {
 
 		assertThat(t.pages()).isEqualTo(1);
 		assertThat(t.text()).contains("FACTURE", "Facture n° F-2026-0007", "Atlas Wings SARL AU · Maroc",
-				"Réservation annulée", "Total HT 4 350,00 €", "TVA 10 % (incluse) 435,00 €", "Total TTC 4 785,00 €",
+				"Réservation annulée", "Total HT 4 350,00 €", "TVA 10 % 435,00 €", "Total TTC 4 785,00 €",
 				"Arrêté la présente facture à la somme de :", "Quatre mille sept cent quatre-vingt-cinq euros",
 				"COORDONNÉES BANCAIRES", "ATLAS WINGS SARL AU", "Attijariwafa Bank", "RIB 000 TEST RIB 00",
 				"BIC / SWIFT TESTBIC0", "ICE : ICE-TEST", "Mhamid Ain Raha", "Page 1/1");

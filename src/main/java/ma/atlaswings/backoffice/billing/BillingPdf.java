@@ -73,8 +73,9 @@ public class BillingPdf {
 		}
 	}
 
-	/** A printed line: the unit price HT, the quantity, and the line's HT and TTC. */
-	record Line(String date, String detail, BigDecimal price, BigDecimal quantity, BigDecimal ht, BigDecimal ttc) {
+	/** A printed line: the unit price HT, the quantity, its TVA rate, and the line's HT and TTC. */
+	record Line(String date, String detail, BigDecimal price, BigDecimal quantity, BigDecimal rate, BigDecimal ht,
+			BigDecimal ttc) {
 	}
 
 	/** "02" for whole numbers, else "1,50". */
@@ -109,7 +110,7 @@ public class BillingPdf {
 			h.append("<div class=\"band\">Réservation annulée</div>");
 		}
 		cards(h, is, doc, d, issued);
-		table(h, lines(d, BillingData.tripDate(s)), invoice, d.tax().rate());
+		table(h, lines(d, BillingData.tripDate(s)), invoice);
 		totals(h, d, BillingData.totals(d, BillingData.decimal(s.path("paid"))), invoice);
 		notes(h, d);
 		bottom(h, is);
@@ -160,7 +161,7 @@ public class BillingPdf {
 		h.append("</table></div></td></tr></table>");
 	}
 
-	private static void table(StringBuilder h, List<Line> lines, boolean invoice, BigDecimal rate) {
+	private static void table(StringBuilder h, List<Line> lines, boolean invoice) {
 		h.append("<table class=\"lines\"><colgroup><col style=\"width:19mm\"/><col/><col style=\"width:19mm\"/>")
 			.append("<col style=\"width:15mm\"/>").append(invoice ? "<col style=\"width:12mm\"/>" : "")
 			.append("<col style=\"width:24mm\"/><col style=\"width:25mm\"/></colgroup><thead><tr>")
@@ -174,7 +175,7 @@ public class BillingPdf {
 				.append(e(cut(l.detail()))).append("</div></td><td class=\"num\">").append(number(l.price()))
 				.append("</td><td class=\"c-q\">").append(free ? "–" : quantity(l.quantity())).append("</td>");
 			if (invoice) {
-				h.append("<td class=\"c-q\">").append(percent(rate)).append("</td>");
+				h.append("<td class=\"c-q\">").append(percent(l.rate())).append("</td>");
 			}
 			h.append("<td class=\"num\">").append(free ? "–" : number(l.ht())).append("</td><td class=\"num\">")
 				.append(free ? "–" : number(l.ttc())).append("</td></tr>");
@@ -185,13 +186,13 @@ public class BillingPdf {
 	/** Totals (HT, TVA in or on top, TTC); invoices add the amount in words; MAD prints the exchange rate. */
 	private static void totals(StringBuilder h, BillingData.Data d, BillingData.Totals t, boolean invoice) {
 		String cur = d.currency();
-		BigDecimal rate = d.tax().rate();
-		boolean added = BillingData.ADDED.equals(d.tax().mode());
 		h.append("<div class=\"tot-wrap\"><table class=\"tot\">");
-		if (rate.signum() > 0) {
-			h.append("<tr><td>Total HT</td><td class=\"num\">").append(money(t.ht(), cur)).append("</td></tr>")
-				.append("<tr><td>TVA ").append(percent(rate)).append(added ? " (en sus)" : " (incluse)")
-				.append("</td><td class=\"num\">").append(money(t.tva(), cur)).append("</td></tr>");
+		if (t.tva().signum() != 0 || t.taxes().size() > 1) {
+			// HT, then one TVA row per rate (owner, 2026-12-26), then TTC.
+			h.append("<tr><td>Total HT</td><td class=\"num\">").append(money(t.ht(), cur)).append("</td></tr>");
+			for (BillingData.TaxLine tax : t.taxes()) {
+				h.append("<tr><td>TVA ").append(percent(tax.rate())).append("</td><td class=\"num\">").append(money(tax.amount(), cur)).append("</td></tr>");
+			}
 		}
 		h.append("<tr class=\"grand\"><td>Total TTC</td><td class=\"num\">").append(money(t.ttc(), cur))
 			.append("</td></tr>");
@@ -253,9 +254,10 @@ public class BillingPdf {
 		List<Line> out = new ArrayList<>();
 		for (BillingData.Line l : d.lines()) {
 			BillingData.Amounts a = BillingData.amounts(l, d.tax());
-			BigDecimal unitHt = BillingData.ADDED.equals(d.tax().mode()) ? l.unitPrice()
-					: ht(l.unitPrice(), d.tax().rate());
-			out.add(new Line(date, l.label(), unitHt, l.quantity(), a.ht(), a.ttc()));
+			BigDecimal rate = BillingData.rateOf(l, d.tax());
+			BigDecimal unitHt = BillingData.ADDED.equals(BillingData.modeOf(l, d.tax())) ? l.unitPrice()
+					: ht(l.unitPrice(), rate);
+			out.add(new Line(date, l.label(), unitHt, l.quantity(), rate, a.ht(), a.ttc()));
 		}
 		return out;
 	}

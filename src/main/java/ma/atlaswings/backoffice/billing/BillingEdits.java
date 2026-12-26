@@ -246,14 +246,23 @@ public class BillingEdits {
 		}
 		// Tax.
 		Tax tax = b.tax();
+		// The default rate of a new line: the one sent, else the document's, else 10.
 		BigDecimal rate = (tax != null) ? tax.rate() : null;
-		if (rate == null || rate.signum() < 0 || rate.compareTo(BigDecimal.valueOf(100)) > 0
-				|| rate.stripTrailingZeros().scale() > 2) {
-			reasons.add("tax.rate: 0 to 100, 2 decimals at most");
-			rate = BigDecimal.ZERO;
+		if (rate == null) {
+			rate = (before.data().tax() != null && before.data().tax().rate() != null) ? before.data().tax().rate()
+					: BigDecimal.TEN;
 		}
+		else if (!taxRate(rate)) {
+			reasons.add("tax.rate: 0 to 100, 2 decimals at most");
+			rate = BigDecimal.TEN;
+		}
+		// The default mode of a new line: the one sent, else the document's, else INCLUDED.
 		String mode = (tax != null && tax.mode() != null) ? tax.mode().strip().toUpperCase(Locale.ROOT) : null;
-		if (!BillingData.INCLUDED.equals(mode) && !BillingData.ADDED.equals(mode)) {
+		if (mode == null) {
+			mode = (before.data().tax() != null && BillingData.ADDED.equals(before.data().tax().mode()))
+					? BillingData.ADDED : BillingData.INCLUDED;
+		}
+		else if (!BillingData.INCLUDED.equals(mode) && !BillingData.ADDED.equals(mode)) {
 			reasons.add("tax.mode: INCLUDED or ADDED");
 			mode = BillingData.INCLUDED;
 		}
@@ -283,15 +292,25 @@ public class BillingEdits {
 				}
 				BigDecimal unit = price(l.unitPrice(), at + ".unitPrice", true, reasons);
 				BigDecimal eur = price(l.unitPriceEur(), at + ".unitPriceEur", false, reasons);
+				BigDecimal lineRate = (l.taxRate() != null) ? l.taxRate() : rate;
+				if (!taxRate(lineRate)) {
+					reasons.add(at + ".taxRate: 0 to 100, 2 decimals at most");
+					lineRate = rate;
+				}
+				String lineMode = (l.taxMode() != null) ? l.taxMode().strip().toUpperCase(Locale.ROOT) : mode;
+				if (!BillingData.INCLUDED.equals(lineMode) && !BillingData.ADDED.equals(lineMode)) {
+					reasons.add(at + ".taxMode: INCLUDED or ADDED");
+					lineMode = mode;
+				}
 				lines.add(new Line(label, q.stripTrailingZeros().scale() < 0 ? q.setScale(0) : q.stripTrailingZeros(),
-						unit, eur));
+						unit, eur, plain(lineRate), lineMode));
 			}
 		}
 		// Exchange.
 		Exchange exchange = null;
 		if ("EUR".equals(currency)) {
 			// EUR prices are their own EUR price (so a switch to MAD can convert them).
-			lines = lines.stream().map((l) -> new Line(l.label(), l.quantity(), l.unitPrice(), l.unitPrice())).toList();
+			lines = lines.stream().map((l) -> l.withPrices(l.unitPrice(), l.unitPrice())).toList();
 		}
 		else if (reasons.isEmpty() || b.exchange() == null) {
 			exchange = exchange(b.exchange(), lines, reasons);
@@ -299,14 +318,13 @@ public class BillingEdits {
 				BigDecimal r = exchange.rate();
 				lines = lines.stream()
 					.map((l) -> (l.unitPriceEur() != null)
-							? new Line(l.label(), l.quantity(), l.unitPriceEur().multiply(r).setScale(2, RoundingMode.HALF_UP),
-									l.unitPriceEur())
+							? l.withPrices(l.unitPriceEur().multiply(r).setScale(2, RoundingMode.HALF_UP), l.unitPriceEur())
 							: l)
 					.toList();
 			}
 		}
 		return new Data(number, new Client(name, company, address, taxId, email, phone), currency, lines,
-				new Tax(rate.stripTrailingZeros().scale() < 0 ? rate.setScale(0) : rate.stripTrailingZeros(), mode),
+				new Tax(plain(rate), mode),
 				notes, exchange);
 	}
 
@@ -391,7 +409,8 @@ public class BillingEdits {
 			Line x = a.get(i);
 			Line y = b.get(i);
 			if (!Objects.equals(x.label(), y.label()) || !same(x.quantity(), y.quantity())
-					|| !same(x.unitPrice(), y.unitPrice()) || !same(x.unitPriceEur(), y.unitPriceEur())) {
+					|| !same(x.unitPrice(), y.unitPrice()) || !same(x.unitPriceEur(), y.unitPriceEur())
+					|| !same(x.taxRate(), y.taxRate()) || !Objects.equals(x.taxMode(), y.taxMode())) {
 				return false;
 			}
 		}
@@ -420,6 +439,18 @@ public class BillingEdits {
 		m.put("before", before);
 		m.put("after", after);
 		return m;
+	}
+
+	/** 0 to 100, 2 decimals at most. */
+	private static boolean taxRate(BigDecimal rate) {
+		return rate != null && rate.signum() >= 0 && rate.compareTo(BigDecimal.valueOf(100)) <= 0
+				&& rate.stripTrailingZeros().scale() <= 2;
+	}
+
+	/** 10 (not 1E+1), 5.5. */
+	private static BigDecimal plain(BigDecimal value) {
+		BigDecimal s = value.stripTrailingZeros();
+		return (s.scale() < 0) ? s.setScale(0) : s;
 	}
 
 	private static BigDecimal price(BigDecimal value, String field, boolean required, List<String> reasons) {

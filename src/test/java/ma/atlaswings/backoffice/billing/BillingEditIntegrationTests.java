@@ -123,6 +123,7 @@ class BillingEditIntegrationTests extends IntegrationTestBase {
 		assertThat(doc.get("lines").get(0).get("quantity").decimalValue()).isEqualByComparingTo("2");
 		assertThat(doc.get("lines").get(0).get("unitPrice").decimalValue()).isEqualByComparingTo("20");
 		assertThat(doc.get("tax").get("mode").asString()).isEqualTo("INCLUDED");
+		assertThat(doc.get("lines").get(0).get("taxRate").decimalValue()).isEqualByComparingTo("10");
 		assertThat(issued.get("totals").get("ttc").decimalValue()).isEqualByComparingTo("40");
 		assertThat(issued.get("totals").get("tva").decimalValue()).isEqualByComparingTo("3.64");
 		assertThat(issued.get("totals").get("amountInWords").asString()).isEqualTo("Quarante euros");
@@ -179,7 +180,7 @@ class BillingEditIntegrationTests extends IntegrationTestBase {
 		// The PDF prints the edit.
 		String html = this.pdf.html(this.billing.stored(UUID.fromString(id)));
 		assertThat(html).contains("F-" + year() + "-0100", "Laurent SARL", "12 rue de la Paix, Paris",
-				"ICE 001234567000089", "TVA 20\u00a0% (en sus)", "Paid by bank transfer.", "Soixante-six euros", "1,5");
+				"ICE 001234567000089", "TVA 20\u00a0%", "Paid by bank transfer.", "Soixante-six euros", "1,5");
 		assertThat(owner.get(path + "/pdf").statusCode()).isEqualTo(200);
 		shot(this.pdf.pdf(this.billing.stored(UUID.fromString(id))), "invoice-edited.png");
 
@@ -197,6 +198,90 @@ class BillingEditIntegrationTests extends IntegrationTestBase {
 			javax.imageio.ImageIO.write(new org.apache.pdfbox.rendering.PDFRenderer(d).renderImageWithDPI(0, 130), "png",
 					new java.io.File(dir, name));
 		}
+	}
+
+	@Test
+	void eachLineHasItsOwnTvaRate() throws Exception {
+		Client owner = loggedIn("owner@example.com");
+		String id = invoice(owner, book(owner, "Emma Laurent"));
+		String path = "/api/billing/documents/" + id;
+		// TVA on top: 40 at 10 % and 15 at 20 %; a line without a rate takes the document's default (20).
+		JsonNode added = ok(owner.put(path, body(1, "F-" + year() + "-0001", "EUR", """
+				[{"label":"Tour","quantity":2,"unitPrice":20,"taxRate":10},
+				 {"label":"Lunch","quantity":1.5,"unitPrice":10,"taxRate":20},
+				 {"label":"Water","quantity":1,"unitPrice":5}]""", "{\"rate\":20,\"mode\":\"ADDED\"}", "null")));
+		JsonNode t = added.get("totals");
+		assertThat(t.get("ht").decimalValue()).isEqualByComparingTo("60");
+		assertThat(t.get("tva").decimalValue()).isEqualByComparingTo("8");
+		assertThat(t.get("ttc").decimalValue()).isEqualByComparingTo("68");
+		assertThat(t.get("taxes").size()).isEqualTo(2);
+		assertThat(t.get("taxes").get(0).get("rate").decimalValue()).isEqualByComparingTo("10");
+		assertThat(t.get("taxes").get(0).get("base").decimalValue()).isEqualByComparingTo("40");
+		assertThat(t.get("taxes").get(0).get("amount").decimalValue()).isEqualByComparingTo("4");
+		assertThat(t.get("taxes").get(1).get("rate").decimalValue()).isEqualByComparingTo("20");
+		assertThat(t.get("taxes").get(1).get("base").decimalValue()).isEqualByComparingTo("20");
+		assertThat(t.get("taxes").get(1).get("amount").decimalValue()).isEqualByComparingTo("4");
+		assertThat(added.get("document").get("lines").get(2).get("taxRate").decimalValue()).isEqualByComparingTo("20");
+		assertThat(added.get("document").get("lines").get(2).get("taxMode").asString()).isEqualTo("ADDED");
+		// Several rates: the older single taxRate field is null.
+		assertThat(added.get("taxRate").isNull()).isTrue();
+		assertThat(added.get("total").decimalValue()).isEqualByComparingTo("68");
+		String html = this.pdf.html(this.billing.stored(UUID.fromString(id)));
+		assertThat(html).contains("TVA 10\u00a0%", "TVA 20\u00a0%", "Soixante-huit euros");
+		shot(this.pdf.pdf(this.billing.stored(UUID.fromString(id))), "invoice-two-rates.png");
+		// TVA included: per rate, HT = TTC x 100 / (100 + rate).
+		JsonNode included = ok(owner.put(path, body(2, "F-" + year() + "-0001", "EUR", """
+				[{"label":"Tour","quantity":1,"unitPrice":110,"taxRate":10},
+				 {"label":"Lunch","quantity":1,"unitPrice":120,"taxRate":20}]""", "{\"rate\":10,\"mode\":\"INCLUDED\"}",
+				"null")));
+		assertThat(included.get("totals").get("ht").decimalValue()).isEqualByComparingTo("200");
+		assertThat(included.get("totals").get("tva").decimalValue()).isEqualByComparingTo("30");
+		assertThat(included.get("totals").get("ttc").decimalValue()).isEqualByComparingTo("230");
+		// Each line its own mode: 100 TVA included and 100 TVA on top, both at 20 %: one TVA row.
+		JsonNode mixed = ok(owner.put(path, body(3, "F-" + year() + "-0001", "EUR", """
+				[{"label":"Tour","quantity":1,"unitPrice":100,"taxRate":20,"taxMode":"INCLUDED"},
+				 {"label":"Lunch","quantity":1,"unitPrice":100,"taxRate":20,"taxMode":"ADDED"}]""",
+				"{\"rate\":20,\"mode\":\"INCLUDED\"}", "null")));
+		JsonNode m = mixed.get("totals");
+		assertThat(m.get("ht").decimalValue()).isEqualByComparingTo("183.33");
+		assertThat(m.get("tva").decimalValue()).isEqualByComparingTo("36.67");
+		assertThat(m.get("ttc").decimalValue()).isEqualByComparingTo("220");
+		assertThat(m.get("taxes").size()).isEqualTo(1);
+		assertThat(mixed.get("document").get("lines").get(0).get("total").decimalValue()).isEqualByComparingTo("100");
+		assertThat(mixed.get("document").get("lines").get(1).get("total").decimalValue()).isEqualByComparingTo("120");
+		// History keeps the line rates.
+		assertThat(ok(owner.get(path + "/history")).get("items").get(0).get("changes").toString()).contains("\"taxRate\"");
+		// The check.
+		assertThat(owner.put(path, body(4, "F-" + year() + "-0001", "EUR",
+				"[{\"label\":\"Tour\",\"quantity\":1,\"unitPrice\":10,\"taxRate\":100.001,\"taxMode\":\"BOTH\"}]",
+				"{\"rate\":10,\"mode\":\"INCLUDED\"}", "null")).body())
+			.contains("lines[0].taxRate: 0 to 100, 2 decimals at most", "lines[0].taxMode: INCLUDED or ADDED");
+	}
+
+	@Test
+	void theMigrationCopiesTheDocumentRateOntoEachLine() throws Exception {
+		Client owner = loggedIn("owner@example.com");
+		String id = invoice(owner, book(owner, "Emma Laurent"));
+		// An edited document as stored before rates per line.
+		this.jdbc.update("""
+				INSERT INTO billing_document_current (document_id, type, number, version, data, updated_at, updated_by)
+				VALUES (?::uuid, 'INVOICE', 'F-OLD-1', 2, ?::jsonb, now(), NULL)""", id, """
+				{"number":"F-OLD-1","client":{"name":"Old"},"currency":"EUR",
+				 "lines":[{"label":"A","quantity":1,"unitPrice":100,"unitPriceEur":100},
+				          {"label":"B","quantity":2,"unitPrice":10,"unitPriceEur":10,"taxRate":7}],
+				 "tax":{"rate":20,"mode":"ADDED"},"notes":null,"exchange":null}""");
+		String sql = new String(new org.springframework.core.io.ClassPathResource(
+				"db/migration/V81__billing_line_tax_rates.sql").getInputStream().readAllBytes(),
+				java.nio.charset.StandardCharsets.UTF_8);
+		this.jdbc.execute(sql);
+		JsonNode lines = ok(owner.get("/api/billing/documents/" + id)).get("document").get("lines");
+		assertThat(lines.get(0).get("label").asString()).isEqualTo("A");
+		assertThat(lines.get(0).get("taxRate").decimalValue()).isEqualByComparingTo("20");
+		assertThat(lines.get(1).get("taxRate").decimalValue()).isEqualByComparingTo("7");
+		assertThat(lines.get(0).get("taxMode").asString()).isEqualTo("ADDED");
+		assertThat(this.jdbc.queryForObject(
+				"SELECT data -> 'lines' -> 1 ->> 'taxMode' FROM billing_document_current WHERE document_id = ?::uuid",
+				String.class, id)).isEqualTo("ADDED");
 	}
 
 	@Test
