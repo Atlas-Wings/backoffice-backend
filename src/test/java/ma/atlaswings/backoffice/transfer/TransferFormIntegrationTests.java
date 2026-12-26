@@ -136,6 +136,10 @@ class TransferFormIntegrationTests extends IntegrationTestBase {
 
 		JsonNode publicSettings = ok(visitor.get("/api/public/transfer/settings?brand=" + BRAND));
 		assertThat(publicSettings.get("currency").asString()).isEqualTo("EUR");
+		// The Help button: the Form settings help number, as the booking form gets it (null hides it).
+		JsonNode help = ok(owner.get("/api/config/form-settings")).get("help").get("whatsappNumber");
+		assertThat(publicSettings.has("helpWhatsapp")).isTrue();
+		assertThat(publicSettings.get("helpWhatsapp").toString()).isEqualTo(help.toString());
 		// The forms' header: the Form settings languages, as the booking form gets them.
 		assertThat(publicSettings.get("languages").isArray()).isTrue();
 		assertThat(publicSettings.get("languages").toString())

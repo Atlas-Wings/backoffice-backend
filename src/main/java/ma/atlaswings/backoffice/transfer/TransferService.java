@@ -165,7 +165,8 @@ public class TransferService {
 				new TransferResponse.Texts(s.texts().trustLine(), s.texts().intro(), s.texts().infoBox(),
 						s.texts().thankYou(), termsUrl),
 				paymentView(s), this.formSettings.current().appearance(),
-				this.formSettings.current().contact().languages());
+				this.formSettings.current().contact().languages(),
+				(this.formSettings.current().help() != null) ? this.formSettings.current().help().whatsappNumber() : null);
 	}
 
 	/** The transfer form's deposit rule ("default" = the form settings' rule; batch 11). */

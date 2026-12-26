@@ -12,12 +12,16 @@ public final class TransferResponse {
 	private TransferResponse() {
 	}
 
+	/**
+	 * @param helpWhatsapp the Form settings help number (E.164), the booking form's formSettings.help.whatsappNumber;
+	 * null hides the Help button
+	 */
 	public record Settings(Brand brand, String currency, List<String> types, boolean roundTrip,
 			int roundTripDiscountPercent, Window window, List<Place> airports, List<Place> golfCourses,
 			List<Area> serviceArea, List<VehicleClass> vehicleClasses, List<Extra> extras, Rules rules, Texts texts,
 			Payment payment,
 			ma.atlaswings.backoffice.configuration.FormSettingsService.FormSettings.Appearance appearance,
-			List<String> languages) {
+			List<String> languages, String helpWhatsapp) {
 	}
 
 	/**
