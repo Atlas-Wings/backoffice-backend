@@ -99,8 +99,12 @@ public final class TransferResponse {
 			BigDecimal discount, BigDecimal extras, BigDecimal total, PayNow payNow) {
 	}
 
-	/** @param zone a transfer product's zone extra (0 without a product) */
-	public record LegPrice(BigDecimal base, BigDecimal night, BigDecimal airportFee, BigDecimal zone, BigDecimal total) {
+	/**
+	 * @param zone a transfer product's zone extra (0 without a product)
+	 * @param zoneName the zone that extra comes from (IN_CITY: the higher of the two ends), null when the extra is 0
+	 */
+	public record LegPrice(BigDecimal base, BigDecimal night, BigDecimal airportFee, BigDecimal zone, BigDecimal total,
+			String zoneName) {
 	}
 
 	/**

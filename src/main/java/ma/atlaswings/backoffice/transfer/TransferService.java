@@ -298,14 +298,14 @@ public class TransferService {
 
 	/**
 	 * The product checks of a trip: type, round trip, its own airport / golf course, the zones. Returns the zone
-	 * extra per leg (0 when there are no zones or for golf).
+	 * extra per leg and the zone it comes from (0 and null when there are no zones or for golf).
 	 */
-	private static BigDecimal productChecks(Product p, String type, boolean roundTrip, Point from, Point to,
+	private static ZoneExtra productChecks(Product p, String type, boolean roundTrip, Point from, Point to,
 			Map<String, String> reasons) {
 		TransferProductService.Data d = p.data();
 		if (!d.kind().equals(KIND_OF_TYPE.get(type))) {
 			reasons.put("type", "product_mismatch");
-			return BigDecimal.ZERO;
+			return ZoneExtra.NONE;
 		}
 		if (p.golf() && !roundTrip) {
 			reasons.put("tripType", "round_trip_only");
@@ -328,10 +328,11 @@ public class TransferService {
 		}
 		TransferZones.Zones zones = d.zones();
 		if (zones == null || reasons.containsKey("from") || reasons.containsKey("to")) {
-			return BigDecimal.ZERO;
+			return ZoneExtra.NONE;
 		}
 		// The client's ends: city to city = the from city only (the one ring center); in a city = both; else the
-		// address end. The price is the zone of the first one.
+		// address end. In a city the extra is the HIGHER of the two zones (owner, 2026-12-27: the same price both
+		// ways; same zone twice = once; equal prices = the pickup's zone).
 		List<String> fields = new ArrayList<>();
 		if ("IN_CITY".equals(d.kind())) {
 			fields.add("from");
@@ -343,18 +344,31 @@ public class TransferService {
 		else {
 			fields.add(from.address() ? "from" : "to");
 		}
-		BigDecimal extra = null;
+		TransferZones.Match chosen = null;
 		for (String field : fields) {
 			Point end = "from".equals(field) ? from : to;
 			TransferZones.Match match = TransferZones.find(zones, end.lat(), end.lng());
 			if (match == null) {
 				reasons.put(field, "outside_area");
 			}
-			else if (extra == null) {
-				extra = match.price();
+			else if (chosen == null || price(match).compareTo(price(chosen)) > 0) {
+				chosen = match;
 			}
 		}
-		return (p.golf() || extra == null) ? BigDecimal.ZERO : extra;
+		return (p.golf() || chosen == null || reasons.containsKey("from") || reasons.containsKey("to"))
+				? ZoneExtra.NONE
+				: new ZoneExtra(price(chosen), (price(chosen).signum() > 0) ? chosen.name() : null);
+	}
+
+	private static BigDecimal price(TransferZones.Match match) {
+		return (match.price() != null) ? match.price() : BigDecimal.ZERO;
+	}
+
+	/** A product's zone extra per leg and the zone's name (null when none). */
+	record ZoneExtra(BigDecimal price, String name) {
+
+		static final ZoneExtra NONE = new ZoneExtra(BigDecimal.ZERO, null);
+
 	}
 
 	// ---------------------------------------------------------------- holds (design/transfer-hold-pay)
@@ -738,6 +752,9 @@ public class TransferService {
 		lines.put("night", amount.night());
 		lines.put("airportFee", amount.airportFee());
 		lines.put("zone", amount.zone());
+		if (amount.zoneName() != null) {
+			lines.put("zoneName", amount.zoneName());
+		}
 		lines.put("discount", amount.discount());
 		transfer.put("priceLines", lines);
 		if (trip.product() != null) {
@@ -830,7 +847,7 @@ public class TransferService {
 				}
 			}
 		}
-		BigDecimal zoneExtra = BigDecimal.ZERO;
+		ZoneExtra zoneExtra = ZoneExtra.NONE;
 		if (product != null && from != null && to != null && type != null && !reasons.containsKey("type")
 				&& !reasons.containsKey("from") && !reasons.containsKey("to")) {
 			zoneExtra = productChecks(product, type, roundTrip, from, to, reasons);
@@ -861,7 +878,7 @@ public class TransferService {
 			return null;
 		}
 		return new Trip(type, roundTrip, from, to, pickup, returnPickup, outbound, back, adults, children, bags,
-				golfBags, extras, product, zoneExtra.setScale(2, RoundingMode.HALF_UP));
+				golfBags, extras, product, zoneExtra.price().setScale(2, RoundingMode.HALF_UP), zoneExtra.name());
 	}
 
 	/** An end of the trip: a known airport or golf course, or an address inside the service area. */
@@ -1043,9 +1060,9 @@ public class TransferService {
 			}
 			boolean night = trip.product().data().nightExtraOn();
 			outbound = productLeg(s, bases[0], trip.pickup(), trip.zoneExtra(), night,
-					trip.roundTrip() && !ownRoundTrip, step);
+					trip.roundTrip() && !ownRoundTrip, step).zoneName(trip.zoneName());
 			back = trip.roundTrip() ? productLeg(s, bases[1], trip.returnPickup(), trip.zoneExtra(), night,
-					!ownRoundTrip, step) : null;
+					!ownRoundTrip, step).zoneName(trip.zoneName()) : null;
 		}
 		else {
 			outbound = leg(s, trip.outbound(), trip.pickup(), trip.from(), trip.to(), car, trip.roundTrip(), step);
@@ -1373,7 +1390,7 @@ public class TransferService {
 
 	record Trip(String type, boolean roundTrip, Point from, Point to, LocalDateTime pickup, LocalDateTime returnPickup,
 			TransferRouter.Route outbound, TransferRouter.Route returnLeg, int adults, int children, Integer bags,
-			Integer golfBags, List<Chosen> extras, Product product, BigDecimal zoneExtra) {
+			Integer golfBags, List<Chosen> extras, Product product, BigDecimal zoneExtra, String zoneName) {
 
 		TransferResponse.Routes routes() {
 			return new TransferResponse.Routes(
@@ -1416,11 +1433,22 @@ public class TransferService {
 
 	}
 
+	/** @param zoneName the zone the zone extra comes from (a product with zones), else null */
 	record LegAmount(BigDecimal base, BigDecimal night, BigDecimal airportFee, BigDecimal zone, BigDecimal discount,
-			BigDecimal total) {
+			BigDecimal total, String zoneName) {
+
+		LegAmount(BigDecimal base, BigDecimal night, BigDecimal airportFee, BigDecimal zone, BigDecimal discount,
+				BigDecimal total) {
+			this(base, night, airportFee, zone, discount, total, null);
+		}
+
+		LegAmount zoneName(String name) {
+			return new LegAmount(this.base, this.night, this.airportFee, this.zone, this.discount, this.total, name);
+		}
 
 		TransferResponse.LegPrice view() {
-			return new TransferResponse.LegPrice(this.base, this.night, this.airportFee, this.zone, this.total);
+			return new TransferResponse.LegPrice(this.base, this.night, this.airportFee, this.zone, this.total,
+					this.zoneName);
 		}
 
 	}

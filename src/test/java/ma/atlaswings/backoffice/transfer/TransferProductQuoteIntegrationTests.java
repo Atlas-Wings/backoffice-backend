@@ -96,6 +96,17 @@ class TransferProductQuoteIntegrationTests extends IntegrationTestBase {
 				   {"lat":31.68,"lng":-8.02},{"lat":31.72,"lng":-8.02},{"lat":31.72,"lng":-7.98},{"lat":31.68,"lng":-7.98}]}]},
 				 "fixedPrice":null,"infoBox":"Your driver waits at arrivals with a name sign."}"""
 			.formatted(AIRPORT, AREA, this.sedan, this.van, UUID.randomUUID()));
+		// In the city: Medina (0) and Hivernage (+5), side by side.
+		product("city-ride", true, """
+				{"kind":"IN_CITY","shortDescription":null,"route":{"areaId":"%s"},
+				 "prices":[{"vehicleClassId":"%s","active":true,"oneWay":15,"roundTrip":30}],
+				 "roundTripOn":true,"nightExtraOn":false,"rules":null,
+				 "zones":{"mode":"drawn","polygons":[
+				   {"id":"%s","name":"Medina","price":0,"points":[
+				     {"lat":31.68,"lng":-8.02},{"lat":31.72,"lng":-8.02},{"lat":31.72,"lng":-7.98},{"lat":31.68,"lng":-7.98}]},
+				   {"id":"%s","name":"Hivernage","price":5,"points":[
+				     {"lat":31.64,"lng":-8.02},{"lat":31.67,"lng":-8.02},{"lat":31.67,"lng":-7.98},{"lat":31.64,"lng":-7.98}]}]},
+				 "fixedPrice":null}""".formatted(AREA, this.sedan, UUID.randomUUID(), UUID.randomUUID()));
 		product("draft-transfer", false, """
 				{"kind":"IN_CITY","shortDescription":null,"route":{"areaId":"%s"},"prices":[],"roundTripOn":true,
 				 "nightExtraOn":true,"rules":null,"zones":null,"fixedPrice":null}""".formatted(AREA));
@@ -103,6 +114,7 @@ class TransferProductQuoteIntegrationTests extends IntegrationTestBase {
 
 	@AfterEach
 	void clean() {
+		this.jdbc.update("DELETE FROM transfer_holds");
 		this.jdbc.update("DELETE FROM bookings");
 		this.jdbc.update("DELETE FROM products WHERE type = 'TRANSFER'");
 		this.jdbc.update("DELETE FROM categories WHERE name = 'Test quote transfers'");
@@ -298,6 +310,63 @@ class TransferProductQuoteIntegrationTests extends IntegrationTestBase {
 				null)));
 		assertThat(car(plain, this.sedan).get("price").get("outbound").get("airportFee").decimalValue())
 			.isEqualByComparingTo("5");
+	}
+
+	@Test
+	void inTheCityTheHigherZoneCountsBothWays() throws Exception {
+		Client visitor = client();
+		String medina = address(31.70, -8.0);
+		String hivernage = address(31.655, -8.0);
+		// Owner, 2026-12-27: the higher of the two zones, whatever the direction (Medina 0 → Hivernage 5 = 20).
+		for (String[] ends : new String[][] { { medina, hivernage }, { hivernage, medina } }) {
+			JsonNode price = car(ok(visitor.post(quote(), trip("inCity", "oneWay", ends[0], ends[1], null,
+					"city-ride"))), this.sedan).get("price");
+			assertThat(price.get("outbound").get("zone").decimalValue()).isEqualByComparingTo("5");
+			assertThat(price.get("outbound").get("zoneName").asString()).isEqualTo("Hivernage");
+			assertThat(price.get("total").decimalValue()).isEqualByComparingTo("20");
+		}
+		// The same zone twice: its extra once.
+		JsonNode same = car(ok(visitor.post(quote(), trip("inCity", "oneWay", address(31.66, -8.01),
+				address(31.65, -7.99), null, "city-ride"))), this.sedan).get("price");
+		assertThat(same.get("outbound").get("zone").decimalValue()).isEqualByComparingTo("5");
+		assertThat(same.get("total").decimalValue()).isEqualByComparingTo("20");
+		JsonNode inMedina = car(ok(visitor.post(quote(), trip("inCity", "oneWay", address(31.69, -8.01),
+				address(31.71, -7.99), null, "city-ride"))), this.sedan).get("price");
+		assertThat(inMedina.get("outbound").get("zone").decimalValue()).isEqualByComparingTo("0");
+		// No extra (0): no zone to name.
+		assertThat(inMedina.get("outbound").get("zoneName").isNull()).isTrue();
+		// Both ends must be in a zone.
+		assertReason(visitor.post(quote(), trip("inCity", "oneWay", medina, address(31.60, -8.0), null, "city-ride")),
+				"to", "outside_area");
+		// A round trip: per leg, so both legs equal (15 + 5 each).
+		String round = trip("inCity", "roundTrip", medina, hivernage, "18:00", "city-ride");
+		JsonNode r = car(ok(visitor.post(quote(), round)), this.sedan).get("price");
+		assertThat(r.get("outbound").get("total").decimalValue()).isEqualByComparingTo("20");
+		assertThat(r.get("return").get("total").decimalValue()).isEqualByComparingTo("20");
+		assertThat(r.get("return").get("zoneName").asString()).isEqualTo("Hivernage");
+		assertThat(r.get("total").decimalValue()).isEqualByComparingTo("40");
+
+		// The hold keeps that price, and the request saves it with the zone's name.
+		String withCar = round.substring(0, round.lastIndexOf('}')) + ",\"vehicleClassId\":\"" + this.sedan + "\"}";
+		HttpResponse<String> held = visitor.post("/api/public/transfer/holds?brand=" + BRAND, withCar);
+		assertThat(held.statusCode()).as(held.body()).isEqualTo(201);
+		JsonNode hold = JSON.readTree(held.body());
+		assertThat(hold.get("price").get("total").decimalValue()).isEqualByComparingTo("40");
+		this.jdbc.update("""
+				UPDATE products SET transfer = jsonb_set(transfer, '{zones,polygons,1,price}', '9') WHERE slug = 'city-ride'""");
+		String body = withCar.substring(0, withCar.lastIndexOf('}')) + """
+				,"holdToken":"%s",
+				 "fullName":"Emma Laurent","phone":{"country":"FR","e164":"+33612345678"},"email":"emma@example.com",
+				 "language":"en","note":null,"website":"","startedAt":"%s"}"""
+			.formatted(hold.get("token").asString(), Instant.now().minusSeconds(60));
+		HttpResponse<String> sent = visitor.post("/api/public/transfer/requests?brand=" + BRAND, body);
+		assertThat(sent.statusCode()).as(sent.body()).isEqualTo(201);
+		assertThat(this.jdbc.queryForList("SELECT total || ' ' || (transfer -> 'priceLines' ->> 'zoneName') "
+				+ "FROM bookings ORDER BY start_time", String.class))
+			.containsExactly("20.00 Hivernage", "20.00 Hivernage");
+		// Without the hold, the new price (9) is quoted.
+		assertThat(car(ok(visitor.post(quote(), round)), this.sedan).get("price").get("total").decimalValue())
+			.isEqualByComparingTo("48");
 	}
 
 }
