@@ -174,6 +174,14 @@ class TransferProductQuoteIntegrationTests extends IntegrationTestBase {
 	@Test
 	void theFormReadsAPublishedTransferProduct() throws Exception {
 		Client visitor = client();
+		// The cover photo for the receipt (owner, 2026-12-27): the first image by position, as a catalog image path.
+		String cover = java.util.UUID.randomUUID().toString();
+		this.jdbc.update("""
+				INSERT INTO product_images (id, product_id, position, content_type, size_bytes, storage_key, created_at)
+				SELECT ?::uuid, id, 1, 'image/png', 1, 'test/second.png', now() FROM products WHERE slug = 'rak-airport'
+				UNION ALL
+				SELECT ?::uuid, id, 0, 'image/png', 1, 'test/cover.png', now() FROM products WHERE slug = 'rak-airport'""",
+				java.util.UUID.randomUUID().toString(), cover);
 		JsonNode golf = ok(visitor.get("/api/public/transfer/products/golf-day"));
 		assertThat(golf.get("kind").asString()).isEqualTo("GOLF");
 		assertThat(golf.get("type").asString()).isEqualTo("golf");
@@ -193,6 +201,8 @@ class TransferProductQuoteIntegrationTests extends IntegrationTestBase {
 		// Each product's own info box (owner, 2026-12-26).
 		assertThat(airport.get("infoBox").asString()).isEqualTo("Your driver waits at arrivals with a name sign.");
 		assertThat(golf.get("infoBox").isNull()).isTrue();
+		assertThat(airport.get("imageUrl").asString()).isEqualTo("/api/public/catalog/images/" + cover);
+		assertThat(golf.get("imageUrl").isNull()).isTrue();
 		JsonNode sedan = airport.get("cars").get(0);
 		assertThat(sedan.get("vehicleClassId").asString()).isEqualTo(this.sedan);
 		assertThat(sedan.get("oneWay").decimalValue()).isEqualByComparingTo("30");

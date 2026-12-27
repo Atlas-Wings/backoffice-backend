@@ -273,7 +273,19 @@ public class TransferService {
 				: s.rules().flightRequiredForAirportPickup();
 		return new TransferResponse.Product(p.slug(), p.name(), d.kind(), type, d.shortDescription(), d.route(),
 				d.zones(), p.golf() ? d.fixedPrice() : null, cars, p.golf() || (d.roundTripOn() && s.general().roundTrip()),
-				p.golf(), d.nightExtraOn(), new TransferResponse.ProductRules(hours, notice, cancel, flight), d.infoBox());
+				p.golf(), d.nightExtraOn(), new TransferResponse.ProductRules(hours, notice, cancel, flight), d.infoBox(),
+				coverUrl(p.id()));
+	}
+
+	/** The cover photo (first image by position), served by the public catalog's image path; null when none. */
+	private String coverUrl(UUID productId) {
+		return this.jdbc
+			.queryForList("SELECT id FROM product_images WHERE product_id = ? ORDER BY position, id LIMIT 1", UUID.class,
+					productId)
+			.stream()
+			.findFirst()
+			.map((id) -> "/api/public/catalog/images/" + id)
+			.orElse(null);
 	}
 
 	/** One way x 2, minus the settings round-trip discount on each leg (rounded to the step). */
