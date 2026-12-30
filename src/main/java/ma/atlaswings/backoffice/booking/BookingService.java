@@ -109,9 +109,23 @@ public class BookingService {
 
 	private static final DateTimeFormatter CARD_DATE = DateTimeFormatter.ofPattern("EEE d MMM yyyy", Locale.ENGLISH);
 
+	/**
+	 * The order inside one day (owner, 2026-12-30): no time first ("No time" and old bookings without a time), then
+	 * time slots by their first window start, then start times by the clock, the next-day starts last.
+	 */
+	static final String DAY_GROUP = "(CASE WHEN b.start_time IS NULL THEN (CASE WHEN b.schedule_mode = 'open' THEN 1 "
+			+ "ELSE 0 END) WHEN b.starts_next_day THEN 3 ELSE 2 END)";
+
+	static final String DAY_TIME = "coalesce(b.start_time, b.schedule_windows -> 0 ->> 'from')";
+
+	/** trip date, then the order inside the day; "DESC" = the exact reverse. */
+	public static String byTrip(String direction) {
+		return "b.trip_date " + direction + ", " + DAY_GROUP + " " + direction + ", " + DAY_TIME + " " + direction
+				+ " NULLS " + ("DESC".equals(direction) ? "LAST" : "FIRST") + ", b.id " + direction;
+	}
+
 	private static final Map<String, String> SORTS = Map.of("-createdAt", "b.created_at DESC, b.id", "createdAt",
-			"b.created_at ASC, b.id", "tripDate", "b.trip_date ASC, b.starts_next_day ASC, b.start_time ASC, b.id", "-tripDate",
-			"b.trip_date DESC, b.starts_next_day DESC, b.start_time DESC, b.id");
+			"b.created_at ASC, b.id", "tripDate", byTrip("ASC"), "-tripDate", byTrip("DESC"));
 
 	private static final Map<String, String> GUIDE_LABELS = Map.of("driver", "Driver guide", "local", "Local guide",
 			"certified", "Certified guide", "cookingInstructor", "Cooking instructor");
@@ -852,9 +866,9 @@ public class BookingService {
 		}
 		String sql = past
 				? " WHERE b.assigned_to = ? AND b.status IN ('ASSIGNED', 'DONE') AND b.trip_date < ?"
-						+ " ORDER BY b.trip_date DESC, b.starts_next_day DESC, b.start_time DESC LIMIT 100"
+						+ " ORDER BY " + byTrip("DESC") + " LIMIT 100"
 				: " WHERE b.assigned_to = ? AND b.status = 'ASSIGNED' AND b.trip_date >= ?"
-						+ " ORDER BY b.trip_date, b.starts_next_day, b.start_time";
+						+ " ORDER BY " + byTrip("ASC");
 		return this.jdbc.query(SELECT + sql, this::stored, userId, Date.valueOf(today()))
 			.stream()
 			.map(this::trip)
@@ -1713,7 +1727,7 @@ public class BookingService {
 		return this.jdbc.query("""
 				SELECT b.id, b.reference, b.start_time, p.name FROM bookings b JOIN products p ON p.id = b.product_id
 				WHERE b.assigned_to = ? AND b.trip_date = ? AND b.status IN ('ASSIGNED', 'DONE') AND b.id <> ?
-				ORDER BY b.starts_next_day, b.start_time, b.id""",
+				ORDER BY """ + DAY_GROUP + ", " + DAY_TIME + " NULLS FIRST, b.id",
 				(rs, n) -> new TripRef(rs.getObject("id", UUID.class), rs.getString("reference"),
 						rs.getString("start_time"), rs.getString("name")),
 				userId, Date.valueOf(day), (except != null) ? except : new UUID(0, 0));

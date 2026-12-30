@@ -242,7 +242,7 @@ public class CalendarService {
 				       b.assigned_to, u.display_name, u.fleet_type, b.starts_next_day, b.schedule_mode,
 				       b.schedule_windows::text AS schedule_windows
 				FROM bookings b JOIN products p ON p.id = b.product_id LEFT JOIN users u ON u.id = b.assigned_to
-				""" + where + " ORDER BY b.trip_date, b.starts_next_day, b.start_time, b.created_at, b.id", (rs) -> {
+				""" + where + " ORDER BY " + ma.atlaswings.backoffice.booking.BookingService.byTrip("ASC"), (rs) -> {
 			if (subtree != null && !subtree.contains(rs.getObject("category_id", UUID.class))) {
 				return;
 			}

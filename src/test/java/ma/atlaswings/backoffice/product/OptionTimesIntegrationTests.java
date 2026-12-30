@@ -356,4 +356,55 @@ class OptionTimesIntegrationTests extends IntegrationTestBase {
 				.format(java.time.format.DateTimeFormatter.ofPattern("EEE d MMM, HH:mm", java.util.Locale.UK)));
 	}
 
+	@Test
+	void insideADayNoTimeComesFirstThenTimeSlotsThenTimesThenNextDay() throws Exception {
+		Client owner = loggedIn("owner@example.com");
+		this.jdbc.update("""
+				UPDATE form_settings SET settings = jsonb_set(settings, '{dates}', coalesce(settings -> 'dates', '{}'::jsonb)
+				  || '{"firstSlot": "00:00", "lastSlot": "23:45"}', true) WHERE id = 1""");
+		HttpResponse<String> made = owner.post("/api/products", product(
+				option("Fixed", "{\"weekdays\":" + DAYS + ",\"mode\":\"fixed\",\"times\":[\"09:00\"]}"),
+				option("Night", repeating("[{\"from\":\"18:00\",\"to\":\"03:00\"}]")),
+				option("Slot", open("[{\"from\":\"18:00\",\"to\":\"03:00\"}]")),
+				option("Any time", "{\"weekdays\":" + DAYS + ",\"mode\":\"none\"}")));
+		assertThat(made.statusCode()).as(made.body()).isEqualTo(201);
+		JsonNode p = JSON.readTree(made.body());
+		String productId = p.get("id").asString();
+		java.util.Map<String, String> ids = new java.util.LinkedHashMap<>();
+		// Made in a mixed order: 09:00, 01:00 (next day), no time, time slot, 09:00.
+		for (String[] b : new String[][] { { "Fixed", "\"09:00\"" }, { "Night", "\"01:00\"" }, { "Any time", "null" },
+				{ "Slot", "null" }, { "Fixed", "\"09:00\"" } }) {
+			String optionId = null;
+			for (JsonNode o : p.get("options")) {
+				if (o.get("name").asString().equals(b[0])) {
+					optionId = o.get("id").asString();
+				}
+			}
+			HttpResponse<String> sent = owner.post("/api/bookings", """
+					{"productId":"%s","optionId":"%s","tripDate":"%s","startTime":%s,"people":{"traveler":1},
+					 "customer":{"fullName":"Paul Martin","phone":"+33 6 98 76 54 32"}}""".formatted(productId, optionId,
+					this.day, b[1]));
+			assertThat(sent.statusCode()).as(sent.body()).isEqualTo(201);
+			ids.put(JSON.readTree(sent.body()).get("id").asString(), b[0] + " " + b[1]);
+		}
+		List<String> asc = new java.util.ArrayList<>();
+		JSON.readTree(owner.get("/api/bookings?sort=tripDate").body()).get("items")
+			.forEach((b) -> asc.add(ids.get(b.get("id").asString())));
+		assertThat(asc).containsExactly("Any time null", "Slot null", "Fixed \"09:00\"", "Fixed \"09:00\"",
+				"Night \"01:00\"");
+		List<String> desc = new java.util.ArrayList<>();
+		JSON.readTree(owner.get("/api/bookings?sort=-tripDate").body()).get("items")
+			.forEach((b) -> desc.add(ids.get(b.get("id").asString())));
+		List<String> reversed = new java.util.ArrayList<>(asc);
+		java.util.Collections.reverse(reversed);
+		assertThat(desc.subList(1, 3)).containsExactly("Fixed \"09:00\"", "Fixed \"09:00\"");
+		assertThat(desc.get(0)).isEqualTo(reversed.get(0));
+		assertThat(desc.subList(3, 5)).isEqualTo(reversed.subList(3, 5));
+		// The calendar day uses the same order.
+		List<String> day = new java.util.ArrayList<>();
+		JSON.readTree(owner.get("/api/calendar?from=" + this.day + "&to=" + this.day).body()).get("days").get(0)
+			.get("bookings").forEach((b) -> day.add(ids.get(b.get("id").asString())));
+		assertThat(day).isEqualTo(asc);
+	}
+
 }
