@@ -43,6 +43,15 @@ class PublicCorsTests {
 		CorsConfiguration quote = source
 			.getCorsConfiguration(new MockHttpServletRequest("POST", "/api/public/transfer/quote"));
 		assertThat(quote.checkOrigin("https://daytrip.ma")).isNull();
+		// "My booking" (owner, 2026-12-30): the brand sites may POST it, nothing else; Retry-After readable.
+		CorsConfiguration mine = source.getCorsConfiguration(new MockHttpServletRequest("POST", "/api/public/my-booking"));
+		assertThat(mine.checkOrigin("https://daytrip.ma")).isEqualTo("https://daytrip.ma");
+		assertThat(mine.checkOrigin("https://www.daytrip.ma")).isEqualTo("https://www.daytrip.ma");
+		assertThat(mine.checkOrigin("https://evil.example")).isNull();
+		assertThat(mine.checkHttpMethod(org.springframework.http.HttpMethod.POST)).isNotNull();
+		assertThat(mine.checkHttpMethod(org.springframework.http.HttpMethod.GET)).isNull();
+		assertThat(mine.getExposedHeaders()).contains("Retry-After");
+		assertThat(mine.getAllowCredentials()).isFalse();
 	}
 
 }

@@ -58,8 +58,32 @@ public class PublicFormController {
 
 	private final AttemptLimiter leads;
 
-	public PublicFormController(PublicFormService service, Clock clock) {
+	/** "My booking" (owner, 2026-12-30): tries per IP per 10 minutes and per day, per code and per email per hour. */
+	static final int MY_BOOKING_IP = 10;
+
+	static final int MY_BOOKING_IP_DAY = 30;
+
+	static final int MY_BOOKING_CODE = 5;
+
+	static final int MY_BOOKING_EMAIL = 10;
+
+	private final MyBookingService myBookings;
+
+	private final AttemptLimiter myIp;
+
+	private final AttemptLimiter myIpDay;
+
+	private final AttemptLimiter myCode;
+
+	private final AttemptLimiter myEmail;
+
+	public PublicFormController(PublicFormService service, Clock clock, MyBookingService myBookings) {
 		this.service = service;
+		this.myBookings = myBookings;
+		this.myIp = new AttemptLimiter(MY_BOOKING_IP, Duration.ofMinutes(10), clock);
+		this.myIpDay = new AttemptLimiter(MY_BOOKING_IP_DAY, Duration.ofDays(1), clock);
+		this.myCode = new AttemptLimiter(MY_BOOKING_CODE, Duration.ofHours(1), clock);
+		this.myEmail = new AttemptLimiter(MY_BOOKING_EMAIL, Duration.ofHours(1), clock);
 		this.reads = new AttemptLimiter(READS, Duration.ofMinutes(10), clock);
 		this.sends = new AttemptLimiter(SENDS, Duration.ofHours(1), clock);
 		this.holds = new AttemptLimiter(HOLDS, Duration.ofMinutes(10), clock);
@@ -202,8 +226,56 @@ public class PublicFormController {
 		return response.body(ex.body());
 	}
 
+	@Operation(summary = "My booking: a client opens their booking with its code and email",
+			description = "Body {reference, email, brand}. 200 the booking (a round trip: both legs, the money of the "
+					+ "whole trip once). Every miss is the same 404 booking_not_found. 429 too_many_tries (per IP, per "
+					+ "code and per email). design/my-booking/API.md")
+	@PostMapping("/my-booking")
+	public ResponseEntity<Object> myBooking(@RequestBody(required = false) MyBookingService.Lookup body,
+			HttpServletRequest request) {
+		String ip = ClientIp.of(request).client();
+		String code = MyBookingService.reference((body != null) ? body.reference() : null);
+		// The email is never logged or kept: the counter has only its hash.
+		String email = hash(MyBookingService.email((body != null) ? body.email() : null));
+		for (Object[] limit : new Object[][] { { this.myIp, ip }, { this.myIpDay, ip }, { this.myCode, code },
+				{ this.myEmail, email } }) {
+			AttemptLimiter limiter = (AttemptLimiter) limit[0];
+			String key = (String) limit[1];
+			if (!limiter.tryAcquire(key)) {
+				throw new PublicFormException(HttpStatus.TOO_MANY_REQUESTS, "too_many_tries",
+						"Too many tries. Please try again later.").with("retryAfterSeconds", limiter.secondsLeft(key));
+			}
+		}
+		MyBookingService.Answer answer = this.myBookings.find(body);
+		ResponseEntity.BodyBuilder response = ResponseEntity.status((answer != null) ? HttpStatus.OK : HttpStatus.NOT_FOUND)
+			.cacheControl(CacheControl.noStore());
+		if (answer != null) {
+			return response.body(answer);
+		}
+		// One answer for every miss, always the same bytes.
+		java.util.Map<String, Object> miss = new java.util.LinkedHashMap<>();
+		miss.put("error", "booking_not_found");
+		miss.put("message", "No booking matches this code and email");
+		return response.body(miss);
+	}
+
+	private static String hash(String text) {
+		try {
+			byte[] digest = java.security.MessageDigest.getInstance("SHA-256")
+				.digest(text.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+			return java.util.HexFormat.of().formatHex(digest);
+		}
+		catch (java.security.NoSuchAlgorithmException ex) {
+			throw new IllegalStateException(ex);
+		}
+	}
+
 	/** Forgets the counts (tests). */
 	public void clearLimits() {
+		this.myIp.clear();
+		this.myIpDay.clear();
+		this.myCode.clear();
+		this.myEmail.clear();
 		this.reads.clear();
 		this.sends.clear();
 		this.holds.clear();

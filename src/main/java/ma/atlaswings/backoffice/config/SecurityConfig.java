@@ -101,7 +101,7 @@ public class SecurityConfig {
 						"/api/public/visits",
 						"/api/public/transfer/holds/*/release", "/api/public/payments/cancel",
 						"/api/public/payments/stripe/webhook", "/api/public/holds", "/api/public/holds/*/release",
-						"/api/public/promo/check", "/api/public/leads")
+						"/api/public/promo/check", "/api/public/leads", "/api/public/my-booking")
 				.permitAll()
 				// Batch 21: the form's unfinished booking (step 3 updates).
 				.requestMatchers(HttpMethod.PUT, "/api/public/leads/*")
@@ -214,6 +214,15 @@ public class SecurityConfig {
 		visits.setAllowCredentials(false);
 		visits.setMaxAge(Duration.ofHours(1));
 		source.registerCorsConfiguration("/api/public/visits", visits);
+		// "My booking" on the brand websites (owner, 2026-12-30, design/my-booking/API.md): the same sites, POST only.
+		CorsConfiguration myBooking = new CorsConfiguration();
+		myBooking.setAllowedOriginPatterns(sites);
+		myBooking.setAllowedMethods(List.of("POST"));
+		myBooking.setAllowedHeaders(List.of("Content-Type", "Accept"));
+		myBooking.setExposedHeaders(List.of("Retry-After"));
+		myBooking.setAllowCredentials(false);
+		myBooking.setMaxAge(Duration.ofHours(1));
+		source.registerCorsConfiguration("/api/public/my-booking", myBooking);
 		source.registerCorsConfiguration("/api/public/catalog", catalog);
 		source.registerCorsConfiguration("/api/public/catalog/**", catalog);
 		source.registerCorsConfiguration("/api/public/**", config);
