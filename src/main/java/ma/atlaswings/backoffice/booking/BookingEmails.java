@@ -189,8 +189,63 @@ public class BookingEmails {
 
 	// ---------------------------------------------------------------- the receipt
 
-	/** The receipt of a booking (also used to render the email previews). */
-	public ReceiptEmail.Receipt receipt(BookingResponse.Booking b, boolean forStaff) {
+	/**
+	 * The receipt of a booking (also used to render the email previews). A transfer round trip (owner, 2026-12-30):
+	 * ONE email with both legs, the outbound first, each with its own state; the money is the whole trip's (the promo
+	 * once; a cancelled leg costs and owes nothing).
+	 */
+	public ReceiptEmail.Receipt receipt(BookingResponse.Booking given, boolean forStaff) {
+		BookingResponse.Booking other = linkedLeg(given);
+		BookingResponse.Booking b = (other != null && "return".equals(leg(given))) ? other : given;
+		BookingResponse.Booking back = (other == null) ? null : (b == given) ? other : given;
+		ReceiptEmail.Receipt one = receipt(b, forStaff, back);
+		return one;
+	}
+
+	/** The other leg of a transfer round trip, or null. */
+	private BookingResponse.Booking linkedLeg(BookingResponse.Booking b) {
+		JsonNode t = b.transfer();
+		String id = (t != null && !t.isNull()) ? t.path("linkedBookingId").asString(null) : null;
+		if (id == null || id.isBlank()) {
+			return null;
+		}
+		try {
+			return this.bookings.getObject().forEmail(UUID.fromString(id));
+		}
+		catch (RuntimeException ex) {
+			return null;
+		}
+	}
+
+	private static String leg(BookingResponse.Booking b) {
+		return (b.transfer() != null && !b.transfer().isNull()) ? b.transfer().path("leg").asString(null) : null;
+	}
+
+	/** A leg's state for the client, in a round trip. */
+	static String statusText(BookingResponse.Booking b) {
+		return switch (b.status()) {
+			case "CONFIRMED", "ASSIGNED", "DONE" -> "Confirmed";
+			case "AWAITING_PAYMENT" -> "Waiting for payment";
+			case "CANCELLED" -> "Cancelled";
+			default -> "Waiting for confirmation";
+		};
+	}
+
+	private static boolean confirmed(BookingResponse.Booking b) {
+		return "CONFIRMED".equals(b.status()) || "ASSIGNED".equals(b.status());
+	}
+
+	private static String routeText(BookingResponse.Booking b) {
+		JsonNode t = b.transfer();
+		if (t == null || t.isNull()) {
+			return null;
+		}
+		String from = t.path("from").path("label").asString(null);
+		String to = t.path("to").path("label").asString(null);
+		return (from != null && to != null) ? from + " → " + to : null;
+	}
+
+	private ReceiptEmail.Receipt receipt(BookingResponse.Booking b, boolean forStaff, BookingResponse.Booking back) {
 		Map<String, Object> brand = (b.brand() != null) ? brand(b.brand().id()) : null;
 		String brandName = (brand != null) ? (String) brand.get("name") : "Atlas Wings";
 		String site = formSite(b.product().id());
@@ -209,16 +264,69 @@ public class BookingEmails {
 				: new ReceiptEmail.Staff(b.customer().fullName(), b.customer().phone(), b.customer().email(),
 						"FORM".equals(b.source()) ? "Booked on the website form" : null,
 						(this.backOfficeUrl != null) ? this.backOfficeUrl + "/bookings?booking=" + b.id() : null);
+		// Never "confirmed" while a leg of the trip still waits (owner, 2026-12-30).
+		boolean allConfirmed = (confirmed(b) || "CANCELLED".equals(b.status()))
+				&& (back == null || confirmed(back) || "CANCELLED".equals(back.status()))
+				&& !("CANCELLED".equals(b.status()) && (back == null || "CANCELLED".equals(back.status())));
 		String heading = forStaff ? "New booking " + b.reference()
-				: ("CONFIRMED".equals(b.status()) || "ASSIGNED".equals(b.status())) ? "Your booking is confirmed"
-						: "Your booking";
+				: allConfirmed ? "Your booking is confirmed" : "Your booking";
 		String intro = forStaff ? (paid(price) ? "Paid online on the booking form." : "A booking request from the form.")
 				: "Thank you, " + firstName(b.customer().fullName()) + ". Here is your booking.";
+		BigDecimal total = price.total();
+		BigDecimal paidNow = price.amountPaid();
+		BigDecimal leftNow = price.leftToPay();
+		ReceiptEmail.Leg returnLeg = null;
+		String status = null;
+		if (back != null) {
+			// The whole trip: both legs' lines (named per leg), the promo once, the sums; a cancelled leg counts only
+			// what was paid on it.
+			boolean outOff = "CANCELLED".equals(b.status());
+			boolean backOff = "CANCELLED".equals(back.status());
+			List<ReceiptEmail.Line> all = new ArrayList<>();
+			BigDecimal promo = BigDecimal.ZERO;
+			String promoLabel = null;
+			for (Object[] part : new Object[][] { { b, outOff, "Outbound" }, { back, backOff, "Return" } }) {
+				BookingResponse.Booking leg = (BookingResponse.Booking) part[0];
+				if ((Boolean) part[1]) {
+					continue;
+				}
+				for (ReceiptEmail.Line line : lines(leg)) {
+					if (leg.price().promo() != null && line.label().equals(leg.price().promo().label())) {
+						promo = promo.add(leg.price().promo().discount());
+						promoLabel = line.label();
+						continue;
+					}
+					all.add(new ReceiptEmail.Line(part[2] + " · " + line.label(), line.detail(), line.amount()));
+				}
+			}
+			if (promoLabel != null) {
+				all.add(new ReceiptEmail.Line(promoLabel, null, promo.negate()));
+			}
+			lines = all;
+			oldTotal = null;
+			total = (outOff ? BigDecimal.ZERO : nz(b.total())).add(backOff ? BigDecimal.ZERO : nz(back.total()));
+			// Paid = on the legs still on, so total, paid and left add up (money paid on a cancelled leg is the staff's
+			// refund matter, not part of this trip any more).
+			paidNow = (outOff ? BigDecimal.ZERO : nz(price.amountPaid()))
+				.add(backOff ? BigDecimal.ZERO : nz(back.price().amountPaid()));
+			leftNow = (outOff ? BigDecimal.ZERO : nz(price.leftToPay()))
+				.add(backOff ? BigDecimal.ZERO : nz(back.price().leftToPay()));
+			status = statusText(b);
+			String backFlight = (back.flight() != null && !back.flight().isBlank()) ? "Return flight: "
+					+ back.flight().strip() : null;
+			returnLeg = new ReceiptEmail.Leg(back.tripDate(), timeText(back, product(back.product().id())),
+					routeText(back), backFlight, statusText(back), back.reference());
+		}
 		return new ReceiptEmail.Receipt(heading, intro, brandName, (brand != null) ? (String) brand.get("website_url") : null,
 				logo, b.product().name(), image, b.reference(), b.tripDate(), b.optionName(), timeText(b, product),
-				peopleText(b), pickupText(b, forStaff), dropoffText(b), freeUntil(b, product), lines, price.total(), oldTotal,
-				price.amountPaid(), price.leftToPay(), (helpDigits != null && !helpDigits.isEmpty()) ? helpDigits : null,
-				staff, (b.guide() != null) ? BookingService.guideLine(b.guide()) : null, flightText(b));
+				peopleText(b), pickupText(b, forStaff), dropoffText(b), freeUntil(b, product), lines, total, oldTotal,
+				paidNow, leftNow, (helpDigits != null && !helpDigits.isEmpty()) ? helpDigits : null,
+				staff, (b.guide() != null) ? BookingService.guideLine(b.guide()) : null, flightText(b), status,
+				returnLeg);
+	}
+
+	private static BigDecimal nz(BigDecimal value) {
+		return (value != null) ? value : BigDecimal.ZERO;
 	}
 
 	/**

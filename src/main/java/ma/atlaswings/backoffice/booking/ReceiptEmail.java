@@ -40,6 +40,14 @@ public final class ReceiptEmail {
 	}
 
 	/** One price line: "Travelers × 4" with "€90 each", and its amount ("Free" when 0). */
+	/**
+	 * A round trip's return leg (owner, 2026-12-30): its own date, time, route, flight ("Return flight: …"), state and
+	 * reference.
+	 */
+	public record Leg(LocalDate tripDate, String timeText, String routeText, String flightText, String statusText,
+			String reference) {
+	}
+
 	public record Line(String label, String detail, BigDecimal amount) {
 	}
 
@@ -60,12 +68,26 @@ public final class ReceiptEmail {
 	/**
 	 * @param guideText the local guide line, e.g. "Local guide: English, French" (null = no guide)
 	 * @param flightText owner, 2026-12-30: a transfer leg's flight, "Flight: AT 805" (null = none, no row)
+	 * @param statusText owner, 2026-12-30: a round trip only, this (outbound) leg's state, e.g. "Confirmed"; else null
+	 * @param returnLeg owner, 2026-12-30: a transfer round trip's other leg (null = one leg); the money is then the
+	 * whole trip's
 	 */
 	public record Receipt(String heading, String intro, String brandName, String brandWebsite, String logoUrl,
 			String productName, String imageUrl, String reference, LocalDate tripDate, String optionName,
 			String timeText, String peopleText, String pickupText, String dropoffText, String freeUntil,
 			List<Line> lines, BigDecimal total, BigDecimal oldTotal, BigDecimal paid, BigDecimal left,
-			String helpWhatsapp, Staff staff, String guideText, String flightText) {
+			String helpWhatsapp, Staff staff, String guideText, String flightText, String statusText, Leg returnLeg) {
+
+		/** One leg (before 2026-12-30's round trips). */
+		public Receipt(String heading, String intro, String brandName, String brandWebsite, String logoUrl,
+				String productName, String imageUrl, String reference, LocalDate tripDate, String optionName,
+				String timeText, String peopleText, String pickupText, String dropoffText, String freeUntil,
+				List<Line> lines, BigDecimal total, BigDecimal oldTotal, BigDecimal paid, BigDecimal left,
+				String helpWhatsapp, Staff staff, String guideText, String flightText) {
+			this(heading, intro, brandName, brandWebsite, logoUrl, productName, imageUrl, reference, tripDate,
+					optionName, timeText, peopleText, pickupText, dropoffText, freeUntil, lines, total, oldTotal, paid,
+					left, helpWhatsapp, staff, guideText, flightText, null, null);
+		}
 
 		/** Without a flight row. */
 		public Receipt(String heading, String intro, String brandName, String brandWebsite, String logoUrl,
@@ -273,7 +295,42 @@ public final class ReceiptEmail {
 		item(h, "&#9906;", r.pickupText(), false);
 		item(h, "&#10148;", r.dropoffText(), false);
 		item(h, "&#9733;", r.guideText(), false);
+		item(h, "&#10003;", r.statusText(), false);
 		h.append("</td></tr></table>");
+		if (r.returnLeg() != null) {
+			Leg leg = r.returnLeg();
+			h.append("<div style=\"height:14px;line-height:14px;font-size:1px;\">&nbsp;</div>");
+			h.append("<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\"><tr>");
+			dateTile(h, leg.tripDate());
+			h.append("<td valign=\"top\" style=\"padding-left:14px;font-family:").append(FONT).append(";font-size:13.5px;")
+				.append("line-height:1.45;color:").append(INK).append(";\">");
+			item(h, "&#9673;", "Return", true);
+			item(h, "&#9719;", leg.timeText(), false);
+			item(h, "&#9992;", leg.flightText(), false);
+			item(h, "&#10148;", leg.routeText(), false);
+			item(h, "&#10003;", leg.statusText(), false);
+			item(h, "&#35;", (leg.reference() != null) ? "Reference " + leg.reference() : null, false);
+			h.append("</td></tr></table>");
+		}
+	}
+
+	/** The small date tile: WEEKDAY / day / MONTH. */
+	private static void dateTile(StringBuilder h, LocalDate date) {
+		h.append("<td width=\"58\" valign=\"top\" style=\"width:58px;\">")
+			.append("<table role=\"presentation\" width=\"54\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\" ")
+			.append("bgcolor=\"#ffffff\" style=\"width:54px;border:1px solid ").append(LINE)
+			.append(";border-radius:11px;background:#ffffff;\"><tr><td align=\"center\" style=\"padding:6px 0 4px;font-family:")
+			.append(FONT).append(";\">");
+		if (date != null) {
+			h.append("<div style=\"font-size:10px;font-weight:700;letter-spacing:.05em;color:").append(TEAL).append(";\">")
+				.append(date.format(DateTimeFormatter.ofPattern("EEE", Locale.UK)).toUpperCase(Locale.ROOT))
+				.append("</div><div style=\"font-size:22px;line-height:1.1;font-weight:800;color:").append(INK)
+				.append(";\">").append(date.getDayOfMonth()).append("</div>")
+				.append("<div style=\"font-size:10px;font-weight:700;letter-spacing:.05em;color:").append(MUTED).append(";\">")
+				.append(date.format(DateTimeFormatter.ofPattern("MMM", Locale.UK)).toUpperCase(Locale.ROOT))
+				.append("</div>");
+		}
+		h.append("</td></tr></table></td>");
 	}
 
 	private static void item(StringBuilder h, String icon, String text, boolean bold) {
@@ -404,9 +461,22 @@ public final class ReceiptEmail {
 			t.append(r.tripDate().format(DateTimeFormatter.ofPattern("EEEE d MMMM yyyy", Locale.UK))).append("\n");
 		}
 		for (String s : new String[] { r.optionName(), r.timeText(), r.flightText(), r.peopleText(), r.pickupText(),
-				r.dropoffText(), r.guideText() }) {
+				r.dropoffText(), r.guideText(), r.statusText() }) {
 			if (s != null && !s.isBlank()) {
 				t.append(s).append("\n");
+			}
+		}
+		if (r.returnLeg() != null) {
+			Leg leg = r.returnLeg();
+			t.append("\nReturn\n");
+			if (leg.tripDate() != null) {
+				t.append(leg.tripDate().format(DateTimeFormatter.ofPattern("EEEE d MMMM yyyy", Locale.UK))).append("\n");
+			}
+			for (String s : new String[] { leg.timeText(), leg.flightText(), leg.routeText(), leg.statusText(),
+					(leg.reference() != null) ? "Reference " + leg.reference() : null }) {
+				if (s != null && !s.isBlank()) {
+					t.append(s).append("\n");
+				}
 			}
 		}
 		if (r.freeUntil() != null) {

@@ -39,6 +39,12 @@ class TransferHoldPayIntegrationTests extends IntegrationTestBase {
 	private TransferRouter router;
 
 	@Autowired
+	private ma.atlaswings.backoffice.booking.BookingEmails emails;
+
+	@Autowired
+	private ma.atlaswings.backoffice.booking.BookingService bookingService;
+
+	@Autowired
 	private ma.atlaswings.backoffice.FakeRouteClient roads;
 
 	private String sedan;
@@ -141,6 +147,74 @@ class TransferHoldPayIntegrationTests extends IntegrationTestBase {
 	private static JsonNode created(HttpResponse<String> response) {
 		assertThat(response.statusCode()).as(response.body()).isEqualTo(201);
 		return JSON.readTree(response.body());
+	}
+
+	@Test
+	void aPaidRoundTripSendsOneEmailWithBothLegsAndTheWholeTrip() throws Exception {
+		// Owner, 2026-12-30: ONE client email with both legs, the money of the whole trip (the promo once).
+		this.jdbc.update("""
+				INSERT INTO promo_codes (id, code, type, value, applies_to, transfers, active, created_at, updated_at)
+				VALUES (gen_random_uuid(), 'TRIP10', 'percent', 10, 'none', true, true, now(), now())""");
+		Client visitor = client().header("X-Forwarded-For", "10.0.8.1");
+		String trip = trip("roundTrip", 2, "");
+		JsonNode hold = created(visitor.post(holds(), trip));
+		JsonNode sent = created(visitor.post(requests(), request(trip, "\"holdToken\":\"" + hold.get("token").asString()
+				+ "\",\"payment\":\"deposit\",\"promoCode\":\"TRIP10\",\"flight\":\"at 805\",\"returnFlight\":\"zz 9\",")));
+		java.math.BigDecimal deposit = sent.get("payment").get("amount").decimalValue();
+		String outbound = sent.get("reference").asString();
+		String back = sent.get("returnReference").asString();
+		java.math.BigDecimal total = this.jdbc.queryForObject("SELECT sum(total) FROM bookings", java.math.BigDecimal.class);
+		assertThat(webhook(this.paymentGateway.intents.get(0).id(), deposit.movePointRight(2).longValueExact())
+			.statusCode()).isEqualTo(200);
+		assertThat(this.emails.awaitSent(java.time.Duration.ofSeconds(10))).isTrue();
+		var toClient = this.mails.to("emma@example.com");
+		assertThat(toClient).hasSize(1);
+		String text = toClient.get(0).text();
+		String html = toClient.get(0).html();
+		assertThat(text).contains("Your booking is confirmed", "Flight: AT 805", "Return\n", "Return flight: ZZ 9",
+				"Reference " + back, outbound, "Confirmed", "Outbound · ", "Return · ");
+		assertThat(html).contains("Return flight: ZZ 9", "Reference " + back);
+		// The whole trip once: the total, what was paid now, the rest; the promo is ONE line.
+		assertThat(text).contains("Total: " + money(total), money(deposit), money(total.subtract(deposit)));
+		assertThat(text.split("TRIP10", -1).length - 1).isEqualTo(1);
+		// The staff email shows the return too.
+		assertThat(this.mails.to("owner@example.com").get(0).text()).contains("Return flight: ZZ 9", back);
+
+		// A leg still waiting: never "confirmed" for it, nor in the heading.
+		String outId = this.jdbc.queryForObject("SELECT id::text FROM bookings WHERE reference = ?", String.class, outbound);
+		this.jdbc.update("UPDATE bookings SET status = 'NEW' WHERE reference = ?", back);
+		String waiting = ma.atlaswings.backoffice.booking.ReceiptEmail.text(this.emails
+			.receipt(this.bookingService.forEmail(UUID.fromString(outId)), false));
+		assertThat(waiting).startsWith("Your booking\n").contains("Waiting for confirmation");
+		// A cancelled leg: shown as cancelled, its money out of the total and of what is left.
+		this.jdbc.update("UPDATE bookings SET status = 'CANCELLED' WHERE reference = ?", back);
+		java.math.BigDecimal outTotal = this.jdbc.queryForObject("SELECT total FROM bookings WHERE reference = ?",
+				java.math.BigDecimal.class, outbound);
+		String cancelled = ma.atlaswings.backoffice.booking.ReceiptEmail.text(this.emails
+			.receipt(this.bookingService.forEmail(UUID.fromString(outId)), false));
+		assertThat(cancelled).contains("Cancelled", "Total: " + money(outTotal)).doesNotContain("Return · ");
+		// Total = paid + left: only the legs still on.
+		java.math.BigDecimal outPaid = this.jdbc.queryForObject("SELECT amount_paid FROM bookings WHERE reference = ?",
+				java.math.BigDecimal.class, outbound);
+		assertThat(cancelled).contains("Paid online: " + money(outPaid),
+				"(to your driver or guide): " + money(outTotal.subtract(outPaid)));
+		// The same email from the return leg: the outbound first.
+		String backId = this.jdbc.queryForObject("SELECT id::text FROM bookings WHERE reference = ?", String.class, back);
+		assertThat(ma.atlaswings.backoffice.booking.ReceiptEmail.text(this.emails
+			.receipt(this.bookingService.forEmail(UUID.fromString(backId)), false))).contains("Reference " + back);
+		// A one-way trip: no return block.
+		JsonNode one = created(client().header("X-Forwarded-For", "10.0.8.2").post(requests(),
+				request(trip("oneWay", 2, ""), "").replace("emma@example.com", "paul@example.com")));
+		String oneId = this.jdbc.queryForObject("SELECT id::text FROM bookings WHERE reference = ?", String.class,
+				one.get("reference").asString());
+		assertThat(ma.atlaswings.backoffice.booking.ReceiptEmail.text(this.emails
+			.receipt(this.bookingService.forEmail(UUID.fromString(oneId)), false))).doesNotContain("Return", "Outbound");
+	}
+
+	/** €90 / €90.50, as the emails write it. */
+	private static String money(java.math.BigDecimal value) {
+		java.math.BigDecimal v = value.setScale(2, java.math.RoundingMode.HALF_UP);
+		return "€" + ((v.stripTrailingZeros().scale() <= 0) ? v.setScale(0).toPlainString() : v.toPlainString());
 	}
 
 	@Test

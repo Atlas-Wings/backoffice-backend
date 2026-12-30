@@ -273,12 +273,12 @@ class TransferFormIntegrationTests extends IntegrationTestBase {
 		var go = this.bookingEmails.receipt(this.bookingService.forEmail(java.util.UUID.fromString(outbound)), false);
 		assertThat(ma.atlaswings.backoffice.booking.ReceiptEmail.text(go)).contains("Flight: AT 805");
 		assertThat(ma.atlaswings.backoffice.booking.ReceiptEmail.html(go)).contains("Flight: AT 805");
-		// The return leg: its own flight, escaped in the HTML.
+		// The return leg (one email shows both legs since 2026-12-30): its own flight, escaped in the HTML.
 		var ret = this.bookingEmails.receipt(this.bookingService.forEmail(java.util.UUID.fromString(back)), false);
-		assertThat(ma.atlaswings.backoffice.booking.ReceiptEmail.text(ret)).contains("Flight: <B>ZZ 9</B>")
-			.doesNotContain("AT 805");
-		assertThat(ma.atlaswings.backoffice.booking.ReceiptEmail.html(ret)).contains("Flight: &lt;B&gt;ZZ 9&lt;/B&gt;")
-			.doesNotContain("<B>ZZ");
+		assertThat(ma.atlaswings.backoffice.booking.ReceiptEmail.text(ret)).contains("Flight: AT 805",
+				"Return flight: <B>ZZ 9</B>");
+		assertThat(ma.atlaswings.backoffice.booking.ReceiptEmail.html(ret))
+			.contains("Return flight: &lt;B&gt;ZZ 9&lt;/B&gt;").doesNotContain("<B>ZZ");
 		// The owner's own templates get it as {{booking.flight}}.
 		assertThat(this.bookingEmails.templateData(java.util.UUID.fromString(outbound), false).values()
 			.get("booking.flight")).isEqualTo("AT 805");
