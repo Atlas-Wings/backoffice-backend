@@ -195,6 +195,17 @@ public class FormSettingsService {
 			throw invalid(List.of("body: must be a JSON object"));
 		}
 		List<String> reasons = new ArrayList<>();
+		// Owner, 2026-12-30 (car-panel-colour/contract.md): {"appearance": {...}} alone (the Vehicle classes page saves
+		// only carPanel) changes the look and nothing else.
+		boolean onlyLook = body.has("appearance") && body.size() == 1;
+		if (onlyLook) {
+			FormSettings.Appearance look = appearance(body.get("appearance"), before.appearance(), reasons);
+			if (!reasons.isEmpty()) {
+				throw invalid(reasons);
+			}
+			return new FormSettings(CURRENT_VERSION, before.dates(), before.tickets(), before.contact(), before.help(),
+					before.payment(), look);
+		}
 		keys(body, "", Set.of("version", "dates", "tickets", "contact", "help", "payment", "appearance"), reasons);
 		// Batch 16c: the forms' look; left out = kept.
 		FormSettings.Appearance appearance = appearance(body.get("appearance"), before.appearance(), reasons);
@@ -294,7 +305,8 @@ public class FormSettingsService {
 			reasons.add("appearance: required object");
 			return before;
 		}
-		keys(node, "appearance.", Set.of("accent", "size", "font", "header", "corners", "background"), reasons);
+		keys(node, "appearance.", Set.of("accent", "size", "font", "header", "corners", "background", "carPanel"),
+				reasons);
 		String accent = before.accent();
 		if (node.has("accent")) {
 			JsonNode value = node.get("accent");
@@ -350,7 +362,25 @@ public class FormSettingsService {
 		String background = (node.has("background") && node.get("background").isNull()) ? null
 				: choice(node, "background", FormSettings.Appearance.BACKGROUNDS, before.background(),
 						"appearance.background: white, warm or grey", reasons);
-		return new FormSettings.Appearance(accent, size, font, header, corners, background);
+		// Owner, 2026-12-30 (car-panel-colour/contract.md): the panel behind the car images; null = the accent. No
+		// contrast rule (no text on it). Left out = kept.
+		String carPanel = before.carPanel();
+		if (node.has("carPanel")) {
+			JsonNode value = node.get("carPanel");
+			if (value.isNull()) {
+				carPanel = null;
+			}
+			else {
+				String text = value.isString() ? value.stringValue().strip() : "";
+				if (!text.matches("#[0-9a-fA-F]{6}")) {
+					reasons.add("appearance.carPanel: a colour like #008768");
+				}
+				else {
+					carPanel = text.toLowerCase(java.util.Locale.ROOT);
+				}
+			}
+		}
+		return new FormSettings.Appearance(accent, size, font, header, corners, background, carPanel);
 	}
 
 	/** One of a fixed list; left out = kept. */
@@ -405,12 +435,15 @@ public class FormSettingsService {
 		String header = node.path("header").asString(d.header());
 		String corners = node.path("corners").asString(d.corners());
 		String background = node.path("background").isString() ? node.path("background").asString() : null;
+		String carPanel = node.path("carPanel").isString() ? node.path("carPanel").asString() : null;
 		return new FormSettings.Appearance(accent.matches("#[0-9a-fA-F]{6}") ? accent : d.accent(),
 				FormSettings.Appearance.validSize(size) ? size : d.size(),
 				FormSettings.Appearance.FONTS.contains(font) ? font : d.font(),
 				FormSettings.Appearance.HEADERS.contains(header) ? header : d.header(),
 				FormSettings.Appearance.CORNERS.contains(corners) ? corners : d.corners(),
-				(background != null && FormSettings.Appearance.BACKGROUNDS.contains(background)) ? background : null);
+				(background != null && FormSettings.Appearance.BACKGROUNDS.contains(background)) ? background : null,
+				(carPanel != null && carPanel.matches("#[0-9a-fA-F]{6}")) ? carPanel.toLowerCase(java.util.Locale.ROOT)
+						: null);
 	}
 
 	/** The stored payment section; missing (older saves) = off, no deposit, 30 minutes. */
@@ -545,9 +578,16 @@ public class FormSettingsService {
 		 * @param header logo_name (the logo and the brand name, default) or logo_only
 		 * @param corners sharp, soft or round (owner, 2026-12-23)
 		 * @param background white, warm or grey; null = each form's own look (booking white, transfer warm)
+		 * @param carPanel the panel behind every car image, "#rrggbb" (no contrast rule); null = the accent
+		 * (owner, 2026-12-30)
 		 */
 		public record Appearance(String accent, int size, String font, String header, String corners,
-				String background) {
+				String background, String carPanel) {
+
+			public Appearance(String accent, int size, String font, String header, String corners,
+					String background) {
+				this(accent, size, font, header, corners, background, null);
+			}
 
 			/** The header styles (owner, 2026-12-23). */
 			public static final List<String> HEADERS = List.of("logo_name", "logo_only");

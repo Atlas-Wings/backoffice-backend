@@ -377,7 +377,7 @@ class SpotHoldIntegrationTests extends IntegrationTestBase {
 		Client owner = loggedIn("owner@example.com");
 		// Defaults: what the forms use today.
 		assertThat(ok(owner.get("/api/config/form-settings")).get("appearance").toString())
-			.isEqualTo("{\"accent\":\"#008768\",\"size\":90,\"font\":\"jakarta\",\"header\":\"logo_name\",\"corners\":\"" + CORNERS + "\",\"background\":null}");
+			.isEqualTo("{\"accent\":\"#008768\",\"size\":90,\"font\":\"jakarta\",\"header\":\"logo_name\",\"corners\":\"" + CORNERS + "\",\"background\":null,\"carPanel\":null}");
 		String base = settings(15);
 		java.util.function.Function<String, String> with = (look) -> base.substring(0, base.length() - 1)
 				+ ",\"appearance\":" + look + "}";
@@ -404,7 +404,7 @@ class SpotHoldIntegrationTests extends IntegrationTestBase {
 		}
 		ok(owner.put("/api/config/form-settings", with.apply("{\"accent\":\"#1D4ED8\",\"size\":110,\"font\":\"inter\"}")));
 		assertThat(saved.get("appearance").toString())
-			.isEqualTo("{\"accent\":\"#1d4ed8\",\"size\":110,\"font\":\"inter\",\"header\":\"logo_name\",\"corners\":\"" + CORNERS + "\",\"background\":null}");
+			.isEqualTo("{\"accent\":\"#1d4ed8\",\"size\":110,\"font\":\"inter\",\"header\":\"logo_name\",\"corners\":\"" + CORNERS + "\",\"background\":null,\"carPanel\":null}");
 		assertThat(ok(client().get("/api/public/form?brand=" + BRAND + "&product=" + this.productId)).get("formSettings")
 			.get("appearance").get("accent").asString()).isEqualTo("#1d4ed8");
 		// Size: 50 to 150 in steps of 5; the transfer form reads the same settings.
@@ -438,13 +438,41 @@ class SpotHoldIntegrationTests extends IntegrationTestBase {
 		assertThat(ok(owner.put("/api/config/form-settings", with.apply("{\"size\":95}"))).get("appearance")
 			.get("background").asString()).isEqualTo("warm");
 		JsonNode reset = ok(owner.put("/api/config/form-settings", with.apply("{\"corners\":\"" + CORNERS
-				+ "\",\"background\":null}"))).get("appearance");
+				+ "\",\"background\":null,\"carPanel\":null}"))).get("appearance");
 		assertThat(reset.get("background").isNull()).isTrue();
 		// Left out on a save (or one field of it): kept.
 		ok(owner.put("/api/config/form-settings", base));
 		ok(owner.put("/api/config/form-settings", with.apply("{\"size\":100}")));
 		assertThat(ok(owner.get("/api/config/form-settings")).get("appearance").toString())
-			.isEqualTo("{\"accent\":\"#1d4ed8\",\"size\":100,\"font\":\"inter\",\"header\":\"logo_only\",\"corners\":\"" + CORNERS + "\",\"background\":null}");
+			.isEqualTo("{\"accent\":\"#1d4ed8\",\"size\":100,\"font\":\"inter\",\"header\":\"logo_only\",\"corners\":\"" + CORNERS + "\",\"background\":null,\"carPanel\":null}");
+
+		// The car panel colour (owner, 2026-12-30, car-panel-colour/contract.md): null = the accent; any #rrggbb, no
+		// contrast rule; saved alone from the Vehicle classes page, nothing else changes.
+		JsonNode before = ok(owner.get("/api/config/form-settings"));
+		assertThat(owner.put("/api/config/form-settings", "{\"appearance\":{\"carPanel\":\"grey\"}}").body())
+			.contains("appearance.carPanel: a colour like #008768");
+		JsonNode light = ok(owner.put("/api/config/form-settings", "{\"appearance\":{\"carPanel\":\"#F4F1EA\"}}"));
+		assertThat(light.get("appearance").get("carPanel").asString()).isEqualTo("#f4f1ea");
+		JsonNode after = ok(owner.get("/api/config/form-settings"));
+		for (String section : new String[] { "dates", "tickets", "contact", "help", "payment" }) {
+			assertThat(after.get(section)).as(section).isEqualTo(before.get(section));
+		}
+		assertThat(((tools.jackson.databind.node.ObjectNode) after.get("appearance").deepCopy()).put("carPanel", (String) null))
+			.isEqualTo(before.get("appearance"));
+		// Everywhere the look goes: the public form and the workspace's formAppearance.
+		assertThat(ok(client().get("/api/public/form?brand=" + BRAND + "&product=" + this.productId))
+			.get("formSettings").get("appearance").get("carPanel").asString()).isEqualTo("#f4f1ea");
+		assertThat(ok(client().get("/api/public/workspace")).get("formAppearance").get("carPanel").asString())
+			.isEqualTo("#f4f1ea");
+		// A full save without it keeps it; null goes back to the accent.
+		ok(owner.put("/api/config/form-settings", with.apply("{\"size\":105}")));
+		assertThat(ok(owner.get("/api/config/form-settings")).get("appearance").get("carPanel").asString())
+			.isEqualTo("#f4f1ea");
+		ok(owner.put("/api/config/form-settings", base));
+		assertThat(ok(owner.get("/api/config/form-settings")).get("appearance").get("carPanel").asString())
+			.isEqualTo("#f4f1ea");
+		assertThat(ok(owner.put("/api/config/form-settings", "{\"appearance\":{\"carPanel\":null}}"))
+			.get("appearance").get("carPanel").isNull()).isTrue();
 	}
 
 	// ---------------------------------------------------------------- helpers
