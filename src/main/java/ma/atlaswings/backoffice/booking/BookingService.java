@@ -1850,6 +1850,10 @@ public class BookingService {
 			return null;
 		}
 		tools.jackson.databind.node.ObjectNode transfer = (tools.jackson.databind.node.ObjectNode) node(found.get(0));
+		// Owner, 2026-12-30: passengers only; old bookings with children show the total.
+		if (!transfer.has("passengers")) {
+			transfer.put("passengers", transfer.path("adults").asInt(0) + transfer.path("children").asInt(0));
+		}
 		String linked = transfer.path("linkedBookingId").asString(null);
 		if (linked != null && !linked.isBlank()) {
 			List<String> reference = this.jdbc.queryForList("SELECT reference FROM bookings WHERE id = ?::uuid",
@@ -1941,8 +1945,8 @@ public class BookingService {
 		}
 		card.append('\n');
 		card.append(s.productName()).append(" – ").append(s.optionName()).append('\n');
-		card.append("People: ")
-			.append(String.join(", ", s.people().stream().map((p) -> p.count() + " " + p.label()).toList()))
+		card.append(s.transfer() ? "Passengers: " + s.peopleCount() : "People: "
+				+ String.join(", ", s.people().stream().map((p) -> p.count() + " " + p.label()).toList()))
 			.append('\n');
 		if (!s.extras().isEmpty()) {
 			card.append("Extras: ")
@@ -2024,6 +2028,10 @@ public class BookingService {
 	}
 
 	private static List<PeopleCount> peopleCounts(Stored s) {
+		if (s.transfer()) {
+			// Transfers: one count of everybody, "Passenger" (owner, 2026-12-30).
+			return List.of(new PeopleCount(ma.atlaswings.backoffice.product.ProductCatalog.TRAVELER, "Passenger", s.peopleCount()));
+		}
 		return s.people().stream().map((p) -> new PeopleCount(p.code(), p.label(), p.count())).toList();
 	}
 
@@ -2098,7 +2106,8 @@ public class BookingService {
 				rs.getObject("main_image_id", UUID.class), rs.getObject("option_id", UUID.class),
 				rs.getString("option_name"), rs.getDate("trip_date").toLocalDate(), rs.getString("start_time"),
 				rs.getString("status"), rs.getString("payment_status"),
-				this.json.readValue(rs.getString("people"), PEOPLE), rs.getInt("people_count"), rs.getInt("seats"),
+				passengers(this.json.readValue(rs.getString("people"), PEOPLE), rs.getString("transfer") != null),
+				rs.getInt("people_count"), rs.getInt("seats"),
 				this.json.readValue(rs.getString("extras"), EXTRAS),
 				this.json.readValue(rs.getString("payment_rule"), Payment.class), rs.getBigDecimal("total"),
 				rs.getBigDecimal("deposit_due"), rs.getBigDecimal("amount_paid"), rs.getBoolean("paid_by_system"),
@@ -2128,7 +2137,24 @@ public class BookingService {
 						? this.json.readValue(rs.getString("custom_price"), CustomPriceCopy.class) : null,
 				rs.getBoolean("pickup_later"), rs.getBoolean("starts_next_day"), rs.getString("schedule_mode"),
 				(rs.getString("schedule_windows") != null)
-						? this.json.readValue(rs.getString("schedule_windows"), WINDOWS) : null);
+						? this.json.readValue(rs.getString("schedule_windows"), WINDOWS) : null,
+				rs.getString("transfer") != null);
+	}
+
+	/**
+	 * Transfers have passengers only (owner, 2026-12-30): every text says "2 passengers", never travelers, adults,
+	 * children or ages, also for old transfer bookings (their one line counts everybody).
+	 */
+	static List<PeopleLine> passengers(List<PeopleLine> people, boolean transfer) {
+		if (!transfer) {
+			return people;
+		}
+		return people.stream()
+			.map((p) -> new PeopleLine(p.code(),
+					p.label().startsWith("Travelers") ? "Passengers" + p.label().substring("Travelers".length())
+							: p.label(),
+					p.count(), p.basePrice(), p.unitPrice(), p.amount()))
+			.toList();
 	}
 
 	private static final tools.jackson.core.type.TypeReference<List<ProductRequest.TimeWindow>> WINDOWS =
@@ -2196,7 +2222,7 @@ public class BookingService {
 			PickupZones.Zone pickupZone, GuideCopy guide, ProductRequest.OptionDropoff dropoff, String optionPrivacy,
 			PickupZones.Zone dropoffZone, PromoCopy promo, List<BookingPricing.SafetyLine> safety,
 			CustomPriceCopy customPrice, boolean pickupLater, boolean startsNextDay, String scheduleMode,
-			List<ProductRequest.TimeWindow> scheduleWindows) {
+			List<ProductRequest.TimeWindow> scheduleWindows, boolean transfer) {
 
 		/** The time as shown: "01:00 (next day)", "Open 18:00–03:00 (next day)", or null (no time). */
 		String timeText() {

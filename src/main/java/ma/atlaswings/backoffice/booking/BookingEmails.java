@@ -280,7 +280,9 @@ public class BookingEmails {
 			boolean wholeVehicle = ProductCatalog.TRAVELER.equals(p.code()) && p.label().contains("(")
 					&& !p.label().startsWith("Seats") && p.unitPrice().compareTo(p.amount()) == 0;
 			if (wholeVehicle) {
-				lines.add(new ReceiptEmail.Line(p.label(), p.count() + " " + plural(p.count(), "traveler"), p.amount()));
+				// Transfers say passengers (owner, 2026-12-30).
+				String who = p.label().startsWith("Passengers") ? "passenger" : "traveler";
+				lines.add(new ReceiptEmail.Line(p.label(), p.count() + " " + plural(p.count(), who), p.amount()));
 			}
 			else if (ProductCatalog.TRAVELER.equals(p.code()) && !p.label().contains("(")) {
 				lines.add(new ReceiptEmail.Line("Travelers × " + p.count(), ReceiptEmail.money(p.unitPrice()) + " each",

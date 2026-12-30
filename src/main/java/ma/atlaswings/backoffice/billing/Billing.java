@@ -144,7 +144,7 @@ public class Billing {
 				SELECT bk.reference, bk.source, bk.brand_id, br.name AS brand_name, bk.customer_name, bk.customer_email,
 				       bk.customer_phone, coalesce(p.name, 'Transfer') AS product_name, bk.option_name, bk.trip_date,
 				       bk.start_time, bk.starts_next_day, bk.schedule_mode, bk.schedule_windows::text AS schedule_windows,
-				       bk.people::text AS people, bk.extras::text AS extras, bk.pickup_address,
+				       bk.people::text AS people, (bk.transfer IS NOT NULL) AS is_transfer, bk.extras::text AS extras, bk.pickup_address,
 				       bk.dropoff ->> 'address' AS dropoff_address, bk.pickup_zone::text AS pickup_zone,
 				       bk.dropoff_zone::text AS dropoff_zone, bk.guide::text AS guide, bk.safety::text AS safety,
 				       bk.promo::text AS promo, bk.custom_price::text AS custom_price, bk.total, bk.amount_paid
@@ -160,11 +160,19 @@ public class Billing {
 		JsonNode people = node(b.get("people"));
 		List<Map<String, Object>> peopleCounts = new ArrayList<>();
 		List<Map<String, Object>> lines = new ArrayList<>();
+		boolean transfer = Boolean.TRUE.equals(b.get("is_transfer"));
 		if (people != null) {
 			for (JsonNode p : people) {
-				peopleCounts.add(map("label", p.path("label").asString(""), "count", p.path("count").asInt()));
-				lines.add(line(p.path("label").asString("") + " × " + p.path("count").asInt(), null,
-						p.path("amount").decimalValue()));
+				String label = p.path("label").asString("");
+				if (transfer) {
+					// Transfers have passengers only (owner, 2026-12-30), also old ones.
+					label = label.startsWith("Travelers") ? "Passengers" + label.substring("Travelers".length()) : label;
+					peopleCounts.add(map("label", "Passengers", "count", p.path("count").asInt()));
+				}
+				else {
+					peopleCounts.add(map("label", label, "count", p.path("count").asInt()));
+				}
+				lines.add(line(label + " × " + p.path("count").asInt(), null, p.path("amount").decimalValue()));
 			}
 		}
 		s.put("trip", map("product", b.get("product_name"), "option", b.get("option_name"), "date",

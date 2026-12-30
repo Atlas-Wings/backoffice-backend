@@ -740,7 +740,8 @@ public class TransferService {
 		int people = trip.adults() + trip.children();
 		Map<String, Object> line = new LinkedHashMap<>();
 		line.put("code", "traveler");
-		line.put("label", "Travelers (" + car.name() + ")");
+		// Transfers have passengers only (owner, 2026-12-30).
+		line.put("label", "Passengers (" + car.name() + ")");
 		line.put("count", people);
 		line.put("basePrice", amount.total());
 		line.put("unitPrice", amount.total());
@@ -757,6 +758,7 @@ public class TransferService {
 		transfer.put("routeSource", route.source());
 		transfer.put("adults", trip.adults());
 		transfer.put("children", trip.children());
+		transfer.put("passengers", trip.adults() + trip.children());
 		transfer.put("bags", trip.bags());
 		transfer.put("golfBags", trip.golfBags());
 		Map<String, Object> lines = new LinkedHashMap<>();

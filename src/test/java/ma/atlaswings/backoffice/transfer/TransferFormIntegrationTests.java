@@ -40,6 +40,9 @@ class TransferFormIntegrationTests extends IntegrationTestBase {
 	@Autowired
 	private TransferPublicController form;
 
+	@Autowired
+	private ma.atlaswings.backoffice.booking.BookingEmails bookingEmails;
+
 	private String sedan;
 
 	private String van;
@@ -290,6 +293,22 @@ class TransferFormIntegrationTests extends IntegrationTestBase {
 		assertThat(booking.get("transfer").get("from").get("code").asString()).isEqualTo("TST");
 		assertThat(booking.get("cardText").asString()).contains("Route: Test airport (TST) → Riad Yasmine", "Bags: 2",
 				"Return: " + back);
+		// Transfers have passengers only (owner, 2026-12-30): no travelers, adults or children in the texts.
+		assertThat(booking.get("cardText").asString()).contains("Passengers: 2").doesNotContain("Travelers", "People:");
+		assertThat(booking.get("people").toString()).isEqualTo("[{\"code\":\"traveler\",\"label\":\"Passenger\",\"count\":2}]");
+		assertThat(booking.get("price").get("people").get(0).get("label").asString()).startsWith("Passengers (");
+		assertThat(booking.get("transfer").get("passengers").asInt()).isEqualTo(2);
+		assertThat(this.bookingEmails.awaitSent(java.time.Duration.ofSeconds(10))).isTrue();
+		String staffMail = this.mails.to("owner@example.com").get(0).html();
+		assertThat(staffMail).contains("2 passengers").doesNotContain("travelers", "Travelers", "adults", "Adults", "children", "Children");
+		// An old transfer booking with children ("Travelers", 1 adult + 1 child): the total, as passengers.
+		this.jdbc.update("""
+				UPDATE bookings SET people = jsonb_set(people, '{0,label}', '"Travelers (Old car)"'),
+				  transfer = (transfer - 'passengers') || '{"adults": 1, "children": 1}' WHERE id = ?::uuid""", outboundId);
+		JsonNode old = ok(owner.get("/api/bookings/" + outboundId));
+		assertThat(old.get("cardText").asString()).contains("Passengers: 2");
+		assertThat(old.get("price").get("people").get(0).get("label").asString()).isEqualTo("Passengers (Old car)");
+		assertThat(old.get("transfer").get("passengers").asInt()).isEqualTo(2);
 		String returnId = this.jdbc.queryForObject("SELECT id::text FROM bookings WHERE reference = ?", String.class,
 				back);
 		JsonNode returnLeg = ok(owner.get("/api/bookings/" + returnId));
