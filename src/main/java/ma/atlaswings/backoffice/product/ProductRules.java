@@ -565,11 +565,8 @@ final class ProductRules {
 				else if (from.equals(to)) {
 					reasons.add(w + ": use two different times");
 				}
-				// Owner, 2026-12-30 (option-times B): open hours may end the next day (18:00–03:00, 18:00–00:00).
-				// Repeating times past midnight come later (pilot: sized first).
-				else if (from.compareTo(to) > 0 && !open) {
-					reasons.add(w + ".to: after from");
-				}
+				// Owner, 2026-12-30 (option-times B): a window may end the next day (18:00–03:00, 18:00–00:00), in
+				// open and repeating mode; repeating starts after midnight belong to the evening's day.
 				else {
 					windows.add(new ProductRequest.TimeWindow(from, to));
 				}
@@ -607,18 +604,41 @@ final class ProductRules {
 		if (!"repeating".equals(schedule.mode())) {
 			return (schedule.times() != null) ? schedule.times() : List.of();
 		}
-		java.util.TreeSet<String> times = new java.util.TreeSet<>();
+		// In the order of the day: the starts after midnight (next day) come last.
+		java.util.TreeMap<Integer, String> times = new java.util.TreeMap<>();
 		if (schedule.everyMinutes() == null || schedule.windows() == null) {
 			return List.of();
 		}
 		for (ProductRequest.TimeWindow window : schedule.windows()) {
-			int from = minutes(window.from());
-			int to = minutes(window.to());
-			for (int m = from; m <= to && times.size() <= TIMES_PER_DAY_MAX; m += schedule.everyMinutes()) {
-				times.add(String.format("%02d:%02d", m / 60, m % 60));
+			int[] span = span(window);
+			for (int m = span[0]; m <= span[1] && times.size() <= TIMES_PER_DAY_MAX; m += schedule.everyMinutes()) {
+				int clock = m % 1440;
+				times.put(m, String.format("%02d:%02d", clock / 60, clock % 60));
 			}
 		}
-		return List.copyOf(times);
+		return List.copyOf(new java.util.LinkedHashSet<>(times.values()));
+	}
+
+	/**
+	 * A repeating start on the NEXT calendar day: it falls after midnight inside a window that started the evening
+	 * before (09:00–12:00 and 18:00–03:00: 01:00 = next day, 09:30 = same day). The window that holds it decides.
+	 */
+	public static boolean nextDay(ProductRequest.OptionSchedule schedule, String time) {
+		if (schedule == null || !"repeating".equals(schedule.mode()) || schedule.windows() == null || time == null
+				|| !HH_MM.matcher(time).matches()) {
+			return false;
+		}
+		int t = minutes(time);
+		for (ProductRequest.TimeWindow window : schedule.windows()) {
+			int[] span = span(window);
+			if (t >= span[0] && t <= span[1]) {
+				return false;
+			}
+			if (t + 1440 >= span[0] && t + 1440 <= span[1]) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	private static List<String> startTimes(ProductRequest.OptionSchedule schedule) {

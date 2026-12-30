@@ -298,7 +298,8 @@ public class PublicFormService {
 		}
 		List<String> times = option.startTimes();
 		for (String time : times) {
-			if (!date.atTime(LocalTime.parse(time)).atZone(this.zone).toInstant().isBefore(earliest)) {
+			if (!OptionDefaults.start(date, time, OptionDefaults.nextDay(option, time)).atZone(this.zone).toInstant()
+				.isBefore(earliest)) {
 				return true;
 			}
 		}
@@ -716,7 +717,7 @@ public class PublicFormService {
 			reasons.put("time", "not_offered");
 		}
 		if (!open && date != null && !reasons.containsKey("date") && !reasons.containsKey("time")
-				&& date.atTime(LocalTime.parse(time)).atZone(this.zone)
+				&& OptionDefaults.start(date, time, OptionDefaults.nextDay(option, time)).atZone(this.zone)
 					.isBefore(now.plusHours(settings.dates().minNoticeHours()))) {
 			reasons.put("date", "too_soon");
 		}
@@ -1569,7 +1570,9 @@ public class PublicFormService {
 					o.activeSafety().stream()
 						.map((s) -> new PublicFormResponse.Safety(s.kind(),
 								ma.atlaswings.backoffice.product.SafetyKinds.name(s.kind()), s.price(), s.maxQuantity()))
-						.toList(), o.tier(), o.ribbon(), o.ribbonColor(), o.ribbonFont()))
+						.toList(), o.tier(), o.ribbon(), o.ribbonColor(), o.ribbonFont(),
+					(o.startTimes() != null) ? o.startTimes().stream().filter((t) -> OptionDefaults.nextDay(o, t)).toList()
+							: List.of()))
 			.toList();
 		List<PublicFormResponse.PeopleType> types = p.peopleTypes()
 			.stream()

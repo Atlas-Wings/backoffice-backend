@@ -124,12 +124,27 @@ public class Billing {
 		return (RECEIPT.equals(type) ? "R-" : "F-") + year + "-" + String.format(Locale.ROOT, "%04d", seq);
 	}
 
+	/** The trip time printed (option times, 2026-12-30): "01:00 (next day)", "Open 18:00–03:00 (next day)", none. */
+	private String timeText(Map<String, Object> b) {
+		JsonNode windows = node(b.get("schedule_windows"));
+		List<ma.atlaswings.backoffice.product.ProductRequest.TimeWindow> list = new ArrayList<>();
+		if (windows != null) {
+			for (JsonNode w : windows) {
+				list.add(new ma.atlaswings.backoffice.product.ProductRequest.TimeWindow(w.path("from").asString(""),
+						w.path("to").asString("")));
+			}
+		}
+		return ma.atlaswings.backoffice.booking.BookingResponse.timeText((String) b.get("start_time"),
+				Boolean.TRUE.equals(b.get("starts_next_day")), (String) b.get("schedule_mode"), list);
+	}
+
 	/** The booking as it is now (the document keeps it as it was). */
 	Map<String, Object> snapshot(UUID bookingId) {
 		Map<String, Object> b = this.jdbc.queryForMap("""
 				SELECT bk.reference, bk.source, bk.brand_id, br.name AS brand_name, bk.customer_name, bk.customer_email,
 				       bk.customer_phone, coalesce(p.name, 'Transfer') AS product_name, bk.option_name, bk.trip_date,
-				       bk.start_time, bk.people::text AS people, bk.extras::text AS extras, bk.pickup_address,
+				       bk.start_time, bk.starts_next_day, bk.schedule_mode, bk.schedule_windows::text AS schedule_windows,
+				       bk.people::text AS people, bk.extras::text AS extras, bk.pickup_address,
 				       bk.dropoff ->> 'address' AS dropoff_address, bk.pickup_zone::text AS pickup_zone,
 				       bk.dropoff_zone::text AS dropoff_zone, bk.guide::text AS guide, bk.safety::text AS safety,
 				       bk.promo::text AS promo, bk.custom_price::text AS custom_price, bk.total, bk.amount_paid
@@ -153,7 +168,8 @@ public class Billing {
 			}
 		}
 		s.put("trip", map("product", b.get("product_name"), "option", b.get("option_name"), "date",
-				String.valueOf(b.get("trip_date")), "time", b.get("start_time"), "people", peopleCounts, "pickup",
+				String.valueOf(b.get("trip_date")), "time", timeText(b),
+				"people", peopleCounts, "pickup",
 				b.get("pickup_address"), "dropoff", b.get("dropoff_address")));
 		priced(lines, node(b.get("pickup_zone")), "Pickup", "zone");
 		priced(lines, node(b.get("dropoff_zone")), "Drop-off", "zone");

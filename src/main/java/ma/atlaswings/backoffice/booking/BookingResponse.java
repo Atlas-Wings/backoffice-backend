@@ -40,7 +40,21 @@ public final class BookingResponse {
 			LocalDate tripDate, String startTime, String customerName, String customerPhone, int peopleCount,
 			List<PeopleCount> people, FleetRef assignedTo, String status, String paymentStatus, BigDecimal total,
 			String currency, boolean seen, boolean locked, boolean toCheck, String paymentMethod, String promoCode,
-			String paymentCardBrand, String paymentLast4, Ref paymentRecordedBy, boolean pickupLater) {
+			String paymentCardBrand, String paymentLast4, Ref paymentRecordedBy, boolean pickupLater,
+			boolean startsNextDay, String scheduleMode,
+			List<ma.atlaswings.backoffice.product.ProductRequest.TimeWindow> scheduleWindows) {
+
+		/** Without the next-day flag (owner, 2026-12-30: true = the start time is on the day after tripDate). */
+		public Row(UUID id, String reference, Instant createdAt, ProductRef product, String optionName,
+				LocalDate tripDate, String startTime, String customerName, String customerPhone, int peopleCount,
+				List<PeopleCount> people, FleetRef assignedTo, String status, String paymentStatus, BigDecimal total,
+				String currency, boolean seen, boolean locked, boolean toCheck, String paymentMethod, String promoCode,
+				String paymentCardBrand, String paymentLast4, Ref paymentRecordedBy, boolean pickupLater) {
+			this(id, reference, createdAt, product, optionName, tripDate, startTime, customerName, customerPhone,
+					peopleCount, people, assignedTo, status, paymentStatus, total, currency, seen, locked, toCheck,
+					paymentMethod, promoCode, paymentCardBrand, paymentLast4, paymentRecordedBy, pickupLater, false, null,
+					null);
+		}
 
 		public Row(UUID id, String reference, Instant createdAt, ProductRef product, String optionName,
 				LocalDate tripDate, String startTime, String customerName, String customerPhone, int peopleCount,
@@ -172,7 +186,33 @@ public final class BookingResponse {
 			tools.jackson.databind.JsonNode transfer, List<PaymentRecord> payments,
 			ma.atlaswings.backoffice.payment.OnlinePaymentService.Link paymentLink,
 			ma.atlaswings.backoffice.product.PickupZones.Zone dropoffZone, boolean pickupLater,
-			ma.atlaswings.backoffice.billing.Billing.BookingDocs billing) {
+			ma.atlaswings.backoffice.billing.Billing.BookingDocs billing, boolean startsNextDay, String scheduleMode,
+			List<ma.atlaswings.backoffice.product.ProductRequest.TimeWindow> scheduleWindows) {
+
+		/** The time as shown (owner, 2026-12-30): see {@link BookingResponse#timeText}. */
+		public String timeText() {
+			return BookingResponse.timeText(this.startTime, this.startsNextDay, this.scheduleMode, this.scheduleWindows);
+		}
+
+	}
+
+	/**
+	 * A booking's time as shown in texts (owner, 2026-12-30): "09:00"; "01:00 (next day)"; open = "Open 18:00–03:00
+	 * (next day)"; "No time" = null (only the date is shown). Old bookings (mode null) without a time: null here.
+	 */
+	public static String timeText(String startTime, boolean nextDay, String mode, List<ma.atlaswings.backoffice.product.ProductRequest.TimeWindow> windows) {
+		if (startTime != null && !startTime.isBlank()) {
+			return nextDay ? startTime + " (next day)" : startTime;
+		}
+		if ("open".equals(mode) && windows != null && !windows.isEmpty()) {
+			return "Open " + String.join(", ", windows.stream().map(BookingResponse::window).toList());
+		}
+		return null;
+	}
+
+	/** "18:00–03:00 (next day)" when it ends after midnight. */
+	public static String window(ma.atlaswings.backoffice.product.ProductRequest.TimeWindow w) {
+		return w.from() + "–" + w.to() + ((w.to().compareTo(w.from()) <= 0) ? " (next day)" : "");
 	}
 
 	/**
@@ -227,7 +267,8 @@ public final class BookingResponse {
 	public record Trip(UUID id, String reference, LocalDate tripDate, String startTime, String status,
 			String productName, String optionName, List<PeopleCount> people, int peopleCount, String pickupAddress,
 			String flight, String vehicleClass, String internalNote, Customer customer, BigDecimal leftToPay,
-			String currency) {
+			String currency, boolean startsNextDay, String scheduleMode,
+			List<ma.atlaswings.backoffice.product.ProductRequest.TimeWindow> scheduleWindows) {
 	}
 
 }

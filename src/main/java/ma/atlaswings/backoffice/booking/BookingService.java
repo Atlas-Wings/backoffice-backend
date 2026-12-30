@@ -110,8 +110,8 @@ public class BookingService {
 	private static final DateTimeFormatter CARD_DATE = DateTimeFormatter.ofPattern("EEE d MMM yyyy", Locale.ENGLISH);
 
 	private static final Map<String, String> SORTS = Map.of("-createdAt", "b.created_at DESC, b.id", "createdAt",
-			"b.created_at ASC, b.id", "tripDate", "b.trip_date ASC, b.start_time ASC, b.id", "-tripDate",
-			"b.trip_date DESC, b.start_time DESC, b.id");
+			"b.created_at ASC, b.id", "tripDate", "b.trip_date ASC, b.starts_next_day ASC, b.start_time ASC, b.id", "-tripDate",
+			"b.trip_date DESC, b.starts_next_day DESC, b.start_time DESC, b.id");
 
 	private static final Map<String, String> GUIDE_LABELS = Map.of("driver", "Driver guide", "local", "Local guide",
 			"certified", "Certified guide", "cookingInstructor", "Cooking instructor");
@@ -441,7 +441,10 @@ public class BookingService {
 				d.customerName, d.customerPhone, d.customerEmail, d.brandId, d.channelId, d.internalNote, now, now,
 				actorId, now, actorId, zoneJson(d.pickupZone), json(d.guide), json(d.dropoff), d.optionPrivacy,
 				vehicleId(d), zoneJson(d.dropoffZone), write(d.safety));
-		this.jdbc.update("UPDATE bookings SET pickup_later = ? WHERE id = ?", d.pickupLater, id);
+		this.jdbc.update("""
+				UPDATE bookings SET pickup_later = ?, starts_next_day = ?, schedule_mode = ?, schedule_windows = ?::jsonb
+				WHERE id = ?""", d.pickupLater, d.startsNextDay, d.scheduleMode,
+				(d.scheduleWindows != null) ? write(d.scheduleWindows) : null, id);
 		customPriceSaved(actorId, id, d, null);
 		// Batch 23: the booking's receipt (its number in the same transaction).
 		this.billing.issueReceipt(id, actorId);
@@ -518,7 +521,10 @@ public class BookingService {
 				d.customerEmail, d.brandId, d.channelId, write(formDetails), now, now, zoneJson(d.pickupZone),
 				json(d.guide), json(d.dropoff), d.optionPrivacy, vehicleId(d), zoneJson(d.dropoffZone), json(d.promo),
 				(d.promo != null) ? d.promo.promoCodeId() : null, write(d.safety));
-		this.jdbc.update("UPDATE bookings SET pickup_later = ? WHERE id = ?", d.pickupLater, id);
+		this.jdbc.update("""
+				UPDATE bookings SET pickup_later = ?, starts_next_day = ?, schedule_mode = ?, schedule_windows = ?::jsonb
+				WHERE id = ?""", d.pickupLater, d.startsNextDay, d.scheduleMode,
+				(d.scheduleWindows != null) ? write(d.scheduleWindows) : null, id);
 		this.billing.issueReceipt(id, null);
 		this.auditLog.record(AuditAction.BOOKING_CREATED, null, TARGET, id, null, view(load(id)));
 		return new FormOutcome(reference, List.of(), false, 0);
@@ -571,8 +577,10 @@ public class BookingService {
 				zoneJson(d.dropoffZone), d.optionPrivacy,
 				vehicleId(d), json(d.promo), write(d.safety), id);
 		// Batch 20: the agreed price (kept with its new computed total, set, or removed).
-		this.jdbc.update("UPDATE bookings SET custom_price = ?::jsonb, pickup_later = ? WHERE id = ?",
-				json(d.customPrice), d.pickupLater, id);
+		this.jdbc.update("""
+				UPDATE bookings SET custom_price = ?::jsonb, pickup_later = ?, starts_next_day = ?, schedule_mode = ?,
+				       schedule_windows = ?::jsonb WHERE id = ?""", json(d.customPrice), d.pickupLater, d.startsNextDay,
+				d.scheduleMode, (d.scheduleWindows != null) ? write(d.scheduleWindows) : null, id);
 		customPriceSaved(actorId, id, d, before);
 		rederivePayment(id);
 		return logChange(actorId, AuditAction.BOOKING_UPDATED, before);
@@ -808,7 +816,7 @@ public class BookingService {
 		Previous previous = null;
 		if (reassign) {
 			String text = "Hello " + before.assignedName() + ", the trip " + before.reference() + " on "
-					+ CARD_DATE.format(before.tripDate()) + ((before.startTime() != null) ? " at " + before.startTime() : "")
+					+ CARD_DATE.format(before.tripDate()) + ((before.startTime() != null) ? " at " + before.timeText() : "")
 					+ " is no longer yours. Thank you.";
 			previous = new Previous(before.assignedTo(), before.assignedName(), before.assignedPhone(),
 					whatsappUrl(before.assignedPhone(), text));
@@ -844,9 +852,9 @@ public class BookingService {
 		}
 		String sql = past
 				? " WHERE b.assigned_to = ? AND b.status IN ('ASSIGNED', 'DONE') AND b.trip_date < ?"
-						+ " ORDER BY b.trip_date DESC, b.start_time DESC LIMIT 100"
+						+ " ORDER BY b.trip_date DESC, b.starts_next_day DESC, b.start_time DESC LIMIT 100"
 				: " WHERE b.assigned_to = ? AND b.status = 'ASSIGNED' AND b.trip_date >= ?"
-						+ " ORDER BY b.trip_date, b.start_time";
+						+ " ORDER BY b.trip_date, b.starts_next_day, b.start_time";
 		return this.jdbc.query(SELECT + sql, this::stored, userId, Date.valueOf(today()))
 			.stream()
 			.map(this::trip)
@@ -1010,6 +1018,15 @@ public class BookingService {
 			d.reasons.add("startTime: not a start time of this option");
 		}
 		d.startTime = startTime;
+		// Option times (2026-12-30): a start after midnight in a window that began the evening before. Saved on the
+		// booking as made, so a later schedule edit never moves an old booking.
+		d.startsNextDay = startTime != null && OptionDefaults.nextDay(option, startTime);
+		// The mode (and open hours) as booked: "No time" and open bookings both have no start time.
+		if (option != null) {
+			ProductRequest.OptionSchedule schedule = OptionDefaults.schedule(option);
+			d.scheduleMode = schedule.mode();
+			d.scheduleWindows = "open".equals(schedule.mode()) ? schedule.windows() : null;
+		}
 		d.option = option;
 
 		// People (V42): the option's codes: "traveler", or its types. Min/max people = the option's capacity.
@@ -1625,6 +1642,8 @@ public class BookingService {
 		view.put("option", s.optionName());
 		view.put("tripDate", s.tripDate().toString());
 		view.put("startTime", s.startTime());
+		view.put("startsNextDay", s.startsNextDay());
+		view.put("scheduleMode", s.scheduleMode());
 		view.put("people", s.counts());
 		view.put("extras", s.extras().stream().map((e) -> e.name() + " x" + e.quantity()).toList());
 		view.put("total", s.total().toPlainString());
@@ -1694,7 +1713,7 @@ public class BookingService {
 		return this.jdbc.query("""
 				SELECT b.id, b.reference, b.start_time, p.name FROM bookings b JOIN products p ON p.id = b.product_id
 				WHERE b.assigned_to = ? AND b.trip_date = ? AND b.status IN ('ASSIGNED', 'DONE') AND b.id <> ?
-				ORDER BY b.start_time, b.id""",
+				ORDER BY b.starts_next_day, b.start_time, b.id""",
 				(rs, n) -> new TripRef(rs.getObject("id", UUID.class), rs.getString("reference"),
 						rs.getString("start_time"), rs.getString("name")),
 				userId, Date.valueOf(day), (except != null) ? except : new UUID(0, 0));
@@ -1719,7 +1738,8 @@ public class BookingService {
 				s.status(), s.paymentStatus(), s.total(), CURRENCY, s.seenAt() != null, locked(s, today),
 				toCheck(s, today), (pay != null) ? pay.method() : null, (s.promo() != null) ? s.promo().code() : null,
 				(pay != null) ? pay.cardBrand() : null, (pay != null) ? pay.last4() : null,
-				(pay != null) ? pay.recordedBy() : null, s.pickupLater());
+				(pay != null) ? pay.recordedBy() : null, s.pickupLater(), s.startsNextDay(), s.scheduleMode(),
+				s.scheduleWindows());
 	}
 
 	/** Batch 17: the latest payment of a booking for the list (method, card, who entered it). */
@@ -1781,7 +1801,7 @@ public class BookingService {
 				(day.brandStopped() && !"CANCELLED".equals(s.status())) ? List.of("brand_stopped") : List.of(),
 				s.formDetails(), history(s.id()), s.pickupZone(), s.guide(), s.dropoff(), s.optionPrivacy(), transfer,
 				payments, this.onlinePayments.openLink(s.id()), s.dropoffZone(), s.pickupLater(),
-				this.billing.documents(s.id()));
+				this.billing.documents(s.id()), s.startsNextDay(), s.scheduleMode(), s.scheduleWindows());
 	}
 
 	/** Batch 11: the online payments and refunds of a booking, newest first. */
@@ -1874,7 +1894,7 @@ public class BookingService {
 		return new Trip(s.id(), s.reference(), s.tripDate(), s.startTime(), s.status(), s.productName(),
 				s.optionName(), peopleCounts(s), s.peopleCount(), s.pickupAddress(), s.flight(), s.vehicleClassName(),
 				s.internalNote(), new Customer(s.customerName(), s.customerPhone(), null),
-				leftToPay(s), CURRENCY);
+				leftToPay(s), CURRENCY, s.startsNextDay(), s.scheduleMode(), s.scheduleWindows());
 	}
 
 	/** What is left to pay; null on a cancelled booking (batch 8 / audit LOG-03: not shown). */
@@ -1916,8 +1936,8 @@ public class BookingService {
 		StringBuilder card = new StringBuilder();
 		card.append(s.reference()).append(" · ").append(CARD_DATE.format(s.tripDate()));
 		// Open hours (batch 6): no start time.
-		if (s.startTime() != null) {
-			card.append(" · ").append(s.startTime());
+		if (s.timeText() != null) {
+			card.append(" · ").append(s.timeText());
 		}
 		card.append('\n');
 		card.append(s.productName()).append(" – ").append(s.optionName()).append('\n');
@@ -2106,8 +2126,14 @@ public class BookingService {
 				(rs.getString("safety") != null) ? this.json.readValue(rs.getString("safety"), SAFETY) : List.of(),
 				(rs.getString("custom_price") != null)
 						? this.json.readValue(rs.getString("custom_price"), CustomPriceCopy.class) : null,
-				rs.getBoolean("pickup_later"));
+				rs.getBoolean("pickup_later"), rs.getBoolean("starts_next_day"), rs.getString("schedule_mode"),
+				(rs.getString("schedule_windows") != null)
+						? this.json.readValue(rs.getString("schedule_windows"), WINDOWS) : null);
 	}
+
+	private static final tools.jackson.core.type.TypeReference<List<ProductRequest.TimeWindow>> WINDOWS =
+			new tools.jackson.core.type.TypeReference<>() {
+			};
 
 	private static final tools.jackson.core.type.TypeReference<List<BookingPricing.SafetyLine>> SAFETY =
 			new tools.jackson.core.type.TypeReference<>() {
@@ -2169,7 +2195,13 @@ public class BookingService {
 			Instant updatedAt, UUID updatedBy, String updatedByName, JsonNode formDetails,
 			PickupZones.Zone pickupZone, GuideCopy guide, ProductRequest.OptionDropoff dropoff, String optionPrivacy,
 			PickupZones.Zone dropoffZone, PromoCopy promo, List<BookingPricing.SafetyLine> safety,
-			CustomPriceCopy customPrice, boolean pickupLater) {
+			CustomPriceCopy customPrice, boolean pickupLater, boolean startsNextDay, String scheduleMode,
+			List<ProductRequest.TimeWindow> scheduleWindows) {
+
+		/** The time as shown: "01:00 (next day)", "Open 18:00–03:00 (next day)", or null (no time). */
+		String timeText() {
+			return BookingResponse.timeText(this.startTime, this.startsNextDay, this.scheduleMode, this.scheduleWindows);
+		}
 
 		/** People per type code, in order. */
 		Map<String, Integer> counts() {
@@ -2201,6 +2233,14 @@ public class BookingService {
 
 		/** V70: the client decides the pickup place later. */
 		boolean pickupLater;
+
+		/** The start time is on the day after the trip date (a repeating window past midnight). */
+		boolean startsNextDay;
+
+		/** The option's mode when booked; for open, its windows. */
+		String scheduleMode;
+
+		List<ProductRequest.TimeWindow> scheduleWindows;
 
 		String seatProblem;
 

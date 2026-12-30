@@ -50,6 +50,17 @@ public final class OptionDefaults {
 		return option != null && option.schedule() != null && "none".equals(option.schedule().mode());
 	}
 
+	/** A start of this option that is on the next calendar day (a repeating window past midnight). */
+	public static boolean nextDay(Option option, String time) {
+		return option != null && option.schedule() != null && ProductRules.nextDay(option.schedule(), time);
+	}
+
+	/** The real start: the trip date at the time, the next day for a start after midnight. */
+	public static java.time.LocalDateTime start(java.time.LocalDate date, String time, boolean nextDay) {
+		java.time.LocalDateTime at = date.atTime(java.time.LocalTime.parse(time));
+		return nextDay ? at.plusDays(1) : at;
+	}
+
 	/** No start time is chosen: open hours or "No time". */
 	public static boolean noStartTime(Option option) {
 		return open(option) || none(option);

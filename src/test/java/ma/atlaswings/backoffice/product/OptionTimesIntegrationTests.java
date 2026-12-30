@@ -38,8 +38,12 @@ class OptionTimesIntegrationTests extends IntegrationTestBase {
 
 	private LocalDate day;
 
+	private String formSettings;
+
 	@BeforeEach
 	void setUp() {
+		this.formSettings = this.jdbc.queryForObject("SELECT settings::text FROM form_settings WHERE id = 1",
+				String.class);
 		clean();
 		this.form.clearLimits();
 		this.day = LocalDate.now(ZoneId.of("Africa/Casablanca")).plusDays(10);
@@ -61,6 +65,9 @@ class OptionTimesIntegrationTests extends IntegrationTestBase {
 		this.jdbc.update("DELETE FROM products WHERE system_key IS NULL");
 		this.jdbc.update("DELETE FROM categories WHERE name = 'Test times'");
 		this.jdbc.update("DELETE FROM brands WHERE public_id = ?", BRAND);
+		if (this.formSettings != null) {
+			this.jdbc.update("UPDATE form_settings SET settings = ?::jsonb WHERE id = 1", this.formSettings);
+		}
 	}
 
 	private static String option(String name, String schedule) {
@@ -72,6 +79,10 @@ class OptionTimesIntegrationTests extends IntegrationTestBase {
 
 	private static String open(String windows) {
 		return "{\"weekdays\":" + DAYS + ",\"mode\":\"open\",\"windows\":" + windows + "}";
+	}
+
+	private static String repeating(String windows) {
+		return "{\"weekdays\":" + DAYS + ",\"mode\":\"repeating\",\"everyMinutes\":30,\"windows\":" + windows + "}";
 	}
 
 	private String product(String... options) {
@@ -99,18 +110,17 @@ class OptionTimesIntegrationTests extends IntegrationTestBase {
 		assertThat(form.get("product").get("options").get(0).get("windows").toString())
 			.isEqualTo("[{\"from\":\"18:00\",\"to\":\"03:00\"}]");
 
-		// Equal times, overlaps around midnight (also with the next open day), repeating past midnight (later).
+		// Equal times, overlaps around midnight (also with the next open day, also repeating), an unknown mode.
 		HttpResponse<String> bad = owner.post("/api/products", product(
 				option("Same", open("[{\"from\":\"10:00\",\"to\":\"10:00\"}]")),
 				option("Overlap", open("[{\"from\":\"18:00\",\"to\":\"03:00\"},{\"from\":\"01:00\",\"to\":\"05:00\"}]")),
 				option("Next day", open("[{\"from\":\"02:00\",\"to\":\"04:00\"},{\"from\":\"18:00\",\"to\":\"03:00\"}]")),
-				option("Repeating", "{\"weekdays\":" + DAYS
-						+ ",\"mode\":\"repeating\",\"everyMinutes\":60,\"windows\":[{\"from\":\"18:00\",\"to\":\"03:00\"}]}"),
+				option("Repeating", repeating("[{\"from\":\"18:00\",\"to\":\"03:00\"},{\"from\":\"02:00\",\"to\":\"04:00\"}]")),
 				option("Unknown", "{\"weekdays\":" + DAYS + ",\"mode\":\"later\"}")));
 		assertThat(bad.statusCode()).isEqualTo(400);
 		assertThat(bad.body()).contains("options[0].schedule.windows[0]: use two different times",
 				"options[1].schedule.windows: they overlap", "options[2].schedule.windows: they overlap",
-				"options[3].schedule.windows[0].to: after from",
+				"options[3].schedule.windows: they overlap",
 				"options[4].schedule.mode: fixed, repeating, open or none");
 	}
 
@@ -186,11 +196,123 @@ class OptionTimesIntegrationTests extends IntegrationTestBase {
 				 "customer":{"fullName":"Paul Martin","phone":"+33 6 98 76 54 32"}}""".formatted(productId, optionId,
 				this.day));
 		assertThat(staffBooking.statusCode()).as(staffBooking.body()).isEqualTo(201);
-		assertThat(JSON.readTree(staffBooking.body()).get("startTime").isNull()).isTrue();
+		JsonNode made2 = JSON.readTree(staffBooking.body());
+		assertThat(made2.get("startTime").isNull()).isTrue();
+		// The mode is kept on the booking, so "No time" is told apart from open hours.
+		assertThat(made2.get("scheduleMode").asString()).isEqualTo("none");
+		assertThat(made2.get("scheduleWindows").isNull()).isTrue();
+		assertThat(made2.get("cardText").asString()).doesNotContain("null");
 
-		// The calendar shows both on that day.
+		// The calendar shows both on that day, with the mode.
 		JsonNode calendar = JSON.readTree(owner.get("/api/calendar?from=" + this.day + "&to=" + this.day).body());
 		assertThat(calendar.get("days").get(0).get("bookingCount").asInt()).isEqualTo(2);
+		assertThat(calendar.get("days").get(0).get("bookings").get(0).get("scheduleMode").asString()).isEqualTo("none");
+		assertThat(JSON.readTree(owner.get("/api/bookings").body()).get("items").get(0).get("scheduleMode").asString())
+			.isEqualTo("none");
+	}
+
+	@Test
+	void repeatingStartsAfterMidnightBelongToTheEvening() throws Exception {
+		Client owner = loggedIn("owner@example.com");
+		// Form settings › Time slots must allow night starts (00:00–23:45); 01:00 outside the range is refused as usual.
+		this.jdbc.update("""
+				UPDATE form_settings SET settings = jsonb_set(jsonb_set(settings, '{dates,firstSlot}', '"00:00"'),
+				  '{dates,lastSlot}', '"23:45"') WHERE id = 1""");
+		HttpResponse<String> made = owner.post("/api/products", product(option("Day and night",
+				repeating("[{\"from\":\"09:00\",\"to\":\"12:00\"},{\"from\":\"18:00\",\"to\":\"03:00\"}]"))));
+		assertThat(made.statusCode()).as(made.body()).isEqualTo(201);
+		JsonNode p = JSON.readTree(made.body());
+		String productId = p.get("id").asString();
+		JsonNode option = p.get("options").get(0);
+		String optionId = option.get("id").asString();
+		// In the order of the day: the starts after midnight come last.
+		List<String> times = new java.util.ArrayList<>();
+		option.get("startTimes").forEach((t) -> times.add(t.asString()));
+		assertThat(times).startsWith("09:00", "09:30")
+			.endsWith("23:30", "00:00", "00:30", "01:00", "01:30", "02:00", "02:30", "03:00")
+			.contains("12:00", "18:00");
+		// The window that holds the start decides: 01:00 = next day, 09:30 = the same day.
+		JsonNode publicOption = JSON.readTree(client().get("/api/public/form?brand=" + BRAND + "&product=" + productId)
+			.body()).get("product").get("options").get(0);
+		List<String> nextDay = new java.util.ArrayList<>();
+		publicOption.get("nextDayTimes").forEach((t) -> nextDay.add(t.asString()));
+		assertThat(nextDay).containsExactly("00:00", "00:30", "01:00", "01:30", "02:00", "02:30", "03:00");
+
+		// A request at 01:00 is booked on the evening's day with the flag; 18:00 and 09:30 are not.
+		String late = send(productId, optionId, "01:00", "emma@example.com");
+		String evening = send(productId, optionId, "18:00", "paul@example.com");
+		String morning = send(productId, optionId, "09:30", "ines@example.com");
+		assertThat(this.jdbc.queryForList("SELECT reference || ' ' || trip_date || ' ' || starts_next_day FROM bookings "
+				+ "WHERE reference IN (?, ?, ?) ORDER BY start_time", String.class, late, evening, morning))
+			.containsExactly(late + " " + this.day + " true", morning + " " + this.day + " false",
+					evening + " " + this.day + " false");
+		String lateId = this.jdbc.queryForObject("SELECT id::text FROM bookings WHERE reference = ?", String.class, late);
+		JsonNode booking = JSON.readTree(owner.get("/api/bookings/" + lateId).body());
+		assertThat(booking.get("startsNextDay").asBoolean()).isTrue();
+		assertThat(booking.get("startTime").asString()).isEqualTo("01:00");
+		assertThat(booking.get("cardText").asString()).contains("01:00 (next day)");
+		// Sorted by the real moment: 09:30, 18:00, then 01:00 (next day).
+		JsonNode list = JSON.readTree(owner.get("/api/bookings?sort=tripDate").body()).get("items");
+		List<String> order = new java.util.ArrayList<>();
+		list.forEach((b) -> order.add(b.get("reference").asString()));
+		assertThat(order).containsSubsequence(morning, evening, late);
+		assertThat(list.get(order.indexOf(late)).get("startsNextDay").asBoolean()).isTrue();
+		// The staff email says it.
+		assertThat(this.bookingEmails.awaitSent(java.time.Duration.ofSeconds(10))).isTrue();
+		assertThat(this.mails.to("owner@example.com").stream().map(MailMessage::html).filter((h) -> h.contains(late))
+			.findFirst().orElseThrow()).contains("01:00 (next day)");
+
+		// The schedule edited later: the old booking keeps its flag.
+		HttpResponse<String> edited = owner.put("/api/products/" + productId, product(option("Day and night",
+				repeating("[{\"from\":\"00:30\",\"to\":\"03:00\"}]")).replace("{\"name\":\"Day and night\"",
+						"{\"id\":\"" + optionId + "\",\"name\":\"Day and night\"")));
+		assertThat(edited.statusCode()).as(edited.body()).isEqualTo(200);
+		assertThat(this.jdbc.queryForObject("SELECT starts_next_day FROM bookings WHERE reference = ?", Boolean.class,
+				late)).isTrue();
+	}
+
+	@Test
+	void theRealMomentOfANextDayStart() {
+		LocalDate friday = LocalDate.of(2027, 1, 8);
+		assertThat(OptionDefaults.start(friday, "01:00", true)).isEqualTo(friday.plusDays(1).atTime(1, 0));
+		assertThat(OptionDefaults.start(friday, "18:00", false)).isEqualTo(friday.atTime(18, 0));
+	}
+
+	private String send(String productId, String optionId, String time, String email) throws Exception {
+		HttpResponse<String> sent = client().header("X-Forwarded-For", "10.7." + time.substring(0, 2) + ".1")
+			.post("/api/public/requests", """
+					{"productRef":"%s","brandId":"%s","optionId":"%s","date":"%s","time":"%s","tickets":{"traveler":1},
+					 "fullName":"Emma Laurent","phone":{"country":"FR","e164":"+33612345678"},"email":"%s",
+					 "language":"en","website":"","startedAt":"%s"}"""
+				.formatted(productId, BRAND, optionId, this.day, time, email, Instant.now().minusSeconds(60)));
+		assertThat(sent.statusCode()).as(sent.body()).isEqualTo(201);
+		return JSON.readTree(sent.body()).get("reference").asString();
+	}
+
+	@Test
+	void anOpenBookingKeepsItsHoursAsBooked() throws Exception {
+		Client owner = loggedIn("owner@example.com");
+		HttpResponse<String> made = owner.post("/api/products", product(option("Night",
+				open("[{\"from\":\"18:00\",\"to\":\"03:00\"}]"))));
+		assertThat(made.statusCode()).as(made.body()).isEqualTo(201);
+		JsonNode p = JSON.readTree(made.body());
+		String productId = p.get("id").asString();
+		String optionId = p.get("options").get(0).get("id").asString();
+		HttpResponse<String> staff = owner.post("/api/bookings", """
+				{"productId":"%s","optionId":"%s","tripDate":"%s","people":{"traveler":1},
+				 "customer":{"fullName":"Paul Martin","phone":"+33 6 98 76 54 32"}}""".formatted(productId, optionId,
+				this.day));
+		assertThat(staff.statusCode()).as(staff.body()).isEqualTo(201);
+		String id = JSON.readTree(staff.body()).get("id").asString();
+		// The hours are edited later: the booking keeps those it was made with.
+		HttpResponse<String> edited = owner.put("/api/products/" + productId, product(option("Night",
+				open("[{\"from\":\"10:00\",\"to\":\"14:00\"}]")).replace("{\"name\":\"Night\"",
+						"{\"id\":\"" + optionId + "\",\"name\":\"Night\"")));
+		assertThat(edited.statusCode()).as(edited.body()).isEqualTo(200);
+		JsonNode booking = JSON.readTree(owner.get("/api/bookings/" + id).body());
+		assertThat(booking.get("scheduleMode").asString()).isEqualTo("open");
+		assertThat(booking.get("scheduleWindows").toString()).isEqualTo("[{\"from\":\"18:00\",\"to\":\"03:00\"}]");
+		assertThat(booking.get("cardText").asString()).contains("Open 18:00–03:00 (next day)");
 	}
 
 }

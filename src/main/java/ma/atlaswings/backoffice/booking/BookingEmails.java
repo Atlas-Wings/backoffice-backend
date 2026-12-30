@@ -405,8 +405,9 @@ public class BookingEmails {
 
 	/** The start time, else the option's open hours ("Open 09:00–18:00"). */
 	private static String timeText(BookingResponse.Booking b, Map<String, Object> product) {
-		if (b.startTime() != null && !b.startTime().isBlank()) {
-			return b.startTime();
+		// Option times (2026-12-30): as booked; "No time" = no time line (only the date).
+		if (b.scheduleMode() != null || (b.startTime() != null && !b.startTime().isBlank())) {
+			return b.timeText();
 		}
 		JsonNode options = (product != null && product.get("options") != null)
 				? JSON.readTree(product.get("options").toString()) : null;
@@ -416,7 +417,8 @@ public class BookingEmails {
 						&& "open".equals(option.path("schedule").path("mode").asString(""))) {
 					List<String> windows = new ArrayList<>();
 					for (JsonNode w : option.path("schedule").path("windows")) {
-						windows.add(w.path("from").asString("") + "–" + w.path("to").asString(""));
+						windows.add(BookingResponse.window(new ma.atlaswings.backoffice.product.ProductRequest.TimeWindow(
+								w.path("from").asString(""), w.path("to").asString(""))));
 					}
 					return windows.isEmpty() ? null : "Open " + String.join(", ", windows);
 				}
@@ -440,7 +442,9 @@ public class BookingEmails {
 		catch (RuntimeException ex) {
 			start = LocalTime.MIDNIGHT;
 		}
-		ZonedDateTime until = ZonedDateTime.of(b.tripDate(), start, this.zone).minusHours(h.longValue());
+		// A start after midnight (next day) counts from the real moment.
+		ZonedDateTime until = ZonedDateTime.of(b.startsNextDay() ? b.tripDate().plusDays(1) : b.tripDate(), start,
+				this.zone).minusHours(h.longValue());
 		return until.format(UNTIL);
 	}
 

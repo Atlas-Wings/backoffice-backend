@@ -84,6 +84,9 @@ public class CalendarService {
 
 	private final ZoneId zone;
 
+	private static final tools.jackson.databind.json.JsonMapper JSON = tools.jackson.databind.json.JsonMapper.builder()
+		.build();
+
 	public CalendarService(JdbcTemplate jdbc, CalendarRules rules, AuditLog auditLog, Clock clock,
 			@Value("${app.time-zone}") String timeZone) {
 		this.jdbc = jdbc;
@@ -236,9 +239,10 @@ public class CalendarService {
 		this.jdbc.query("""
 				SELECT b.id, b.reference, b.trip_date, b.start_time, b.status, b.payment_status, b.product_id,
 				       p.name AS product_name, p.category_id, b.option_name, b.people_count, b.customer_name,
-				       b.assigned_to, u.display_name, u.fleet_type
+				       b.assigned_to, u.display_name, u.fleet_type, b.starts_next_day, b.schedule_mode,
+				       b.schedule_windows::text AS schedule_windows
 				FROM bookings b JOIN products p ON p.id = b.product_id LEFT JOIN users u ON u.id = b.assigned_to
-				""" + where + " ORDER BY b.trip_date, b.start_time, b.created_at, b.id", (rs) -> {
+				""" + where + " ORDER BY b.trip_date, b.starts_next_day, b.start_time, b.created_at, b.id", (rs) -> {
 			if (subtree != null && !subtree.contains(rs.getObject("category_id", UUID.class))) {
 				return;
 			}
@@ -249,7 +253,11 @@ public class CalendarService {
 						rs.getObject("product_id", UUID.class), rs.getString("product_name"),
 						rs.getString("option_name"), rs.getInt("people_count"), rs.getString("customer_name"),
 						(fleet != null) ? new FleetRef(fleet, rs.getString("display_name"), rs.getString("fleet_type"))
-								: null));
+								: null,
+						rs.getBoolean("starts_next_day"), rs.getString("schedule_mode"),
+						(rs.getString("schedule_windows") != null) ? JSON.readValue(rs.getString("schedule_windows"),
+								new tools.jackson.core.type.TypeReference<List<ma.atlaswings.backoffice.product.ProductRequest.TimeWindow>>() {
+								}) : null));
 		}, args.toArray());
 
 		List<Day> days = new ArrayList<>();

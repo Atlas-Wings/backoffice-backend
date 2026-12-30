@@ -44,9 +44,11 @@ public final class CalendarResponse {
 	public record FleetRef(UUID id, String name, String fleetType) {
 	}
 
+	/** @param startsNextDay / scheduleMode / scheduleWindows: as on the booking (option times, 2026-12-30) */
 	public record DayBooking(UUID id, String reference, String startTime, String status, String paymentStatus,
 			UUID productId, String productName, String optionName, int peopleCount, String customerName,
-			FleetRef assignedTo) {
+			FleetRef assignedTo, boolean startsNextDay, String scheduleMode,
+			List<ma.atlaswings.backoffice.product.ProductRequest.TimeWindow> scheduleWindows) {
 	}
 
 	/**
