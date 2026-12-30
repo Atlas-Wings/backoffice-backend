@@ -46,6 +46,9 @@ class TransferFormIntegrationTests extends IntegrationTestBase {
 	@Autowired
 	private TransferRouter router;
 
+	@Autowired
+	private ma.atlaswings.backoffice.booking.BookingService bookingService;
+
 	private String sedan;
 
 	private String van;
@@ -255,6 +258,48 @@ class TransferFormIntegrationTests extends IntegrationTestBase {
 				settings(true, prices(), false, 10, extras()).replace("\"radiusKm\":40}", "\"radiusKm\":40,\"active\":false}"));
 		assertThat(noArea.statusCode()).isEqualTo(400);
 		assertThat(noArea.body()).contains("general.active: add (or turn on) at least one service area first");
+	}
+
+	@Test
+	void eachLegShowsItsOwnFlightInTheEmails() throws Exception {
+		// Owner, 2026-12-30: a "Flight" row in the client and staff emails (HTML and text) when the leg has one.
+		user("owner@example.com", Role.OWNER);
+		Client owner = loggedIn("owner@example.com");
+		ok(owner.put("/api/config/transfer-settings", settings(true, prices(), false, 10, extras())));
+		JsonNode created = JSON.readTree(client().post(requests(), request(trip("roundTrip", 2, 2, "10:00", "18:00", ""),
+				this.sedan, "\"flight\":\"at 805\",\"returnFlight\":\"<b>zz 9</b>\",")).body());
+		String outbound = id(created.get("reference").asString());
+		String back = id(created.get("returnReference").asString());
+		var go = this.bookingEmails.receipt(this.bookingService.forEmail(java.util.UUID.fromString(outbound)), false);
+		assertThat(ma.atlaswings.backoffice.booking.ReceiptEmail.text(go)).contains("Flight: AT 805");
+		assertThat(ma.atlaswings.backoffice.booking.ReceiptEmail.html(go)).contains("Flight: AT 805");
+		// The return leg: its own flight, escaped in the HTML.
+		var ret = this.bookingEmails.receipt(this.bookingService.forEmail(java.util.UUID.fromString(back)), false);
+		assertThat(ma.atlaswings.backoffice.booking.ReceiptEmail.text(ret)).contains("Flight: <B>ZZ 9</B>")
+			.doesNotContain("AT 805");
+		assertThat(ma.atlaswings.backoffice.booking.ReceiptEmail.html(ret)).contains("Flight: &lt;B&gt;ZZ 9&lt;/B&gt;")
+			.doesNotContain("<B>ZZ");
+		// The owner's own templates get it as {{booking.flight}}.
+		assertThat(this.bookingEmails.templateData(java.util.UUID.fromString(outbound), false).values()
+			.get("booking.flight")).isEqualTo("AT 805");
+		// The staff email that was sent.
+		assertThat(this.bookingEmails.awaitSent(java.time.Duration.ofSeconds(10))).isTrue();
+		assertThat(this.mails.to("owner@example.com").get(0).html()).contains("Flight: AT 805");
+		assertThat(this.mails.to("owner@example.com").get(0).text()).contains("Flight: AT 805");
+		// No flight: no row, no empty line.
+		JsonNode none = JSON.readTree(client().header("X-Forwarded-For", "10.0.6.2").post(requests(), request(
+				trip("oneWay", 2, 2, "11:00", null, ""), this.sedan, "").replace("emma@example.com", "paul@example.com"))
+			.body());
+		var plain = this.bookingEmails.receipt(this.bookingService.forEmail(java.util.UUID.fromString(
+				id(none.get("reference").asString()))), false);
+		assertThat(ma.atlaswings.backoffice.booking.ReceiptEmail.text(plain)).doesNotContain("Flight");
+		assertThat(ma.atlaswings.backoffice.booking.ReceiptEmail.html(plain)).doesNotContain("Flight");
+		assertThat(this.bookingEmails.templateData(java.util.UUID.fromString(id(none.get("reference").asString())), false)
+			.values().get("booking.flight")).isNull();
+	}
+
+	private String id(String reference) {
+		return this.jdbc.queryForObject("SELECT id::text FROM bookings WHERE reference = ?", String.class, reference);
 	}
 
 	@Test

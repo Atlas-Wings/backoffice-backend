@@ -218,7 +218,16 @@ public class BookingEmails {
 				logo, b.product().name(), image, b.reference(), b.tripDate(), b.optionName(), timeText(b, product),
 				peopleText(b), pickupText(b, forStaff), dropoffText(b), freeUntil(b, product), lines, price.total(), oldTotal,
 				price.amountPaid(), price.leftToPay(), (helpDigits != null && !helpDigits.isEmpty()) ? helpDigits : null,
-				staff, (b.guide() != null) ? BookingService.guideLine(b.guide()) : null);
+				staff, (b.guide() != null) ? BookingService.guideLine(b.guide()) : null, flightText(b));
+	}
+
+	/**
+	 * Owner, 2026-12-30: a transfer leg's own flight ("Flight: AT 805"), any transfer type and hub bookings by hand;
+	 * none = no row. Tours: no row.
+	 */
+	static String flightText(BookingResponse.Booking b) {
+		return (b.transfer() != null && b.flight() != null && !b.flight().isBlank()) ? "Flight: " + b.flight().strip()
+				: null;
 	}
 
 	private static boolean paid(BookingResponse.Price price) {
@@ -244,6 +253,7 @@ public class BookingEmails {
 		v.put("booking.shortDate",
 				(r.tripDate() != null) ? r.tripDate().format(DateTimeFormatter.ofPattern("EEE d MMM", Locale.UK)) : null);
 		v.put("booking.time", r.timeText());
+		v.put("booking.flight", (r.flightText() != null) ? b.flight().strip() : null);
 		v.put("booking.people", r.peopleText());
 		v.put("booking.pickup", r.pickupText());
 		v.put("booking.dropoff", r.dropoffText());

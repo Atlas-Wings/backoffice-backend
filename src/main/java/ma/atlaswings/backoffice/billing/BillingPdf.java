@@ -158,6 +158,9 @@ public class BillingPdf {
 		kv(h, "Date", issued);
 		h.append("<tr><th>Numéro</th><td><span class=\"pill\">").append(e(d.number())).append("</span></td></tr>");
 		kv(h, "Réservation", text(doc.snapshot().path("booking").path("reference")));
+		// Owner, 2026-12-30: a transfer leg's flight, typed by the client: cut so it never widens the card.
+		String flight = text(doc.snapshot().path("trip").path("flight"));
+		kv(h, "Vol", (flight != null) ? cut(flight, FLIGHT_MAX) : null);
 		h.append("</table></div></td></tr></table>");
 	}
 
@@ -269,6 +272,16 @@ public class BillingPdf {
 
 	static BigDecimal ht(BigDecimal ttc, BigDecimal rate) {
 		return BillingData.ht(ttc, rate);
+	}
+
+	/** The flight on the PDF: at most this many characters. */
+	static final int FLIGHT_MAX = 24;
+
+	/** At most {@code max} characters, the last one "…" when cut. */
+	static String cut(String text, int max) {
+		String t = text.strip();
+		return (t.codePointCount(0, t.length()) <= max) ? t
+				: t.substring(0, t.offsetByCodePoints(0, max - 1)).stripTrailing() + "…";
 	}
 
 	/** At most {@link #DETAIL_MAX} characters, the last one "…" when cut. */

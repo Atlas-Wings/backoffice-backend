@@ -57,12 +57,26 @@ public final class ReceiptEmail {
 	 * @param oldTotal the total before a lower day price; null = none
 	 * @param helpWhatsapp digits with the country code; null = no button
 	 */
-	/** @param guideText the local guide line, e.g. "Local guide: English, French" (null = no guide) */
+	/**
+	 * @param guideText the local guide line, e.g. "Local guide: English, French" (null = no guide)
+	 * @param flightText owner, 2026-12-30: a transfer leg's flight, "Flight: AT 805" (null = none, no row)
+	 */
 	public record Receipt(String heading, String intro, String brandName, String brandWebsite, String logoUrl,
 			String productName, String imageUrl, String reference, LocalDate tripDate, String optionName,
 			String timeText, String peopleText, String pickupText, String dropoffText, String freeUntil,
 			List<Line> lines, BigDecimal total, BigDecimal oldTotal, BigDecimal paid, BigDecimal left,
-			String helpWhatsapp, Staff staff, String guideText) {
+			String helpWhatsapp, Staff staff, String guideText, String flightText) {
+
+		/** Without a flight row. */
+		public Receipt(String heading, String intro, String brandName, String brandWebsite, String logoUrl,
+				String productName, String imageUrl, String reference, LocalDate tripDate, String optionName,
+				String timeText, String peopleText, String pickupText, String dropoffText, String freeUntil,
+				List<Line> lines, BigDecimal total, BigDecimal oldTotal, BigDecimal paid, BigDecimal left,
+				String helpWhatsapp, Staff staff, String guideText) {
+			this(heading, intro, brandName, brandWebsite, logoUrl, productName, imageUrl, reference, tripDate,
+					optionName, timeText, peopleText, pickupText, dropoffText, freeUntil, lines, total, oldTotal, paid,
+					left, helpWhatsapp, staff, guideText, null);
+		}
 
 		/** Without a guide line. */
 		public Receipt(String heading, String intro, String brandName, String brandWebsite, String logoUrl,
@@ -254,6 +268,7 @@ public final class ReceiptEmail {
 			.append("line-height:1.45;color:").append(INK).append(";\">");
 		item(h, "&#9673;", r.optionName(), true);
 		item(h, "&#9719;", r.timeText(), false);
+		item(h, "&#9992;", r.flightText(), false);
 		item(h, "&#9786;", r.peopleText(), false);
 		item(h, "&#9906;", r.pickupText(), false);
 		item(h, "&#10148;", r.dropoffText(), false);
@@ -265,7 +280,9 @@ public final class ReceiptEmail {
 		if (text == null || text.isBlank()) {
 			return;
 		}
-		h.append("<div style=\"padding:1px 0 3px;").append(bold ? "font-weight:700;" : "").append("\">")
+		// A long text typed by the client wraps instead of widening the card.
+		h.append("<div style=\"padding:1px 0 3px;overflow-wrap:anywhere;word-break:break-word;")
+			.append(bold ? "font-weight:700;" : "").append("\">")
 			.append("<span style=\"color:").append(MUTED).append(";font-size:12px;\">").append(icon)
 			.append("</span>&nbsp;&nbsp;").append(e(text)).append("</div>");
 	}
@@ -386,8 +403,8 @@ public final class ReceiptEmail {
 		if (r.tripDate() != null) {
 			t.append(r.tripDate().format(DateTimeFormatter.ofPattern("EEEE d MMMM yyyy", Locale.UK))).append("\n");
 		}
-		for (String s : new String[] { r.optionName(), r.timeText(), r.peopleText(), r.pickupText(), r.dropoffText(),
-				r.guideText() }) {
+		for (String s : new String[] { r.optionName(), r.timeText(), r.flightText(), r.peopleText(), r.pickupText(),
+				r.dropoffText(), r.guideText() }) {
 			if (s != null && !s.isBlank()) {
 				t.append(s).append("\n");
 			}

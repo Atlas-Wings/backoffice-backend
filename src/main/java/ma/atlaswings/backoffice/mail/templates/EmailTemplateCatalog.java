@@ -61,7 +61,7 @@ public final class EmailTemplateCatalog {
 	private static final List<Block> RECEIPT_BLOCKS = List.of(
 			new Block("block.brand", "The brand's logo (or its name), linked to its website"),
 			new Block("block.intro", "The heading and the short line under it"),
-			new Block("block.card", "The trip card: photo with the product name, date, option, time, people, pickup, "
+			new Block("block.card", "The trip card: photo with the product name, date, option, time, flight, people, pickup, "
 					+ "drop-off, free cancellation, the price lines (people, pickup, guide, add-ons, safety items, promo, "
 					+ "agreed price), the total, paid and left to pay, the booking reference"),
 			new Block("block.staff", "Staff email only: the customer's contact and the back office button"),
@@ -84,6 +84,7 @@ public final class EmailTemplateCatalog {
 				new Variable("booking.date", "The trip date", "Saturday 9 January 2027"),
 				new Variable("booking.shortDate", "The trip date, short", "Sat 9 Jan"),
 				new Variable("booking.time", "The start time and length", "16:00 · 4 h"),
+				new Variable("booking.flight", "A transfer's flight number, e.g. \"AT 805\" (empty if none)", ""),
 				new Variable("booking.people", "Who travels", "2 travelers"),
 				new Variable("booking.pickup", "The pickup line (empty without pickup)",
 						"Pickup: Riad Kniza, Derb l'Hotel, Marrakech"),

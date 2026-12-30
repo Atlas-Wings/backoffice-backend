@@ -119,6 +119,33 @@ class BillingPdfTests {
 		}
 	}
 
+	@Test
+	void aTransferLegShowsItsFlight() throws Exception {
+		// Owner, 2026-12-30: the leg's own flight on the receipt and the invoice; none = no row; a long one is cut.
+		BillingPdf pdf = new BillingPdf(ZONE, new BillingIssuers(null, null));
+		List<Map<String, Object>> lines = List.of(line("Passengers × 2", null, "60.00"));
+		Text with = render(pdf, withFlight(doc(Billing.RECEIPT, "R-2026-0050", "CONFIRMED", lines, "60.00", "0"),
+				"AT 805"), "receipt-flight");
+		assertThat(with.text()).contains("Vol AT 805", "AW-1042");
+		Text invoice = render(pdf, withFlight(doc(Billing.INVOICE, "F-2026-0050", "CONFIRMED", lines, "60.00", "0"),
+				"AT 805"), "invoice-flight");
+		assertThat(invoice.text()).contains("Vol AT 805");
+		Text without = render(pdf, doc(Billing.RECEIPT, "R-2026-0051", "CONFIRMED", lines, "60.00", "0"),
+				"receipt-no-flight");
+		assertThat(without.text()).doesNotContain("Vol ");
+		Text longOne = render(pdf, withFlight(doc(Billing.RECEIPT, "R-2026-0052", "CONFIRMED", lines, "60.00", "0"),
+				"<B>AT 805 VIA PARIS AND THEN CASABLANCA</B>"), "receipt-long-flight");
+		assertThat(longOne.pages()).isEqualTo(1);
+		assertThat(longOne.text()).contains("Vol <B>AT 805 VIA PARIS AND…");
+	}
+
+	/** The same document, its trip with this flight (as Billing.snapshot writes it for a transfer). */
+	private static Billing.Stored withFlight(Billing.Stored doc, String flight) {
+		tools.jackson.databind.node.ObjectNode s = (tools.jackson.databind.node.ObjectNode) doc.snapshot().deepCopy();
+		((tools.jackson.databind.node.ObjectNode) s.get("trip")).put("flight", flight);
+		return new Billing.Stored(doc.id(), doc.type(), doc.number(), doc.issuedAt(), s, doc.bookingStatus());
+	}
+
 	private record Text(int pages, String text) {
 	}
 
