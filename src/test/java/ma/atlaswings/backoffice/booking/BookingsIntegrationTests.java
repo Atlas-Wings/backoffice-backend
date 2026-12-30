@@ -365,6 +365,12 @@ class BookingsIntegrationTests extends IntegrationTestBase {
 		assertThat(ids(ok(client.get("/api/bookings?search=karim")))).containsExactly(b);
 		assertThat(ids(ok(client.get("/api/bookings?search=650999")))).containsExactly(b);
 		String reference = ok(client.get("/api/bookings/" + a)).get("reference").asString();
+		// A search with 3+ digits also looks in phones: give B a phone made of one digit that is not in A's reference,
+		// so the random reference can never match it.
+		char unused = "0123456789".chars().mapToObj((c) -> (char) c).filter((c) -> reference.indexOf(c) < 0)
+			.findFirst().orElseThrow();
+		this.jdbc.update("UPDATE bookings SET customer_phone = ? WHERE id = ?::uuid", "+" + String.valueOf(unused).repeat(11),
+				b);
 		assertThat(ids(ok(client.get("/api/bookings?search=" + reference.toLowerCase())))).containsExactly(a);
 		JsonNode onlyNew = ok(client.get("/api/bookings?status=NEW"));
 		assertThat(ids(onlyNew)).containsExactly(b);
