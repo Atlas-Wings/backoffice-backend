@@ -129,6 +129,8 @@ public final class PublicFormResponse {
 	 * @param ribbon null or the option card's ribbon text, e.g. "Most popular" (owner, 2026-12-25)
 	 * @param guides owner, 2026-12-30 (design/multiple-guides): the ACTIVE guides, in order; the client picks one
 	 * (request guide: {id, languages: [one]}). {@code guide} = the default one, for the form of before.
+	 * @param minNoticeHours owner, 2026-12-30: the option's EFFECTIVE minimum notice in hours (its own, else the Form
+	 * settings one); never null
 	 */
 	public record Option(UUID id, String name, String description, Integer durationMinutes, List<String> startTimes,
 			List<String> included, List<String> notIncluded, List<ProductRequest.OptionPrice> prices,
@@ -136,7 +138,20 @@ public final class PublicFormResponse {
 			ProductRequest.OptionDropoff dropoff, String privacy, ProductRequest.OptionItinerary itinerary,
 			List<String> weekdays, OptionPeople people, String scheduleMode, List<ProductRequest.TimeWindow> windows,
 			List<UUID> perkIds, List<Safety> safety, String tier, String ribbon, String ribbonColor,
-			String ribbonFont, List<String> nextDayTimes, List<Guide> guides) {
+			String ribbonFont, List<String> nextDayTimes, List<Guide> guides, Integer minNoticeHours) {
+
+		/** Without the minimum notice (before 2026-12-30). */
+		public Option(UUID id, String name, String description, Integer durationMinutes, List<String> startTimes,
+				List<String> included, List<String> notIncluded, List<ProductRequest.OptionPrice> prices,
+				ProductRequest.OptionPickup pickup, Capacity capacity, ProductRequest.OptionGuide guide,
+				ProductRequest.OptionDropoff dropoff, String privacy, ProductRequest.OptionItinerary itinerary,
+				List<String> weekdays, OptionPeople people, String scheduleMode,
+				List<ProductRequest.TimeWindow> windows, List<UUID> perkIds, List<Safety> safety, String tier,
+				String ribbon, String ribbonColor, String ribbonFont, List<String> nextDayTimes, List<Guide> guides) {
+			this(id, name, description, durationMinutes, startTimes, included, notIncluded, prices, pickup, capacity,
+					guide, dropoff, privacy, itinerary, weekdays, people, scheduleMode, windows, perkIds, safety, tier,
+					ribbon, ribbonColor, ribbonFont, nextDayTimes, guides, null);
+		}
 
 		/** Without guides (before 2026-12-30). */
 		public Option(UUID id, String name, String description, Integer durationMinutes, List<String> startTimes,
@@ -148,7 +163,7 @@ public final class PublicFormResponse {
 				String ribbon, String ribbonColor, String ribbonFont, List<String> nextDayTimes) {
 			this(id, name, description, durationMinutes, startTimes, included, notIncluded, prices, pickup, capacity,
 					guide, dropoff, privacy, itinerary, weekdays, people, scheduleMode, windows, perkIds, safety, tier,
-					ribbon, ribbonColor, ribbonFont, nextDayTimes, List.of());
+					ribbon, ribbonColor, ribbonFont, nextDayTimes, List.of(), null);
 		}
 
 		/** Without next-day times (owner, 2026-12-30: nextDayTimes = the starts after midnight, "01:00 (next day)"). */

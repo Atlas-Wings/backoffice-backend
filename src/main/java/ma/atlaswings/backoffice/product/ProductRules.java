@@ -475,9 +475,21 @@ final class ProductRules {
 					option.active(), safety(option.safety(), at + ".safety", reasons),
 					tier(option.tier(), at + ".tier", reasons), ribbon(option.ribbon(), at + ".ribbon", reasons),
 					ribbonColor(option.ribbonColor(), at + ".ribbonColor", reasons),
-					ribbonFont(option.ribbonFont(), at + ".ribbonFont", reasons), guides));
+					ribbonFont(option.ribbonFont(), at + ".ribbonFont", reasons), guides,
+					minNotice(option.minNoticeHours(), at + ".minNoticeHours", reasons)));
 		}
 		return clean;
+	}
+
+	static final int MIN_NOTICE_MAX = 720;
+
+	/** Owner, 2026-12-30: the option's own minimum notice, 0 to 720 hours; null = the Form settings one. */
+	private static Integer minNotice(Integer value, String at, List<String> reasons) {
+		if (value != null && (value < 0 || value > MIN_NOTICE_MAX)) {
+			reasons.add(at + ": 0 to " + MIN_NOTICE_MAX);
+			return null;
+		}
+		return value;
 	}
 
 	static final int GUIDES_MAX = 10;

@@ -244,6 +244,11 @@ public final class OptionDefaults {
 		return product.options().stream().filter((o) -> Objects.equals(o.id(), optionId)).findFirst().orElse(null);
 	}
 
+	/** The option's minimum notice in hours (owner, 2026-12-30): its own, else the Form settings one. */
+	public static int minNoticeHours(Option option, int general) {
+		return (option != null && option.minNoticeHours() != null) ? option.minNoticeHours() : general;
+	}
+
 	/** A guide the customer may add for a price (an active one, not included). */
 	public static boolean guideForSale(Option option) {
 		return guides(option).stream().anyMatch((g) -> g.isActive() && !g.isIncluded());

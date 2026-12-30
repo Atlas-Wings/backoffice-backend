@@ -162,7 +162,8 @@ public class PublicFormService {
 				settings.contact(), settings.help(), FormSettingsService.MESSAGING_APPS,
 				onlinePayment(settings), settings.appearance()),
 				view(found, settings.tickets().infantsCountTowardMax(), imageUrl(found.id(), brand),
-						destinations(found.id()), vehicleNames(), vehicleImages(), settings.payment().defaultRule()));
+						destinations(found.id()), vehicleNames(), vehicleImages(), settings.payment().defaultRule(),
+						settings.dates().minNoticeHours()));
 	}
 
 	/**
@@ -227,7 +228,6 @@ public class PublicFormService {
 					"month: from " + YearMonth.from(today) + " to " + YearMonth.from(lastDay));
 		}
 		ProductRequest product = found.product();
-		Instant earliest = now.plusHours(settings.dates().minNoticeHours()).toInstant();
 		BigDecimal priceFrom = ProductService.priceFrom(product);
 		UUID brandId = (brand != null) ? brand.id() : null;
 		// Seats are per option (V34): each option has its own days; the day is open when one option is.
@@ -248,6 +248,10 @@ public class PublicFormService {
 			for (Option option : product.options()) {
 				FormDay day = byOption.get(option.id()).get(i);
 				int minSeats = Math.max(1, OptionDefaults.capacity(product, option).minPeople());
+				// Owner, 2026-12-30: each option its own minimum notice (else the Form settings one).
+				Instant earliest = now
+					.plusHours(OptionDefaults.minNoticeHours(option, settings.dates().minNoticeHours()))
+					.toInstant();
 				boolean bookable = day.open() && inRange && hasTimeAfter(option, date, earliest);
 				String status = !bookable ? "closed" : !day.hasSeats(minSeats) ? "full" : "open";
 				// Unlimited (Update 3): open with seatsLeft null.
@@ -703,7 +707,7 @@ public class PublicFormService {
 			time = null;
 			if (date != null && !reasons.containsKey("date")
 					&& OptionDefaults.dayEnd(option, date).atZone(this.zone)
-						.isBefore(now.plusHours(settings.dates().minNoticeHours()))) {
+						.isBefore(now.plusHours(OptionDefaults.minNoticeHours(option, settings.dates().minNoticeHours())))) {
 				reasons.put("date", "too_soon");
 			}
 		}
@@ -718,7 +722,7 @@ public class PublicFormService {
 		}
 		if (!open && date != null && !reasons.containsKey("date") && !reasons.containsKey("time")
 				&& OptionDefaults.start(date, time, OptionDefaults.nextDay(option, time)).atZone(this.zone)
-					.isBefore(now.plusHours(settings.dates().minNoticeHours()))) {
+					.isBefore(now.plusHours(OptionDefaults.minNoticeHours(option, settings.dates().minNoticeHours())))) {
 			reasons.put("date", "too_soon");
 		}
 		return new When(date, time);
@@ -1574,7 +1578,7 @@ public class PublicFormService {
 	private static PublicFormResponse.Product view(Found found, boolean infantsCount, String imageUrl,
 			List<PublicFormResponse.Destination> destinations, Map<UUID, String> vehicleNames,
 			Map<UUID, String> vehicleImages,
-			ma.atlaswings.backoffice.product.ProductRequest.Payment defaultRule) {
+			ma.atlaswings.backoffice.product.ProductRequest.Payment defaultRule, int generalNotice) {
 		ProductRequest p = found.product();
 		List<PublicFormResponse.Option> options = p.options()
 			.stream()
@@ -1592,7 +1596,8 @@ public class PublicFormService {
 					(o.startTimes() != null) ? o.startTimes().stream().filter((t) -> OptionDefaults.nextDay(o, t)).toList()
 							: List.of(),
 					OptionDefaults.guides(o).stream().filter(ProductRequest.Guide::isActive)
-						.map(PublicFormResponse.Guide::of).toList()))
+						.map(PublicFormResponse.Guide::of).toList(),
+					OptionDefaults.minNoticeHours(o, generalNotice)))
 			.toList();
 		List<PublicFormResponse.PeopleType> types = p.peopleTypes()
 			.stream()

@@ -56,6 +56,8 @@ public record ProductResponse(UUID id, String name, UUID categoryId, List<Catego
 	 * @param guide the default guide (owner, 2026-12-30: the first active included one, else the first active one,
 	 * else the first), provided = it is active; kept for the hub of before
 	 * @param guides every guide of the option, in order (design/multiple-guides)
+	 * @param minNoticeHours the option's own minimum notice (0 to 720); null = the Form settings one (owner,
+	 * 2026-12-30)
 	 */
 	public record OptionResponse(UUID id, String name, String description, Integer durationMinutes,
 			List<String> startTimes, List<String> included, List<String> notIncluded, List<PriceResponse> prices,
@@ -63,7 +65,7 @@ public record ProductResponse(UUID id, String name, UUID categoryId, List<Catego
 			ProductRequest.OptionDropoff dropoff, String privacy, ProductRequest.OptionItinerary itinerary,
 			ProductRequest.OptionSchedule schedule, ProductRequest.OptionPeople people, List<UUID> perkIds,
 			boolean active, List<ProductRequest.SafetyItem> safety, String tier, String ribbon, String ribbonColor,
-			String ribbonFont, List<ProductRequest.Guide> guides) {
+			String ribbonFont, List<ProductRequest.Guide> guides, Integer minNoticeHours) {
 	}
 
 	/** @param discountPercent null, or round((1 - price / oldPrice) x 100) */

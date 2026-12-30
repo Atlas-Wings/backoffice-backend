@@ -133,7 +133,8 @@ public class ProductService {
 	public Options options() {
 		return new Options(tree().options(null), ProductCatalog.PEOPLE_TYPES, ProductCatalog.TRUST_SIGNALS,
 				ProductCatalog.FREE_CANCELLATION_HOURS, this.formSettings.current().tickets().infantsCountTowardMax(),
-				CURRENCY, ProductCatalog.PERK_TYPES, ProductCatalog.PERK_PRICINGS, timeSlots());
+				CURRENCY, ProductCatalog.PERK_TYPES, ProductCatalog.PERK_PRICINGS, timeSlots(),
+				this.formSettings.current().dates().minNoticeHours());
 	}
 
 	/**
@@ -348,6 +349,10 @@ public class ProductService {
 						}
 						if (!object.has("ribbonFont")) {
 							object.put("ribbonFont", old.ribbonFont());
+						}
+						// Owner, 2026-12-30: the option's minimum notice, left out = kept (null = the general one).
+						if (!object.has("minNoticeHours")) {
+							object.put("minNoticeHours", old.minNoticeHours());
 						}
 					}
 					index++;
@@ -944,7 +949,8 @@ public class ProductService {
 					OptionDefaults.schedule(option), OptionDefaults.people(p, option),
 					OptionDefaults.perkIds(p, option), option.isActive(),
 					(option.safety() != null) ? option.safety() : List.of(), option.tier(),
-					option.ribbon(), option.ribbonColor(), option.ribbonFont(), OptionDefaults.guides(option)))
+					option.ribbon(), option.ribbonColor(), option.ribbonFont(), OptionDefaults.guides(option),
+					option.minNoticeHours()))
 			.toList();
 		List<ImageResponse> images = this.jdbc.query("""
 				SELECT id, content_type, size_bytes, position FROM product_images WHERE product_id = ?
@@ -989,11 +995,13 @@ public class ProductService {
 	 * @param infantsCountTowardMax from Form settings: do infants count in seats
 	 * @param perkTypes the perk catalog: types and their items ("other" has none: a free name)
 	 * @param perkPricings included, perPerson, perGroup
+	 * @param minNoticeHours the general minimum notice (Form settings › dates), for the option help (owner,
+	 * 2026-12-30: an option may have its own)
 	 */
 	public record Options(List<CategoryOption> categories, List<PeopleTypeDef> peopleTypes,
 			List<TrustSignalDef> trustSignals, List<Integer> freeCancellationHours, boolean infantsCountTowardMax,
 			String currency, List<ProductCatalog.PerkTypeDef> perkTypes, List<String> perkPricings,
-			TimeSlotRange timeSlots) {
+			TimeSlotRange timeSlots, int minNoticeHours) {
 	}
 
 	/** Form settings › booking time slots: start times are firstSlot + n × slotStepMinutes, up to lastSlot. */
