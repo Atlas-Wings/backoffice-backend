@@ -295,7 +295,7 @@ public final class ReceiptEmail {
 		item(h, "&#9906;", r.pickupText(), false);
 		item(h, "&#10148;", r.dropoffText(), false);
 		item(h, "&#9733;", r.guideText(), false);
-		item(h, "&#10003;", r.statusText(), false);
+		item(h, stateIcon(r.statusText()), r.statusText(), false);
 		h.append("</td></tr></table>");
 		if (r.returnLeg() != null) {
 			Leg leg = r.returnLeg();
@@ -308,10 +308,18 @@ public final class ReceiptEmail {
 			item(h, "&#9719;", leg.timeText(), false);
 			item(h, "&#9992;", leg.flightText(), false);
 			item(h, "&#10148;", leg.routeText(), false);
-			item(h, "&#10003;", leg.statusText(), false);
+			item(h, stateIcon(leg.statusText()), leg.statusText(), false);
 			item(h, "&#35;", (leg.reference() != null) ? "Reference " + leg.reference() : null, false);
 			h.append("</td></tr></table>");
 		}
+	}
+
+	/** A leg state's icon (owner, 2026-12-30): ✓ confirmed, ✕ cancelled, a clock while it waits. */
+	static String stateIcon(String state) {
+		if ("Confirmed".equals(state)) {
+			return "&#10003;";
+		}
+		return "Cancelled".equals(state) ? "&#10005;" : "&#9719;";
 	}
 
 	/** The small date tile: WEEKDAY / day / MONTH. */

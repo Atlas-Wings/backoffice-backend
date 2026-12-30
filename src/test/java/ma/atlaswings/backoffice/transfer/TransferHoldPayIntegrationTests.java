@@ -186,6 +186,11 @@ class TransferHoldPayIntegrationTests extends IntegrationTestBase {
 		String waiting = ma.atlaswings.backoffice.booking.ReceiptEmail.text(this.emails
 			.receipt(this.bookingService.forEmail(UUID.fromString(outId)), false));
 		assertThat(waiting).startsWith("Your booking\n").contains("Waiting for confirmation");
+		// The state icons: a clock while it waits, ✓ confirmed, ✕ cancelled.
+		String waitingHtml = ma.atlaswings.backoffice.booking.ReceiptEmail.html(this.emails
+			.receipt(this.bookingService.forEmail(UUID.fromString(outId)), false));
+		assertThat(waitingHtml).contains("&#9719;</span>&nbsp;&nbsp;Waiting for confirmation",
+				"&#10003;</span>&nbsp;&nbsp;Confirmed");
 		// A cancelled leg: shown as cancelled, its money out of the total and of what is left.
 		this.jdbc.update("UPDATE bookings SET status = 'CANCELLED' WHERE reference = ?", back);
 		java.math.BigDecimal outTotal = this.jdbc.queryForObject("SELECT total FROM bookings WHERE reference = ?",
@@ -193,6 +198,9 @@ class TransferHoldPayIntegrationTests extends IntegrationTestBase {
 		String cancelled = ma.atlaswings.backoffice.booking.ReceiptEmail.text(this.emails
 			.receipt(this.bookingService.forEmail(UUID.fromString(outId)), false));
 		assertThat(cancelled).contains("Cancelled", "Total: " + money(outTotal)).doesNotContain("Return · ");
+		assertThat(ma.atlaswings.backoffice.booking.ReceiptEmail.html(this.emails
+			.receipt(this.bookingService.forEmail(UUID.fromString(outId)), false)))
+			.contains("&#10005;</span>&nbsp;&nbsp;Cancelled").doesNotContain("&#10003;</span>&nbsp;&nbsp;Cancelled");
 		// Total = paid + left: only the legs still on.
 		java.math.BigDecimal outPaid = this.jdbc.queryForObject("SELECT amount_paid FROM bookings WHERE reference = ?",
 				java.math.BigDecimal.class, outbound);

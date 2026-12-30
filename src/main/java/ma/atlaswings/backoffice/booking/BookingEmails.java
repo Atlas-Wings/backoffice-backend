@@ -307,8 +307,10 @@ public class BookingEmails {
 			total = (outOff ? BigDecimal.ZERO : nz(b.total())).add(backOff ? BigDecimal.ZERO : nz(back.total()));
 			// Paid = on the legs still on, so total, paid and left add up (money paid on a cancelled leg is the staff's
 			// refund matter, not part of this trip any more).
-			paidNow = (outOff ? BigDecimal.ZERO : nz(price.amountPaid()))
-				.add(backOff ? BigDecimal.ZERO : nz(back.price().amountPaid()));
+			// Every leg cancelled: what the client paid stays shown.
+			boolean allOff = outOff && backOff;
+			paidNow = (outOff && !allOff ? BigDecimal.ZERO : nz(price.amountPaid()))
+				.add(backOff && !allOff ? BigDecimal.ZERO : nz(back.price().amountPaid()));
 			leftNow = (outOff ? BigDecimal.ZERO : nz(price.leftToPay()))
 				.add(backOff ? BigDecimal.ZERO : nz(back.price().leftToPay()));
 			status = statusText(b);

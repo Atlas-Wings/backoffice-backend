@@ -166,13 +166,22 @@ class MyBookingIntegrationTests extends IntegrationTestBase {
 			assertThat(a.get("trip").get("leftToPay").decimalValue()).isEqualByComparingTo("90");
 			this.form.clearLimits();
 		}
-		// One leg cancelled: its own status, and it owes nothing.
-		this.jdbc.update("UPDATE bookings SET status = 'CANCELLED' WHERE id = ?::uuid", backId);
+		// One leg cancelled (money paid on it too): its own status, it owes nothing, and paid counts only the legs
+		// still on, so total = paid + left.
+		this.jdbc.update("UPDATE bookings SET status = 'CANCELLED', amount_paid = 15 WHERE id = ?::uuid", backId);
 		JsonNode a = JSON.readTree(look(out, "emma@example.com", BRAND, "10.3.1.1").body());
 		assertThat(a.get("bookings").get(1).get("status").asString()).isEqualTo("cancelled");
 		assertThat(a.get("bookings").get(0).get("status").asString()).isEqualTo("waiting");
 		assertThat(a.get("trip").get("total").decimalValue()).isEqualByComparingTo("40");
+		assertThat(a.get("trip").get("paid").decimalValue()).isEqualByComparingTo("10");
 		assertThat(a.get("trip").get("leftToPay").decimalValue()).isEqualByComparingTo("30");
+		// Every leg cancelled: what the client paid stays shown.
+		this.jdbc.update("UPDATE bookings SET status = 'CANCELLED' WHERE id = ?::uuid", outId);
+		this.form.clearLimits();
+		JsonNode all = JSON.readTree(look(out, "emma@example.com", BRAND, "10.3.1.2").body());
+		assertThat(all.get("trip").get("total").decimalValue()).isEqualByComparingTo("0");
+		assertThat(all.get("trip").get("paid").decimalValue()).isEqualByComparingTo("25");
+		assertThat(all.get("trip").get("leftToPay").decimalValue()).isEqualByComparingTo("0");
 	}
 
 	@Test

@@ -170,10 +170,15 @@ public class MyBookingService {
 		BigDecimal discount = BigDecimal.ZERO;
 		String promoCode = null;
 		List<Item> items = new ArrayList<>();
+		// Paid = on the legs still on, so total, paid and left add up (as the email); every leg cancelled: what the
+		// client paid stays shown.
+		boolean allCancelled = legs.stream().allMatch((x) -> "CANCELLED".equals(x.status()));
 		for (BookingResponse.Booking b : legs) {
 			boolean cancelled = "CANCELLED".equals(b.status());
 			BookingResponse.Price p = b.price();
-			paid = paid.add(nz(p.amountPaid()));
+			if (!cancelled || allCancelled) {
+				paid = paid.add(nz(p.amountPaid()));
+			}
 			if (!cancelled) {
 				// A cancelled leg costs and owes nothing (only what was paid on it counts).
 				total = total.add(nz(b.total()));
