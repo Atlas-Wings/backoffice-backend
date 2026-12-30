@@ -45,6 +45,31 @@ public final class OptionDefaults {
 		return option != null && option.schedule() != null && "open".equals(option.schedule().mode());
 	}
 
+	/** "No time" (owner, 2026-12-30): a date only, no windows, no start times. */
+	public static boolean none(Option option) {
+		return option != null && option.schedule() != null && "none".equals(option.schedule().mode());
+	}
+
+	/** No start time is chosen: open hours or "No time". */
+	public static boolean noStartTime(Option option) {
+		return open(option) || none(option);
+	}
+
+	/**
+	 * When the option's day ends for the notice rule: open = the end of the latest window (the next day when it
+	 * passes midnight); none = the end of the day (midnight after it).
+	 */
+	public static java.time.LocalDateTime dayEnd(Option option, java.time.LocalDate date) {
+		if (open(option) && option.schedule().windows() != null && !option.schedule().windows().isEmpty()) {
+			int latest = 0;
+			for (ProductRequest.TimeWindow w : option.schedule().windows()) {
+				latest = Math.max(latest, ProductRules.span(w)[1]);
+			}
+			return date.atStartOfDay().plusMinutes(latest);
+		}
+		return date.plusDays(1).atStartOfDay();
+	}
+
 	/** byVehicle (batch 6) or bySeat (batch 13): the booking picks one of the option's vehicles. */
 	public static boolean byVehicle(ProductRequest product, Option option) {
 		return option != null && people(product, option).withVehicles();

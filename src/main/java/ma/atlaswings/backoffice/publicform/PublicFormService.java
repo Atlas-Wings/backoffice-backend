@@ -292,9 +292,11 @@ public class PublicFormService {
 
 	/** At least one start time of the option on that day is after the minimum notice (open: a window end). */
 	private boolean hasTimeAfter(Option option, LocalDate date, Instant earliest) {
-		List<String> times = OptionDefaults.open(option)
-				? option.schedule().windows().stream().map(ProductRequest.TimeWindow::to).toList()
-				: option.startTimes();
+		if (OptionDefaults.noStartTime(option)) {
+			// Open hours: the latest window end (the next day past midnight); no time: the end of the day.
+			return !OptionDefaults.dayEnd(option, date).atZone(this.zone).toInstant().isBefore(earliest);
+		}
+		List<String> times = option.startTimes();
 		for (String time : times) {
 			if (!date.atTime(LocalTime.parse(time)).atZone(this.zone).toInstant().isBefore(earliest)) {
 				return true;
@@ -693,17 +695,15 @@ public class PublicFormService {
 			}
 		}
 		String time = blank(timeText) ? null : timeText.strip();
-		boolean open = OptionDefaults.open(option);
+		boolean open = OptionDefaults.noStartTime(option);
 		if (open) {
-			// Open hours (batch 6): no start time; the notice counts to the end of the last window.
+			// Open hours (batch 6) or no time (2026-12-30): no start time (a sent one is ignored); the notice counts
+			// to the end of the latest window (the next day past midnight), or to the end of the day.
 			time = null;
-			if (date != null && !reasons.containsKey("date")) {
-				List<ProductRequest.TimeWindow> windows = option.schedule().windows();
-				String last = windows.get(windows.size() - 1).to();
-				if (date.atTime(LocalTime.parse(last)).atZone(this.zone)
-					.isBefore(now.plusHours(settings.dates().minNoticeHours()))) {
-					reasons.put("date", "too_soon");
-				}
+			if (date != null && !reasons.containsKey("date")
+					&& OptionDefaults.dayEnd(option, date).atZone(this.zone)
+						.isBefore(now.plusHours(settings.dates().minNoticeHours()))) {
+				reasons.put("date", "too_soon");
 			}
 		}
 		else if (time == null) {

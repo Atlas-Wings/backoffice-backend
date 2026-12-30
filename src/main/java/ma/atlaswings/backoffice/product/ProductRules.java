@@ -540,9 +540,13 @@ final class ProductRules {
 			return new ProductRequest.OptionSchedule(days, "fixed", startTimes(value.times(), path + ".times", reasons),
 					List.of(), null);
 		}
+		// Owner, 2026-12-30 (option-times A): "No time" = a date only; the weekdays are the open days.
+		if ("none".equals(value.mode())) {
+			return new ProductRequest.OptionSchedule(days, "none", List.of(), List.of(), null);
+		}
 		boolean open = "open".equals(value.mode());
 		if (!"repeating".equals(value.mode()) && !open) {
-			reasons.add(path + ".mode: fixed, repeating or open");
+			reasons.add(path + ".mode: fixed, repeating, open or none");
 			return new ProductRequest.OptionSchedule(days, "fixed", List.of(), List.of(), null);
 		}
 		List<ProductRequest.TimeWindow> windows = new ArrayList<>();
@@ -558,7 +562,12 @@ final class ProductRules {
 				if (!HH_MM.matcher(from).matches() || !HH_MM.matcher(to).matches()) {
 					reasons.add(w + ": from and to \"HH:mm\"");
 				}
-				else if (from.compareTo(to) >= 0) {
+				else if (from.equals(to)) {
+					reasons.add(w + ": use two different times");
+				}
+				// Owner, 2026-12-30 (option-times B): open hours may end the next day (18:00–03:00, 18:00–00:00).
+				// Repeating times past midnight come later (pilot: sized first).
+				else if (from.compareTo(to) > 0 && !open) {
 					reasons.add(w + ".to: after from");
 				}
 				else {
@@ -566,11 +575,8 @@ final class ProductRules {
 				}
 			}
 			windows.sort(Comparator.comparing(ProductRequest.TimeWindow::from));
-			for (int i = 1; i < windows.size(); i++) {
-				if (windows.get(i).from().compareTo(windows.get(i - 1).to()) <= 0) {
-					reasons.add(path + ".windows: they overlap");
-					break;
-				}
+			if (overlap(windows)) {
+				reasons.add(path + ".windows: they overlap");
 			}
 		}
 		if (open) {
@@ -595,7 +601,7 @@ final class ProductRules {
 	 * open = none (the customer comes any time in a window).
 	 */
 	static List<String> generated(ProductRequest.OptionSchedule schedule) {
-		if (schedule == null || "open".equals(schedule.mode())) {
+		if (schedule == null || "open".equals(schedule.mode()) || "none".equals(schedule.mode())) {
 			return List.of();
 		}
 		if (!"repeating".equals(schedule.mode())) {
@@ -617,6 +623,32 @@ final class ProductRules {
 
 	private static List<String> startTimes(ProductRequest.OptionSchedule schedule) {
 		return generated(schedule);
+	}
+
+	/**
+	 * Windows that touch or overlap, around the clock: one that ends the next day (to before from) runs on past
+	 * midnight, and the same windows come back every open day (18:00–03:00 overlaps 01:00–05:00 and 02:00–04:00).
+	 */
+	static boolean overlap(List<ProductRequest.TimeWindow> windows) {
+		for (int i = 0; i < windows.size(); i++) {
+			for (int j = i + 1; j < windows.size(); j++) {
+				int[] a = span(windows.get(i));
+				int[] b = span(windows.get(j));
+				for (int shift = -1440; shift <= 1440; shift += 1440) {
+					if (a[0] <= b[1] + shift && b[0] + shift <= a[1]) {
+						return true;
+					}
+				}
+			}
+		}
+		return false;
+	}
+
+	/** A window in minutes from its day's start; one that ends the next day ends after 1440. */
+	static int[] span(ProductRequest.TimeWindow w) {
+		int from = minutes(w.from());
+		int to = minutes(w.to());
+		return new int[] { from, (to <= from) ? to + 1440 : to };
 	}
 
 	private static int minutes(String hhmm) {

@@ -147,7 +147,7 @@ class SchedulePeopleInfoIntegrationTests extends IntegrationTestBase {
 		assertThat(bad.body()).contains("options[0].schedule.weekdays: each one of mon, tue, wed, thu, fri, sat, sun",
 				"options[0].schedule.windows[2].to: after from", "options[0].schedule.windows: they overlap",
 				"options[0].schedule.everyMinutes: 15, 30, 45 or 60", "options[1].schedule.weekdays: 1 to 7 days",
-				"options[1].schedule.times: 1 to 48 times", "options[2].schedule.mode: fixed, repeating or open");
+				"options[1].schedule.times: 1 to 48 times", "options[2].schedule.mode: fixed, repeating, open or none");
 	}
 
 	@Test

@@ -32,7 +32,10 @@ public final class TimeSlots {
 		if (schedule != null && "open".equals(schedule.mode()) && schedule.windows() != null) {
 			for (ProductRequest.TimeWindow w : schedule.windows()) {
 				windows.add(w.from());
-				windows.add(w.to());
+				// A window that ends the next day (18:00–03:00): its end is not a time of this day's range.
+				if (w.to().compareTo(w.from()) > 0) {
+					windows.add(w.to());
+				}
 			}
 		}
 		return new Used(starts, windows);

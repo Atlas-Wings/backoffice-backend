@@ -999,7 +999,8 @@ public class BookingService {
 				d.reasons.add("startTime: HH:mm");
 			}
 		}
-		else if (OptionDefaults.open(option)) {
+		else if (OptionDefaults.noStartTime(option)) {
+			// Open hours or "No time": the booking has no start time.
 			startTime = null;
 		}
 		else if (timeMissing) {
