@@ -216,8 +216,8 @@ class OptionTimesIntegrationTests extends IntegrationTestBase {
 		Client owner = loggedIn("owner@example.com");
 		// Form settings › Time slots must allow night starts (00:00–23:45); 01:00 outside the range is refused as usual.
 		this.jdbc.update("""
-				UPDATE form_settings SET settings = jsonb_set(jsonb_set(settings, '{dates,firstSlot}', '"00:00"'),
-				  '{dates,lastSlot}', '"23:45"') WHERE id = 1""");
+				UPDATE form_settings SET settings = jsonb_set(settings, '{dates}', coalesce(settings -> 'dates', '{}'::jsonb)
+				  || '{"firstSlot": "00:00", "lastSlot": "23:45"}', true) WHERE id = 1""");
 		HttpResponse<String> made = owner.post("/api/products", product(option("Day and night",
 				repeating("[{\"from\":\"09:00\",\"to\":\"12:00\"},{\"from\":\"18:00\",\"to\":\"03:00\"}]"))));
 		assertThat(made.statusCode()).as(made.body()).isEqualTo(201);
