@@ -211,9 +211,10 @@ public final class BookingResponse {
 		return null;
 	}
 
-	/** "18:00–03:00 (next day)" when it ends after midnight. */
+	/** "18:00–03:00 (next day)" when it ends after midnight; "18:00–00:00" (ends at midnight) as it is. */
 	public static String window(ma.atlaswings.backoffice.product.ProductRequest.TimeWindow w) {
-		return w.from() + "–" + w.to() + ((w.to().compareTo(w.from()) <= 0) ? " (next day)" : "");
+		boolean nextDay = w.to().compareTo(w.from()) <= 0 && !"00:00".equals(w.to());
+		return w.from() + "–" + w.to() + (nextDay ? " (next day)" : "");
 	}
 
 	/**

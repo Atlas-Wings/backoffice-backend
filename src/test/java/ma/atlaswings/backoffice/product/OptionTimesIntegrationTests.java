@@ -273,6 +273,11 @@ class OptionTimesIntegrationTests extends IntegrationTestBase {
 
 	@Test
 	void theRealMomentOfANextDayStart() {
+		// A time slot that ends at midnight is not "(next day)"; one that ends after it is.
+		assertThat(ma.atlaswings.backoffice.booking.BookingResponse.window(new ProductRequest.TimeWindow("18:00", "00:00")))
+			.isEqualTo("18:00–00:00");
+		assertThat(ma.atlaswings.backoffice.booking.BookingResponse.window(new ProductRequest.TimeWindow("18:00", "03:00")))
+			.isEqualTo("18:00–03:00 (next day)");
 		LocalDate friday = LocalDate.of(2027, 1, 8);
 		assertThat(OptionDefaults.start(friday, "01:00", true)).isEqualTo(friday.plusDays(1).atTime(1, 0));
 		assertThat(OptionDefaults.start(friday, "18:00", false)).isEqualTo(friday.atTime(18, 0));
