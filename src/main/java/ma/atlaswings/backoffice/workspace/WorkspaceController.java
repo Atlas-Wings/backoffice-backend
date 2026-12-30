@@ -41,7 +41,7 @@ public class WorkspaceController {
 	@Operation(summary = "The workspace look (public)",
 			description = "{faviconUrl, appearance, companyName, formAppearance}: no login, so the login page looks "
 					+ "like the app. formAppearance: the public forms' look (Form settings > Appearance: accent, size, "
-					+ "font, header, corners, background), the same object the booking and transfer forms get, so their "
+					+ "font, header, corners, background, carPanel, accentText), the same object the booking and transfer forms get, so their "
 					+ "loader has the colour on a first visit. Cached 60 s. "
 					+ "companyName: the provider's name for the forms (\"by Atlas Wings\"). faviconUrl: "
 					+ "\"/api/public/favicon?v=…\" or null (default icon). appearance: the same fields as "

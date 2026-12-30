@@ -450,11 +450,70 @@ class SpotHoldIntegrationTests extends IntegrationTestBase {
 	}
 
 	@Test
+	void theTextOnTheAccentIsTheOwnersChoice() throws Exception {
+		// Owner, 2026-12-30: appearance.accentText white (default, today) or dark; no automatic rule.
+		Client owner = loggedIn("owner@example.com");
+		assertThat(ok(owner.get("/api/config/form-settings")).get("appearance").get("accentText").asString())
+			.isEqualTo("white");
+		// An old saved row without it: white.
+		this.jdbc.update("UPDATE form_settings SET settings = settings #- '{appearance,accentText}' WHERE id = 1");
+		assertThat(ok(owner.get("/api/config/form-settings")).get("appearance").get("accentText").asString())
+			.isEqualTo("white");
+		// Any other value: 400 with a reason, nothing saved.
+		for (String bad : new String[] { "\"black\"", "\"#1d1d1f\"", "null", "1" }) {
+			HttpResponse<String> refused = owner.put("/api/config/form-settings",
+					"{\"appearance\":{\"accentText\":" + bad + "}}");
+			assertThat(refused.statusCode()).as(bad).isEqualTo(400);
+			assertThat(refused.body()).as(bad).contains("appearance.accentText: white or dark");
+		}
+		// Dark: saved alone, nothing else changes.
+		JsonNode before = ok(owner.get("/api/config/form-settings"));
+		JsonNode dark = ok(owner.put("/api/config/form-settings", "{\"appearance\":{\"accentText\":\"dark\"}}"));
+		assertThat(dark.get("appearance").get("accentText").asString()).isEqualTo("dark");
+		JsonNode after = ok(owner.get("/api/config/form-settings"));
+		assertThat(((tools.jackson.databind.node.ObjectNode) after.get("appearance").deepCopy()).put("accentText", "white"))
+			.isEqualTo(before.get("appearance"));
+		// Everywhere the look goes: the booking form, the transfer form, the workspace.
+		assertThat(ok(client().get("/api/public/form?brand=" + BRAND + "&product=" + this.productId))
+			.get("formSettings").get("appearance").get("accentText").asString()).isEqualTo("dark");
+		assertThat(JSON.readTree(client().get("/api/public/transfer/settings?brand=" + BRAND).body())
+			.get("appearance").get("accentText").asString()).isEqualTo("dark");
+		assertThat(ok(client().get("/api/public/workspace")).get("formAppearance").get("accentText").asString())
+			.isEqualTo("dark");
+		// The form-off answers (410) too.
+		ok(owner.patch("/api/config/booking-forms/booking/active", "{\"active\":false}"));
+		HttpResponse<String> off = client().get("/api/public/form?brand=" + BRAND + "&product=" + this.productId);
+		assertThat(off.statusCode()).isEqualTo(410);
+		assertThat(JSON.readTree(off.body()).get("appearance").get("accentText").asString()).isEqualTo("dark");
+		String transfer = this.jdbc.queryForObject("SELECT settings::text FROM transfer_settings WHERE id = 1",
+				String.class);
+		try {
+			this.jdbc.update("UPDATE transfer_settings SET settings = jsonb_set(settings, '{general,active}', 'false') "
+					+ "WHERE id = 1");
+			matchTransferSwitch();
+			HttpResponse<String> transferOff = client().get("/api/public/transfer/settings?brand=" + BRAND);
+			assertThat(transferOff.statusCode()).isEqualTo(410);
+			assertThat(JSON.readTree(transferOff.body()).get("appearance").get("accentText").asString())
+				.isEqualTo("dark");
+		}
+		finally {
+			this.jdbc.update("UPDATE transfer_settings SET settings = ?::jsonb WHERE id = 1", transfer);
+			matchTransferSwitch();
+		}
+		// A full save without it keeps it; white goes back.
+		ok(owner.put("/api/config/form-settings", settings(15)));
+		assertThat(ok(owner.get("/api/config/form-settings")).get("appearance").get("accentText").asString())
+			.isEqualTo("dark");
+		assertThat(ok(owner.put("/api/config/form-settings", "{\"appearance\":{\"accentText\":\"white\"}}"))
+			.get("appearance").get("accentText").asString()).isEqualTo("white");
+	}
+
+	@Test
 	void theFormsLookIsASetting() throws Exception {
 		Client owner = loggedIn("owner@example.com");
 		// Defaults: what the forms use today.
 		assertThat(ok(owner.get("/api/config/form-settings")).get("appearance").toString())
-			.isEqualTo("{\"accent\":\"#008768\",\"size\":90,\"font\":\"jakarta\",\"header\":\"logo_name\",\"corners\":\"" + CORNERS + "\",\"background\":null,\"carPanel\":null}");
+			.isEqualTo("{\"accent\":\"#008768\",\"size\":90,\"font\":\"jakarta\",\"header\":\"logo_name\",\"corners\":\"" + CORNERS + "\",\"background\":null,\"carPanel\":null,\"accentText\":\"white\"}");
 		String base = settings(15);
 		java.util.function.Function<String, String> with = (look) -> base.substring(0, base.length() - 1)
 				+ ",\"appearance\":" + look + "}";
@@ -479,7 +538,7 @@ class SpotHoldIntegrationTests extends IntegrationTestBase {
 		}
 		ok(owner.put("/api/config/form-settings", with.apply("{\"accent\":\"#1D4ED8\",\"size\":110,\"font\":\"inter\"}")));
 		assertThat(saved.get("appearance").toString())
-			.isEqualTo("{\"accent\":\"#1d4ed8\",\"size\":110,\"font\":\"inter\",\"header\":\"logo_name\",\"corners\":\"" + CORNERS + "\",\"background\":null,\"carPanel\":null}");
+			.isEqualTo("{\"accent\":\"#1d4ed8\",\"size\":110,\"font\":\"inter\",\"header\":\"logo_name\",\"corners\":\"" + CORNERS + "\",\"background\":null,\"carPanel\":null,\"accentText\":\"white\"}");
 		assertThat(ok(client().get("/api/public/form?brand=" + BRAND + "&product=" + this.productId)).get("formSettings")
 			.get("appearance").get("accent").asString()).isEqualTo("#1d4ed8");
 		// Size: 50 to 150 in steps of 5; the transfer form reads the same settings.
@@ -519,7 +578,7 @@ class SpotHoldIntegrationTests extends IntegrationTestBase {
 		ok(owner.put("/api/config/form-settings", base));
 		ok(owner.put("/api/config/form-settings", with.apply("{\"size\":100}")));
 		assertThat(ok(owner.get("/api/config/form-settings")).get("appearance").toString())
-			.isEqualTo("{\"accent\":\"#1d4ed8\",\"size\":100,\"font\":\"inter\",\"header\":\"logo_only\",\"corners\":\"" + CORNERS + "\",\"background\":null,\"carPanel\":null}");
+			.isEqualTo("{\"accent\":\"#1d4ed8\",\"size\":100,\"font\":\"inter\",\"header\":\"logo_only\",\"corners\":\"" + CORNERS + "\",\"background\":null,\"carPanel\":null,\"accentText\":\"white\"}");
 
 		// The car panel colour (owner, 2026-12-30, car-panel-colour/contract.md): null = the accent; any #rrggbb, no
 		// contrast rule; saved alone from the Vehicle classes page, nothing else changes.

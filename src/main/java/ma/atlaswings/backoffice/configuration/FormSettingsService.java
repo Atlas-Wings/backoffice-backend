@@ -305,7 +305,8 @@ public class FormSettingsService {
 			reasons.add("appearance: required object");
 			return before;
 		}
-		keys(node, "appearance.", Set.of("accent", "size", "font", "header", "corners", "background", "carPanel"),
+		keys(node, "appearance.", Set.of("accent", "size", "font", "header", "corners", "background", "carPanel",
+				"accentText"),
 				reasons);
 		String accent = before.accent();
 		if (node.has("accent")) {
@@ -374,7 +375,10 @@ public class FormSettingsService {
 				}
 			}
 		}
-		return new FormSettings.Appearance(accent, size, font, header, corners, background, carPanel);
+		// Owner, 2026-12-30: the text and icons on the accent, the owner's choice (no automatic rule). Left out = kept.
+		String accentText = choice(node, "accentText", FormSettings.Appearance.ACCENT_TEXTS, before.accentText(),
+				"appearance.accentText: white or dark", reasons);
+		return new FormSettings.Appearance(accent, size, font, header, corners, background, carPanel, accentText);
 	}
 
 	/** One of a fixed list; left out = kept. */
@@ -430,6 +434,7 @@ public class FormSettingsService {
 		String corners = node.path("corners").asString(d.corners());
 		String background = node.path("background").isString() ? node.path("background").asString() : null;
 		String carPanel = node.path("carPanel").isString() ? node.path("carPanel").asString() : null;
+		String accentText = node.path("accentText").asString(d.accentText());
 		return new FormSettings.Appearance(accent.matches("#[0-9a-fA-F]{6}") ? accent : d.accent(),
 				FormSettings.Appearance.validSize(size) ? size : d.size(),
 				FormSettings.Appearance.FONTS.contains(font) ? font : d.font(),
@@ -437,7 +442,8 @@ public class FormSettingsService {
 				FormSettings.Appearance.CORNERS.contains(corners) ? corners : d.corners(),
 				(background != null && FormSettings.Appearance.BACKGROUNDS.contains(background)) ? background : null,
 				(carPanel != null && carPanel.matches("#[0-9a-fA-F]{6}")) ? carPanel.toLowerCase(java.util.Locale.ROOT)
-						: null);
+						: null,
+				FormSettings.Appearance.ACCENT_TEXTS.contains(accentText) ? accentText : d.accentText());
 	}
 
 	/** The stored payment section; missing (older saves) = off, no deposit, 30 minutes. */
@@ -574,9 +580,21 @@ public class FormSettingsService {
 		 * @param background white, warm or grey; null = each form's own look (booking white, transfer warm)
 		 * @param carPanel the panel behind every car image, "#rrggbb" (no contrast rule); null = the accent
 		 * (owner, 2026-12-30)
+		 * @param accentText the text and icons on the accent: white (default, today) or dark (#1d1d1f); the owner's
+		 * choice (owner, 2026-12-30)
 		 */
 		public record Appearance(String accent, int size, String font, String header, String corners,
-				String background, String carPanel) {
+				String background, String carPanel, String accentText) {
+
+			/** White (default) or dark #1d1d1f. */
+			public static final List<String> ACCENT_TEXTS = List.of("white", "dark");
+
+			public static final String DEFAULT_ACCENT_TEXT = "white";
+
+			public Appearance(String accent, int size, String font, String header, String corners,
+					String background, String carPanel) {
+				this(accent, size, font, header, corners, background, carPanel, DEFAULT_ACCENT_TEXT);
+			}
 
 			public Appearance(String accent, int size, String font, String header, String corners,
 					String background) {
