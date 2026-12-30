@@ -2,7 +2,6 @@ package ma.atlaswings.backoffice.booking;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
-import java.time.LocalTime;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
@@ -435,18 +434,9 @@ public class BookingEmails {
 		if (!(hours instanceof Number h) || b.tripDate() == null) {
 			return null;
 		}
-		LocalTime start = LocalTime.MIDNIGHT;
-		try {
-			if (b.startTime() != null && !b.startTime().isBlank()) {
-				start = LocalTime.parse(b.startTime().strip());
-			}
-		}
-		catch (RuntimeException ex) {
-			start = LocalTime.MIDNIGHT;
-		}
-		// A start after midnight (next day) counts from the real moment.
-		ZonedDateTime until = ZonedDateTime.of(b.startsNextDay() ? b.tripDate().plusDays(1) : b.tripDate(), start,
-				this.zone).minusHours(h.longValue());
+		// One rule (BookingResponse.tripStart): the start time (next day after midnight), a time slot's first window,
+		// else 00:00 — the same moment the booking form tells the client.
+		ZonedDateTime until = b.tripStart().atZone(this.zone).minusHours(h.longValue());
 		return until.format(UNTIL);
 	}
 

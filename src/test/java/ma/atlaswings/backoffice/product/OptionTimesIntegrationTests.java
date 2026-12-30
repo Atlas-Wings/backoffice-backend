@@ -320,4 +320,40 @@ class OptionTimesIntegrationTests extends IntegrationTestBase {
 		assertThat(booking.get("cardText").asString()).contains("Time slot: 18:00–03:00 (next day)");
 	}
 
+	@Test
+	void freeCancellationCountsFromTheTimeSlotStart() throws Exception {
+		LocalDate trip = LocalDate.of(2027, 1, 3);
+		List<ProductRequest.TimeWindow> slot = List.of(new ProductRequest.TimeWindow("18:00", "03:00"));
+		// A time slot: its first window's start; "No time" and old bookings: 00:00; a next-day start: the next day.
+		assertThat(ma.atlaswings.backoffice.booking.BookingResponse.tripStart(trip, null, false, "open", slot))
+			.isEqualTo(trip.atTime(18, 0));
+		assertThat(ma.atlaswings.backoffice.booking.BookingResponse.tripStart(trip, null, false, "none", null))
+			.isEqualTo(trip.atStartOfDay());
+		assertThat(ma.atlaswings.backoffice.booking.BookingResponse.tripStart(trip, null, false, null, null))
+			.isEqualTo(trip.atStartOfDay());
+		assertThat(ma.atlaswings.backoffice.booking.BookingResponse.tripStart(trip, "01:00", true, "repeating", null))
+			.isEqualTo(trip.plusDays(1).atTime(1, 0));
+
+		// The email says what the booking form says: 24 h before 18:00.
+		Client owner = loggedIn("owner@example.com");
+		String body = product(option("Night", open("[{\"from\":\"18:00\",\"to\":\"03:00\"}]")));
+		HttpResponse<String> made = owner.post("/api/products",
+				body.substring(0, body.lastIndexOf('}')) + ",\"freeCancellationHours\":24}");
+		assertThat(made.statusCode()).as(made.body()).isEqualTo(201);
+		JsonNode p = JSON.readTree(made.body());
+		HttpResponse<String> sent = client().post("/api/public/requests", """
+				{"productRef":"%s","brandId":"%s","optionId":"%s","date":"%s","tickets":{"traveler":1},
+				 "fullName":"Emma Laurent","phone":{"country":"FR","e164":"+33612345678"},"email":"emma@example.com",
+				 "language":"en","website":"","startedAt":"%s"}"""
+			.formatted(p.get("id").asString(), BRAND, p.get("options").get(0).get("id").asString(), this.day,
+					Instant.now().minusSeconds(60)));
+		assertThat(sent.statusCode()).as(sent.body()).isEqualTo(201);
+		assertThat(this.bookingEmails.awaitSent(java.time.Duration.ofSeconds(10))).isTrue();
+		String until = this.day.minusDays(1).atTime(18, 0)
+			.format(java.time.format.DateTimeFormatter.ofPattern("EEE d MMM, HH:mm", java.util.Locale.UK));
+		assertThat(this.mails.to("owner@example.com").get(0).html()).contains(until)
+			.doesNotContain(this.day.minusDays(1).atStartOfDay()
+				.format(java.time.format.DateTimeFormatter.ofPattern("EEE d MMM, HH:mm", java.util.Locale.UK)));
+	}
+
 }

@@ -189,6 +189,12 @@ public final class BookingResponse {
 			ma.atlaswings.backoffice.billing.Billing.BookingDocs billing, boolean startsNextDay, String scheduleMode,
 			List<ma.atlaswings.backoffice.product.ProductRequest.TimeWindow> scheduleWindows) {
 
+		/** When the trip starts, for the free-cancellation deadline: see {@link BookingResponse#tripStart}. */
+		public java.time.LocalDateTime tripStart() {
+			return BookingResponse.tripStart(this.tripDate, this.startTime, this.startsNextDay, this.scheduleMode,
+					this.scheduleWindows);
+		}
+
 		/** The time as shown (owner, 2026-12-30): see {@link BookingResponse#timeText}. */
 		public String timeText() {
 			return BookingResponse.timeText(this.startTime, this.startsNextDay, this.scheduleMode, this.scheduleWindows);
@@ -209,6 +215,32 @@ public final class BookingResponse {
 			return "Time slot: " + String.join(", ", windows.stream().map(BookingResponse::window).toList());
 		}
 		return null;
+	}
+
+	/**
+	 * When a booking's trip starts (the free-cancellation deadline counts back from it; owner, 2026-12-30): the start
+	 * time (the next day for a start after midnight); a time slot ("open") = its first window's start, as the booking
+	 * form tells the client; "No time" and old bookings without a time = 00:00 of the trip date.
+	 */
+	public static java.time.LocalDateTime tripStart(java.time.LocalDate date, String startTime, boolean nextDay,
+			String mode, List<ma.atlaswings.backoffice.product.ProductRequest.TimeWindow> windows) {
+		java.time.LocalTime at = java.time.LocalTime.MIDNIGHT;
+		try {
+			if (startTime != null && !startTime.isBlank()) {
+				at = java.time.LocalTime.parse(startTime.strip());
+			}
+			else if ("open".equals(mode) && windows != null && !windows.isEmpty()) {
+				at = java.time.LocalTime.parse(windows.stream()
+					.map(ma.atlaswings.backoffice.product.ProductRequest.TimeWindow::from)
+					.min(String::compareTo)
+					.orElseThrow());
+			}
+		}
+		catch (RuntimeException ex) {
+			at = java.time.LocalTime.MIDNIGHT;
+		}
+		java.time.LocalDateTime start = date.atTime(at);
+		return (nextDay && startTime != null && !startTime.isBlank()) ? start.plusDays(1) : start;
 	}
 
 	/** "18:00–03:00 (next day)" when it ends after midnight; "18:00–00:00" (ends at midnight) as it is. */
