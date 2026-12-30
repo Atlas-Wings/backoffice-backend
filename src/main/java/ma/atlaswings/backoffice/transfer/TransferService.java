@@ -382,9 +382,41 @@ public class TransferService {
 
 	// ---------------------------------------------------------------- holds (design/transfer-hold-pay)
 
+	/**
+	 * What a hold keeps: its price and (2026-12-30) the routes it was priced on, so the request stores the same km
+	 * and minutes even when the route source changed since (Google back after a pause, OSRM down...).
+	 */
+	private String heldText(Price price, Trip trip) {
+		tools.jackson.databind.node.ObjectNode node = this.json.valueToTree(price);
+		tools.jackson.databind.node.ObjectNode routes = node.putObject(HELD_ROUTES);
+		routes.set("outbound", this.json.valueToTree(trip.outbound()));
+		if (trip.returnLeg() != null) {
+			routes.set("return", this.json.valueToTree(trip.returnLeg()));
+		}
+		return this.json.writeValueAsString(node);
+	}
+
+	private static final String HELD_ROUTES = "routes";
+
+	/** The trip with the hold's routes (a hold made before 2026-12-30 has none: the trip as it is). */
+	private Trip heldRoutes(Trip trip, String text) {
+		tools.jackson.databind.JsonNode routes = this.json.readTree(text).path(HELD_ROUTES);
+		if (trip == null || !routes.has("outbound")) {
+			return trip;
+		}
+		TransferRouter.Route outbound = this.json.treeToValue(routes.get("outbound"), TransferRouter.Route.class);
+		TransferRouter.Route back = (trip.returnLeg() != null && routes.has("return"))
+				? this.json.treeToValue(routes.get("return"), TransferRouter.Route.class) : trip.returnLeg();
+		return new Trip(trip.type(), trip.roundTrip(), trip.from(), trip.to(), trip.pickup(), trip.returnPickup(),
+				outbound, back, trip.adults(), trip.children(), trip.bags(), trip.golfBags(), trip.extras(),
+				trip.product(), trip.zoneExtra(), trip.zoneName());
+	}
+
 	/** A hold's stored price, with exact amounts on the extra lines. */
 	private Price heldPrice(String text) {
-		Price p = this.json.readValue(text, Price.class);
+		tools.jackson.databind.node.ObjectNode node = (tools.jackson.databind.node.ObjectNode) this.json.readTree(text);
+		node.remove(HELD_ROUTES);
+		Price p = this.json.treeToValue(node, Price.class);
 		List<Map<String, Object>> lines = new ArrayList<>();
 		for (Map<String, Object> line : p.extraLines()) {
 			Map<String, Object> copy = new LinkedHashMap<>(line);
@@ -511,8 +543,8 @@ public class TransferService {
 			throw new PublicFormException(HttpStatus.TOO_MANY_REQUESTS, "too_many_holds",
 					"You are already holding spots. Finish or release them first.");
 		}
-		String token = this.holds.create(brand.id(), tripKey(in, car), car.id(), this.json.writeValueAsString(price),
-				visitor, expiresAt);
+		String token = this.holds.create(brand.id(), tripKey(in, car), car.id(), heldText(price, trip), visitor,
+				expiresAt);
 		return new TransferResponse.HoldCreated(token, expiresAt, now, minutes, price.view(rule(s)));
 	}
 
@@ -629,6 +661,9 @@ public class TransferService {
 		// The price, again on the server, and the bookings (one per leg).
 		// With a hold: the price it keeps (the same amounts, whatever changed since).
 		Price price = (hold != null) ? heldPrice(hold.price()) : price(s, trip, car);
+		if (hold != null) {
+			trip = heldRoutes(trip, hold.price());
+		}
 		UUID productId = this.catalog.productId();
 		TransferCatalog.Option option = TransferCatalog.OPTIONS.get(trip.type());
 		Map<String, Object> details = new LinkedHashMap<>();

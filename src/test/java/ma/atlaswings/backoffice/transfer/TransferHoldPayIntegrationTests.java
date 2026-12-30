@@ -35,6 +35,12 @@ class TransferHoldPayIntegrationTests extends IntegrationTestBase {
 	@Autowired
 	private TransferPublicController form;
 
+	@Autowired
+	private TransferRouter router;
+
+	@Autowired
+	private ma.atlaswings.backoffice.FakeRouteClient roads;
+
 	private String sedan;
 
 	private String original;
@@ -127,9 +133,52 @@ class TransferHoldPayIntegrationTests extends IntegrationTestBase {
 		return "/api/public/transfer/requests?brand=" + BRAND;
 	}
 
+	private static JsonNode ok(HttpResponse<String> response) {
+		assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
+		return JSON.readTree(response.body());
+	}
+
 	private static JsonNode created(HttpResponse<String> response) {
 		assertThat(response.statusCode()).as(response.body()).isEqualTo(201);
 		return JSON.readTree(response.body());
+	}
+
+	@Test
+	void theRequestKeepsTheHoldsDistanceWhenTheRouteChanges() throws Exception {
+		// Owner, 2026-12-30: Google first, OpenStreetMap as the fallback. The route source can change between the
+		// hold and the request (Google back after a pause, a cache ending): the hold's km, minutes and price stay.
+		this.router.forget();
+		this.roads.reset();
+		try {
+			String trip = trip("oneWay", 2, "");
+			Client visitor = client().header("X-Forwarded-For", "10.0.7.9");
+			JsonNode quote = ok(visitor.post("/api/public/transfer/quote?brand=" + BRAND, trip));
+			JsonNode seen = quote.get("route").get("outbound");
+			assertThat(seen.get("source").asString()).isEqualTo("osrm");
+			JsonNode held = created(visitor.post(holds(), trip));
+			java.math.BigDecimal price = held.get("price").get("total").decimalValue();
+			// The road is now longer (another source): a new quote costs more.
+			this.router.forget();
+			this.roads.factor = 2.0;
+			JsonNode later = ok(visitor.post("/api/public/transfer/quote?brand=" + BRAND, trip));
+			assertThat(later.get("route").get("outbound").get("km").asDouble()).isGreaterThan(seen.get("km").asDouble());
+			assertThat(later.get("vehicles").get(0).get("price").get("total").decimalValue()).isGreaterThan(price);
+			// The request with the hold: the held price, and the km and minutes the client saw.
+			JsonNode sent = created(visitor.post(requests(), request(trip,
+					"\"holdToken\":\"" + held.get("token").asString() + "\",\"payment\":\"full\",")));
+			assertThat(total(sent)).isEqualByComparingTo(price);
+			java.util.Map<String, Object> stored = this.jdbc.queryForMap("""
+					SELECT (transfer ->> 'km')::numeric AS km, (transfer ->> 'minutes')::int AS minutes,
+					       transfer ->> 'routeSource' AS source
+					  FROM bookings WHERE reference = ?""", sent.get("reference").asString());
+			assertThat(((java.math.BigDecimal) stored.get("km")).doubleValue()).isEqualTo(seen.get("km").asDouble());
+			assertThat(stored.get("minutes")).isEqualTo(seen.get("minutes").asInt());
+			assertThat(stored.get("source")).isEqualTo("osrm");
+		}
+		finally {
+			this.roads.reset();
+			this.router.forget();
+		}
 	}
 
 	@Test

@@ -43,6 +43,9 @@ class TransferFormIntegrationTests extends IntegrationTestBase {
 	@Autowired
 	private ma.atlaswings.backoffice.booking.BookingEmails bookingEmails;
 
+	@Autowired
+	private TransferRouter router;
+
 	private String sedan;
 
 	private String van;
@@ -158,10 +161,12 @@ class TransferFormIntegrationTests extends IntegrationTestBase {
 		assertThat(publicSettings.get("airports").get(0).has("fee")).isFalse();
 		assertThat(publicSettings.get("texts").get("trustLine").asString()).isEqualTo("Fixed price · Meet & greet");
 
-		// One way, airport -> address 0.1 degree north: 11.12 km x 1.3 = 14.5 km.
+		// One way, airport -> address 0.1 degree north: 11.12 km x 1.3 = 14.5 km (the OSRM fake: no Google key in
+		// tests, so OpenStreetMap roads; owner, 2026-12-30).
+		this.router.forget();
 		JsonNode oneWay = ok(visitor.post(quote(), trip("oneWay", 2, 2, "10:00", null, "")));
 		assertThat(oneWay.get("route").get("outbound").get("km").asDouble()).isEqualTo(14.5);
-		assertThat(oneWay.get("route").get("outbound").get("source").asString()).isEqualTo("estimate");
+		assertThat(oneWay.get("route").get("outbound").get("source").asString()).isEqualTo("osrm");
 		JsonNode cheapest = oneWay.get("vehicles").get(0);
 		// Sedan: max(25, 5 + 14.5 x 1) = 25, + airport fee 5 = 30. Van: 10 + 14.5 x 2 = 39, + 5 = 44.
 		assertThat(cheapest.get("name").asString()).isEqualTo("Test T sedan");
