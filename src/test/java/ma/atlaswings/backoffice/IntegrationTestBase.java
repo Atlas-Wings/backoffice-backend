@@ -130,9 +130,16 @@ public abstract class IntegrationTestBase {
 		return body.substring(0, body.length() - 1) + extra + "}";
 	}
 
+	/** The Forms table's on/off switches before the test (shared by every class: put back after each test). */
+	private java.util.Map<String, Boolean> formSwitchesBefore = java.util.Map.of();
+
 	@BeforeEach
 	void cleanState() throws IOException {
 		tagsJdbc = this.jdbc;
+		java.util.Map<String, Boolean> switches = new java.util.HashMap<>();
+		this.jdbc.query("SELECT key, active FROM booking_forms",
+				(rs) -> { switches.put(rs.getString("key"), rs.getBoolean("active")); });
+		this.formSwitchesBefore = switches;
 		// Booking emails of the last test still on their way: let them land before the mails are cleared.
 		this.bookingEmails.awaitSent(java.time.Duration.ofSeconds(10));
 		this.mails.delayMillis = 0;
@@ -484,6 +491,17 @@ public abstract class IntegrationTestBase {
 			return new FakeRouteClient();
 		}
 
+	}
+
+	/**
+	 * The shared form switches as they were before the test: a class that turns a form off (or copies an old
+	 * settings value into the transfer one with {@link #matchTransferSwitch}) never leaves it off for the classes
+	 * after it. Runs after the class's own clean-up.
+	 */
+	@org.junit.jupiter.api.AfterEach
+	void putBackTheFormSwitches() {
+		this.formSwitchesBefore.forEach((key, active) -> this.jdbc
+			.update("UPDATE booking_forms SET active = ? WHERE key = ?", active, key));
 	}
 
 	/**

@@ -58,6 +58,8 @@ class PromoCodesIntegrationTests extends IntegrationTestBase {
 		clean();
 		this.form.clearLimits();
 		this.promoChecks.clearLimits();
+		// The transfer checks below need the transfer form on, whatever a class before left (the base puts it back).
+		this.jdbc.update("UPDATE booking_forms SET active = TRUE WHERE key = 'transfer'");
 		this.day = LocalDate.now(ZoneId.of("Africa/Casablanca")).plusDays(10);
 		this.category = UUID.randomUUID();
 		this.jdbc.update("""
