@@ -197,7 +197,7 @@ public final class BookingResponse {
 	}
 
 	/**
-	 * A booking's time as shown in texts (owner, 2026-12-30): "09:00"; "01:00 (next day)"; open = "Open 18:00–03:00
+	 * A booking's time as shown in texts (owner, 2026-12-30): "09:00"; "01:00 (next day)"; open = "Time slot: 18:00–03:00
 	 * (next day)"; "No time" = null (only the date is shown). Old bookings (mode null) without a time: null here.
 	 */
 	public static String timeText(String startTime, boolean nextDay, String mode, List<ma.atlaswings.backoffice.product.ProductRequest.TimeWindow> windows) {
@@ -205,7 +205,8 @@ public final class BookingResponse {
 			return nextDay ? startTime + " (next day)" : startTime;
 		}
 		if ("open".equals(mode) && windows != null && !windows.isEmpty()) {
-			return "Open " + String.join(", ", windows.stream().map(BookingResponse::window).toList());
+			// Owner, 2026-12-30: "Time slot" (not "Open").
+			return "Time slot: " + String.join(", ", windows.stream().map(BookingResponse::window).toList());
 		}
 		return null;
 	}

@@ -2224,7 +2224,7 @@ public class BookingService {
 			CustomPriceCopy customPrice, boolean pickupLater, boolean startsNextDay, String scheduleMode,
 			List<ProductRequest.TimeWindow> scheduleWindows, boolean transfer) {
 
-		/** The time as shown: "01:00 (next day)", "Open 18:00–03:00 (next day)", or null (no time). */
+		/** The time as shown: "01:00 (next day)", "Time slot: 18:00–03:00 (next day)", or null (no time). */
 		String timeText() {
 			return BookingResponse.timeText(this.startTime, this.startsNextDay, this.scheduleMode, this.scheduleWindows);
 		}

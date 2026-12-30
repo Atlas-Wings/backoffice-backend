@@ -312,7 +312,7 @@ class OptionTimesIntegrationTests extends IntegrationTestBase {
 		JsonNode booking = JSON.readTree(owner.get("/api/bookings/" + id).body());
 		assertThat(booking.get("scheduleMode").asString()).isEqualTo("open");
 		assertThat(booking.get("scheduleWindows").toString()).isEqualTo("[{\"from\":\"18:00\",\"to\":\"03:00\"}]");
-		assertThat(booking.get("cardText").asString()).contains("Open 18:00–03:00 (next day)");
+		assertThat(booking.get("cardText").asString()).contains("Time slot: 18:00–03:00 (next day)");
 	}
 
 }

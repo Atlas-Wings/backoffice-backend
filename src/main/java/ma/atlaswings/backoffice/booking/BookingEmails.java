@@ -405,7 +405,7 @@ public class BookingEmails {
 		return null;
 	}
 
-	/** The start time, else the option's open hours ("Open 09:00–18:00"). */
+	/** The start time, else the option's open hours ("Time slot: 09:00–18:00"). */
 	private static String timeText(BookingResponse.Booking b, Map<String, Object> product) {
 		// Option times (2026-12-30): as booked; "No time" = no time line (only the date).
 		if (b.scheduleMode() != null || (b.startTime() != null && !b.startTime().isBlank())) {
@@ -422,7 +422,7 @@ public class BookingEmails {
 						windows.add(BookingResponse.window(new ma.atlaswings.backoffice.product.ProductRequest.TimeWindow(
 								w.path("from").asString(""), w.path("to").asString(""))));
 					}
-					return windows.isEmpty() ? null : "Open " + String.join(", ", windows);
+					return windows.isEmpty() ? null : "Time slot: " + String.join(", ", windows);
 				}
 			}
 		}

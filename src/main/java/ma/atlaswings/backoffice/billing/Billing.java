@@ -124,7 +124,7 @@ public class Billing {
 		return (RECEIPT.equals(type) ? "R-" : "F-") + year + "-" + String.format(Locale.ROOT, "%04d", seq);
 	}
 
-	/** The trip time printed (option times, 2026-12-30): "01:00 (next day)", "Open 18:00–03:00 (next day)", none. */
+	/** The trip time printed (option times, 2026-12-30): "01:00 (next day)", "Time slot: 18:00–03:00 (next day)", none. */
 	private String timeText(Map<String, Object> b) {
 		JsonNode windows = node(b.get("schedule_windows"));
 		List<ma.atlaswings.backoffice.product.ProductRequest.TimeWindow> list = new ArrayList<>();

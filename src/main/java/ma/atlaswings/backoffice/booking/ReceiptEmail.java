@@ -52,7 +52,7 @@ public final class ReceiptEmail {
 	 * Everything the receipt shows (made by BookingEmails from the booking).
 	 * @param logoUrl absolute; null = the brand name as text
 	 * @param imageUrl the product's main image, absolute; null = the teal header
-	 * @param timeText "09:00" or "Open 09:00–18:00"; null = none
+	 * @param timeText "09:00" or "Time slot: 09:00–18:00"; null = none
 	 * @param freeUntil "Sat 3 Jan, 09:00"; null = no free cancellation
 	 * @param oldTotal the total before a lower day price; null = none
 	 * @param helpWhatsapp digits with the country code; null = no button
