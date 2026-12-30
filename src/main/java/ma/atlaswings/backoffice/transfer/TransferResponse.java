@@ -111,7 +111,8 @@ public final class TransferResponse {
 	 * A published transfer product for the form (zones-contract.md 5). route: ids only (names are in /settings).
 	 * fixedPrice: GOLF only (the whole trip). cars: the other kinds, oneWay and roundTrip (computed when not set).
 	 * rules: the product's own values, else the settings ones. imageUrl: the cover photo (first image by position), a
-	 * same-site path like the booking form's, or null when the product has none.
+	 * same-site path like the booking form's, or null when the product has none or (owner, 2026-12-30) its
+	 * showPhotoOnForm is off (the website catalog always gets it).
 	 */
 	public record Product(String slug, String name, String kind, String type, String shortDescription,
 			ma.atlaswings.backoffice.product.TransferProductService.Route route,

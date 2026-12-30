@@ -186,6 +186,9 @@ class TransferProductQuoteIntegrationTests extends IntegrationTestBase {
 		return "/api/public/transfer/quote?brand=" + BRAND;
 	}
 
+	@org.springframework.beans.factory.annotation.Autowired
+	private TransferService transfers;
+
 	@Test
 	void theFormReadsAPublishedTransferProduct() throws Exception {
 		Client visitor = client();
@@ -218,6 +221,14 @@ class TransferProductQuoteIntegrationTests extends IntegrationTestBase {
 		assertThat(golf.get("infoBox").isNull()).isTrue();
 		assertThat(airport.get("imageUrl").asString()).isEqualTo("/api/public/catalog/images/" + cover);
 		assertThat(golf.get("imageUrl").isNull()).isTrue();
+		// Owner, 2026-12-30: the photo off the form = no imageUrl on the form; the website catalog still gets it.
+		this.jdbc.update("UPDATE products SET transfer = transfer || '{\"showPhotoOnForm\": false}' WHERE slug = 'rak-airport'");
+		assertThat(ok(visitor.get("/api/public/transfer/products/rak-airport")).get("imageUrl").isNull()).isTrue();
+		assertThat(this.transfers.publicProduct("rak-airport", true).imageUrl())
+			.isEqualTo("/api/public/catalog/images/" + cover);
+		this.jdbc.update("UPDATE products SET transfer = transfer - 'showPhotoOnForm' WHERE slug = 'rak-airport'");
+		assertThat(ok(visitor.get("/api/public/transfer/products/rak-airport")).get("imageUrl").asString())
+			.isEqualTo("/api/public/catalog/images/" + cover);
 		JsonNode sedan = airport.get("cars").get(0);
 		assertThat(sedan.get("vehicleClassId").asString()).isEqualTo(this.sedan);
 		assertThat(sedan.get("oneWay").decimalValue()).isEqualByComparingTo("30");

@@ -283,7 +283,8 @@ public class TransferService {
 		return new TransferResponse.Product(p.slug(), p.name(), d.kind(), type, d.shortDescription(), d.route(),
 				d.zones(), p.golf() ? d.fixedPrice() : null, cars, p.golf() || (d.roundTripOn() && s.general().roundTrip()),
 				p.golf(), d.nightExtraOn(), new TransferResponse.ProductRules(hours, notice, cancel, flight), d.infoBox(),
-				coverUrl(p.id()));
+				// Owner, 2026-12-30: the form shows the photo only when the product says so; the website catalog always.
+				(forCatalog || d.showsPhoto()) ? coverUrl(p.id()) : null);
 	}
 
 	/** The cover photo (first image by position), served by the public catalog's image path; null when none. */

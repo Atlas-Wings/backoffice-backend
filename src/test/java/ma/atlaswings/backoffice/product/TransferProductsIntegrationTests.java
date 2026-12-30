@@ -435,6 +435,40 @@ class TransferProductsIntegrationTests extends IntegrationTestBase {
 	}
 
 	@Test
+	void thePhotoCanBeLeftOffTheForm() throws Exception {
+		// Owner, 2026-12-30: show the cover photo on the transfer form or not; the photos stay (websites later).
+		Client owner = loggedIn("owner@example.com");
+		String body = transfer("IN_CITY", "null", "null");
+		java.util.function.Function<String, String> with = (more) -> body.substring(0, body.lastIndexOf('}')) + more
+				+ "}";
+		HttpResponse<String> made = owner.post("/api/transfer-products", body);
+		assertThat(made.statusCode()).as(made.body()).isEqualTo(201);
+		String id = JSON.readTree(made.body()).get("id").asString();
+		assertThat(JSON.readTree(made.body()).get("showPhotoOnForm").asBoolean()).isTrue();
+		this.jdbc.update("""
+				INSERT INTO product_images (id, product_id, position, content_type, size_bytes, storage_key, created_at)
+				VALUES (gen_random_uuid(), ?::uuid, 0, 'image/png', 1, 'test/cover.png', now())""", id);
+		JsonNode off = JSON.readTree(owner.put("/api/transfer-products/" + id, with.apply(",\"showPhotoOnForm\":false"))
+			.body());
+		assertThat(off.get("showPhotoOnForm").asBoolean()).isFalse();
+		// The hub still gets the photo.
+		assertThat(off.get("images")).hasSize(1);
+		// Left out = kept; true turns it back on; not a boolean = refused.
+		assertThat(JSON.readTree(owner.put("/api/transfer-products/" + id, body).body()).get("showPhotoOnForm")
+			.asBoolean()).isFalse();
+		assertThat(JSON.readTree(owner.get("/api/transfer-products/" + id).body()).get("showPhotoOnForm").asBoolean())
+			.isFalse();
+		assertThat(JSON.readTree(owner.put("/api/transfer-products/" + id, with.apply(",\"showPhotoOnForm\":true"))
+			.body()).get("showPhotoOnForm").asBoolean()).isTrue();
+		assertThat(owner.put("/api/transfer-products/" + id, with.apply(",\"showPhotoOnForm\":\"maybe\"")).statusCode())
+			.isEqualTo(400);
+		// Stored before (no field): true.
+		this.jdbc.update("UPDATE products SET transfer = transfer - 'showPhotoOnForm' WHERE id = ?::uuid", id);
+		assertThat(JSON.readTree(owner.get("/api/transfer-products/" + id).body()).get("showPhotoOnForm").asBoolean())
+			.isTrue();
+	}
+
+	@Test
 	void eachTransferHasItsOwnInfoBox() throws Exception {
 		Client owner = loggedIn("owner@example.com");
 		String body = transfer("IN_CITY", "null", "null");
