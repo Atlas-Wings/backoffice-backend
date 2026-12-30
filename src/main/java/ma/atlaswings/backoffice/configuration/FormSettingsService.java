@@ -293,8 +293,8 @@ public class FormSettingsService {
 	}
 
 	/**
-	 * The forms' look (batch 16c): accent "#rrggbb" readable with white text on it (WCAG AA 4.5:1), size 90 / 100 /
-	 * 110 %, font one of {@link FormSettings.Appearance#FONTS}. Left out (or a field of it) = kept.
+	 * The forms' look (batch 16c): accent any "#rrggbb" (owner, 2026-12-30: no contrast rule), size 50 to 150 %,
+	 * font one of {@link FormSettings.Appearance#FONTS}. Left out (or a field of it) = kept.
 	 */
 	private static FormSettings.Appearance appearance(JsonNode node, FormSettings.Appearance before,
 			List<String> reasons) {
@@ -313,12 +313,6 @@ public class FormSettingsService {
 			String text = value.isString() ? value.stringValue().strip() : "";
 			if (!text.matches("#[0-9a-fA-F]{6}")) {
 				reasons.add("appearance.accent: a colour like #008768");
-			}
-			// Rounded to 2 decimals (as shown), so the default teal (4.501:1) never fails on a float edge.
-			else if (Math.round(FormSettings.Appearance.contrastWithWhite(text) * 100) / 100.0 < 4.5) {
-				reasons.add("appearance.accent: low_contrast (white text on it is "
-						+ String.format(java.util.Locale.ROOT, "%.2f", FormSettings.Appearance.contrastWithWhite(text))
-						+ ":1, at least 4.5:1)");
 			}
 			else {
 				accent = text.toLowerCase(java.util.Locale.ROOT);
@@ -572,7 +566,7 @@ public class FormSettingsService {
 		/**
 		 * The look of both public forms (batch 16c). Defaults = what the forms use today: teal #008768, 90 %, Plus
 		 * Jakarta Sans.
-		 * @param accent "#rrggbb", white text on it at least 4.5:1
+		 * @param accent any "#rrggbb", saved lower case (owner, 2026-12-30: no contrast rule)
 		 * @param size 50 to 150 (%), in steps of 5 (owner, 2026-12-23)
 		 * @param font one of FONTS
 		 * @param header logo_name (the logo and the brand name, default) or logo_only
@@ -622,19 +616,6 @@ public class FormSettingsService {
 			}
 
 			public static final Appearance DEFAULT = new Appearance("#008768", 90, "jakarta");
-
-			/** WCAG contrast ratio of white on this colour. */
-			public static double contrastWithWhite(String hex) {
-				int rgb = Integer.parseInt(hex.substring(1), 16);
-				double l = 0.2126 * channel((rgb >> 16) & 0xff) + 0.7152 * channel((rgb >> 8) & 0xff)
-						+ 0.0722 * channel(rgb & 0xff);
-				return 1.05 / (l + 0.05);
-			}
-
-			private static double channel(int value) {
-				double c = value / 255.0;
-				return (c <= 0.03928) ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
-			}
 
 		}
 

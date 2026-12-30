@@ -423,6 +423,33 @@ class SpotHoldIntegrationTests extends IntegrationTestBase {
 	}
 
 	@Test
+	void anyAccentColourSaves() throws Exception {
+		// Owner, 2026-12-30: "let the user choose whatever color he wants" (no contrast rule).
+		Client owner = loggedIn("owner@example.com");
+		String base = settings(15);
+		java.util.function.Function<String, String> with = (accent) -> base.substring(0, base.length() - 1)
+				+ ",\"appearance\":{\"accent\":\"" + accent + "\"}}";
+		for (String accent : new String[] { "#FE9125", "#ffffff", "#000000" }) {
+			String saved = accent.toLowerCase(java.util.Locale.ROOT);
+			assertThat(ok(owner.put("/api/config/form-settings", with.apply(accent))).get("appearance").get("accent")
+				.asString()).as(accent).isEqualTo(saved);
+			assertThat(ok(owner.get("/api/config/form-settings")).get("appearance").get("accent").asString())
+				.as(accent).isEqualTo(saved);
+			assertThat(ok(client().get("/api/public/form?brand=" + BRAND + "&product=" + this.productId))
+				.get("formSettings").get("appearance").get("accent").asString()).as(accent).isEqualTo(saved);
+			// The transfer form gets it too (on: 200, off: 410 with the look).
+			assertThat(JSON.readTree(client().get("/api/public/transfer/settings?brand=" + BRAND).body())
+				.get("appearance").get("accent").asString()).as(accent).isEqualTo(saved);
+		}
+		// Not a colour: still refused, the accent kept.
+		HttpResponse<String> orange = owner.put("/api/config/form-settings", with.apply("orange"));
+		assertThat(orange.statusCode()).isEqualTo(400);
+		assertThat(orange.body()).contains("appearance.accent: a colour like #008768");
+		assertThat(ok(owner.get("/api/config/form-settings")).get("appearance").get("accent").asString())
+			.isEqualTo("#000000");
+	}
+
+	@Test
 	void theFormsLookIsASetting() throws Exception {
 		Client owner = loggedIn("owner@example.com");
 		// Defaults: what the forms use today.
@@ -434,14 +461,12 @@ class SpotHoldIntegrationTests extends IntegrationTestBase {
 		HttpResponse<String> bad = owner.put("/api/config/form-settings",
 				with.apply("{\"accent\":\"#00a37b\",\"size\":92,\"font\":\"comic-sans\"}"));
 		assertThat(bad.statusCode()).isEqualTo(400);
-		assertThat(bad.body()).contains("appearance.accent: low_contrast", "appearance.size: 50 to 150, in steps of 5",
+		assertThat(bad.body()).doesNotContain("appearance.accent").contains("appearance.size: 50 to 150, in steps of 5",
 				"appearance.font: one of jakarta, inter, dm-sans, manrope, poppins, outfit, figtree, montserrat, "
 						+ "work-sans, source-sans-3, lexend, nunito, quicksand, rubik, lora, playfair");
 		assertThat(owner.put("/api/config/form-settings", with.apply("{\"accent\":\"teal\"}")).body())
 			.contains("appearance.accent: a colour like #008768");
-		assertThat(owner.put("/api/config/form-settings", with.apply("{\"accent\":\"#FFCC00\"}")).body())
-			.contains("low_contrast");
-		// Today's teal, right on the 4.5:1 edge, saves.
+		// Today's teal saves.
 		assertThat(ok(owner.put("/api/config/form-settings", with.apply("{\"accent\":\"#008768\"}"))).get("appearance")
 			.get("accent").asString()).isEqualTo("#008768");
 		// A good look: saved, and both forms get it.
