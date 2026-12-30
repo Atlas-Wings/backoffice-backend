@@ -416,7 +416,10 @@ public class TransferService {
 		return car;
 	}
 
-	/** What a hold keeps, normalised: the request must send the same trip, car, product and promo. */
+	/**
+	 * What a hold keeps, normalised: the request must send the same trip, car and product. Not the promo code (owner,
+	 * 2026-12-30): a code applied during the hold is checked at the request, on the held price.
+	 */
 	String tripKey(TransferRequest in, Car car) {
 		Map<String, Object> key = new LinkedHashMap<>();
 		key.put("type", trim(in.type()));
@@ -441,8 +444,20 @@ public class TransferService {
 		key.put("extras", extras);
 		key.put("productSlug", blank(in.productSlug()) ? null : in.productSlug().strip().toLowerCase(Locale.ROOT));
 		key.put("vehicleClassId", car.id().toString());
-		key.put("promoCode", blank(in.promoCode()) ? null : in.promoCode().strip().toUpperCase(Locale.ROOT));
 		return this.json.writeValueAsString(key);
+	}
+
+	/** The same held trip: promoCode left out on both sides (holds stored before 2026-12-30 still carry it). */
+	private boolean sameTrip(String held, String requested) {
+		tools.jackson.databind.JsonNode a = this.json.readTree(held);
+		tools.jackson.databind.JsonNode b = this.json.readTree(requested);
+		if (a instanceof tools.jackson.databind.node.ObjectNode oa) {
+			oa.remove("promoCode");
+		}
+		if (b instanceof tools.jackson.databind.node.ObjectNode ob) {
+			ob.remove("promoCode");
+		}
+		return a.equals(b);
 	}
 
 	private static Map<String, Object> end(TransferRequest.End end) {
@@ -553,7 +568,7 @@ public class TransferService {
 						"Your time to book ran out. Hold your spot again.");
 			}
 			if (reasons.isEmpty() && car != null
-					&& (!this.json.readTree(hold.tripKey()).equals(this.json.readTree(tripKey(in, car)))
+					&& (!sameTrip(hold.tripKey(), tripKey(in, car))
 							|| !hold.brandId().equals(brand.id()))) {
 				throw new PublicFormException(HttpStatus.CONFLICT, "hold_mismatch",
 						"Your choices changed after the spot was held. Hold your spot again.");

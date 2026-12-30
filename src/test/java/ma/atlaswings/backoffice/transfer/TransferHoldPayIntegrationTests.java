@@ -73,6 +73,7 @@ class TransferHoldPayIntegrationTests extends IntegrationTestBase {
 	void clean() {
 		this.jdbc.update("DELETE FROM transfer_holds");
 		this.jdbc.update("DELETE FROM bookings");
+		this.jdbc.update("DELETE FROM promo_codes");
 		this.jdbc.update("DELETE FROM brands WHERE public_id = ?", BRAND);
 		this.jdbc.update("DELETE FROM vehicle_classes WHERE name LIKE 'Test H %'");
 		if (this.original != null) {
@@ -129,6 +130,63 @@ class TransferHoldPayIntegrationTests extends IntegrationTestBase {
 	private static JsonNode created(HttpResponse<String> response) {
 		assertThat(response.statusCode()).as(response.body()).isEqualTo(201);
 		return JSON.readTree(response.body());
+	}
+
+	@Test
+	void aPromoCodeIsCheckedAtTheRequestNotHeldWithTheTrip() throws Exception {
+		this.jdbc.update("""
+				INSERT INTO promo_codes (id, code, type, value, applies_to, transfers, active, created_at, updated_at)
+				VALUES (gen_random_uuid(), 'AIRPORT10', 'percent', 10, 'none', true, true, now(), now()),
+				       (gen_random_uuid(), 'OTHER5', 'fixed', 5, 'none', true, true, now(), now()),
+				       (gen_random_uuid(), 'TOURS10', 'percent', 10, 'all', false, true, now(), now())""");
+		String trip = trip("oneWay", 2, "");
+		// 1) Held without a code, a valid code at the request: created with the discount on the held price.
+		Client one = client().header("X-Forwarded-For", "10.0.7.1");
+		JsonNode held = created(one.post(holds(), trip));
+		java.math.BigDecimal price = held.get("price").get("total").decimalValue();
+		JsonNode sent = created(one.post(requests(), request(trip,
+				"\"holdToken\":\"" + held.get("token").asString() + "\",\"promoCode\":\"airport10\",\"payment\":\"full\",")));
+		assertThat(total(sent)).isEqualByComparingTo(price.multiply(new java.math.BigDecimal("0.9")));
+		// 2) Held with a code, the request without it, or with another: created, priced by the request's code.
+		Client two = client().header("X-Forwarded-For", "10.0.7.2");
+		String withCode = trip.substring(0, trip.lastIndexOf('}')) + ",\"promoCode\":\"AIRPORT10\"}";
+		String t2 = created(two.post(holds(), withCode)).get("token").asString();
+		assertThat(total(created(two.post(requests(), request(trip,
+				"\"holdToken\":\"" + t2 + "\",\"payment\":\"full\","))))).isEqualByComparingTo(price);
+		String t3 = created(two.post(holds(), withCode)).get("token").asString();
+		assertThat(total(created(two.post(requests(), request(trip,
+				"\"holdToken\":\"" + t3 + "\",\"promoCode\":\"OTHER5\",\"payment\":\"full\","))))).isEqualByComparingTo(
+						price.subtract(java.math.BigDecimal.valueOf(5)));
+		// 3) An invalid code at the request: 409 promo_invalid, and the hold is not used up.
+		Client three = client().header("X-Forwarded-For", "10.0.7.3");
+		String t4 = created(three.post(holds(), trip)).get("token").asString();
+		HttpResponse<String> bad = three.post(requests(), request(trip,
+				"\"holdToken\":\"" + t4 + "\",\"promoCode\":\"TOURS10\",\"payment\":\"full\","));
+		assertThat(bad.statusCode()).as(bad.body()).isEqualTo(409);
+		assertThat(bad.body()).contains("promo_invalid");
+		assertThat(JSON.readTree(three.get("/api/public/transfer/holds/" + t4).body()).get("status").asString())
+			.isEqualTo("ACTIVE");
+		// 4) The form turned off, an active hold and a code applied: created.
+		String t5 = created(three.post(holds(), trip)).get("token").asString();
+		this.jdbc.update("UPDATE booking_forms SET active = false WHERE key = 'transfer'");
+		assertThat(total(created(three.post(requests(), request(trip,
+				"\"holdToken\":\"" + t5 + "\",\"promoCode\":\"AIRPORT10\",\"payment\":\"full\",")))))
+			.isEqualByComparingTo(price.multiply(new java.math.BigDecimal("0.9")));
+		this.jdbc.update("UPDATE booking_forms SET active = true WHERE key = 'transfer'");
+		// 5) A changed trip or car: still hold_mismatch.
+		HttpResponse<String> changed = three.post(requests(), request(trip("oneWay", 3, ""),
+				"\"holdToken\":\"" + t4 + "\",\"payment\":\"full\","));
+		assertThat(changed.statusCode()).isEqualTo(409);
+		assertThat(changed.body()).contains("hold_mismatch");
+		// A hold stored before this change (its key still has promoCode) matches a request without the code.
+		this.jdbc.update("""
+				UPDATE transfer_holds SET trip_key = trip_key || '{"promoCode": "AIRPORT10"}'::jsonb WHERE token = ?""", t4);
+		created(three.post(requests(), request(trip, "\"holdToken\":\"" + t4 + "\",\"payment\":\"full\",")));
+	}
+
+	private java.math.BigDecimal total(JsonNode created) {
+		return this.jdbc.queryForObject("SELECT total FROM bookings WHERE reference = ?", java.math.BigDecimal.class,
+				created.get("reference").asString());
 	}
 
 	@Test
