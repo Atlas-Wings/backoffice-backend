@@ -98,4 +98,62 @@ class OptionRibbonsIntegrationTests extends IntegrationTestBase {
 				"options[1].ribbon: one line of plain text").doesNotContain("options[2].ribbon");
 	}
 
+	/** An option with a ribbon and these extra keys (raw JSON, e.g. "ribbonColor":"#AA0000"). */
+	private static String styled(String id, String name, String extra) {
+		String base = option(id, name, "\"Most popular\"");
+		return base.substring(0, base.lastIndexOf('}')) + ((extra != null && !extra.isEmpty()) ? "," + extra : "")
+				+ "}";
+	}
+
+	@Test
+	void eachRibbonHasItsOwnColourAndFont() throws Exception {
+		Client owner = loggedIn("owner@example.com");
+		// Owner, 2026-12-30: a colour (saved lower case, no contrast rule) and a font of the form fonts; null = default.
+		HttpResponse<String> made = owner.post("/api/products", product(
+				styled(null, "A", "\"ribbonColor\":\"#FFF3B0\",\"ribbonFont\":\"playfair\""), styled(null, "B", "")));
+		assertThat(made.statusCode()).as(made.body()).isEqualTo(201);
+		JsonNode p = JSON.readTree(made.body());
+		String id = p.get("id").asString();
+		JsonNode a = p.get("options").get(0);
+		String aId = a.get("id").asString();
+		String bId = p.get("options").get(1).get("id").asString();
+		assertThat(a.get("ribbonColor").asString()).isEqualTo("#fff3b0");
+		assertThat(a.get("ribbonFont").asString()).isEqualTo("playfair");
+		assertThat(p.get("options").get(1).get("ribbonColor").isNull()).isTrue();
+		assertThat(p.get("options").get(1).get("ribbonFont").isNull()).isTrue();
+
+		// The booking form gets both.
+		JsonNode form = JSON.readTree(client().get("/api/public/form?brand=" + BRAND + "&product=" + id).body());
+		assertThat(form.get("product").get("options").get(0).get("ribbonColor").asString()).isEqualTo("#fff3b0");
+		assertThat(form.get("product").get("options").get(0).get("ribbonFont").asString()).isEqualTo("playfair");
+
+		// An old hub tab (no keys) keeps them; the ribbon switched off keeps them too.
+		HttpResponse<String> old = owner.put("/api/products/" + id, product(option(aId, "A", "null"),
+				option(bId, "B", "\"Most popular\"")));
+		assertThat(old.statusCode()).as(old.body()).isEqualTo(200);
+		JsonNode kept = JSON.readTree(old.body()).get("options").get(0);
+		assertThat(kept.get("ribbon").isNull()).isTrue();
+		assertThat(kept.get("ribbonColor").asString()).isEqualTo("#fff3b0");
+		assertThat(kept.get("ribbonFont").asString()).isEqualTo("playfair");
+
+		// An explicit null clears; the change is in the action log.
+		HttpResponse<String> cleared = owner.put("/api/products/" + id, product(
+				styled(aId, "A", "\"ribbonColor\":null,\"ribbonFont\":\"inter\""), styled(bId, "B", "")));
+		assertThat(cleared.statusCode()).as(cleared.body()).isEqualTo(200);
+		JsonNode now = JSON.readTree(cleared.body()).get("options").get(0);
+		assertThat(now.get("ribbonColor").isNull()).isTrue();
+		assertThat(now.get("ribbonFont").asString()).isEqualTo("inter");
+		assertThat(this.jdbc.queryForObject("""
+				SELECT count(*) FROM audit_log WHERE action = 'PRODUCT_UPDATED' AND target_id = ?
+				  AND old_value -> 'options' -> 0 ->> 'ribbonColor' = '#fff3b0'
+				  AND new_value -> 'options' -> 0 ->> 'ribbonFont' = 'inter'""", Integer.class, id)).isEqualTo(1);
+
+		// Bad values: one reason each.
+		HttpResponse<String> bad = owner.post("/api/products", product(
+				styled(null, "A", "\"ribbonColor\":\"red\",\"ribbonFont\":\"comic-sans\"")));
+		assertThat(bad.statusCode()).isEqualTo(400);
+		assertThat(bad.body()).contains("options[0].ribbonColor: a colour like #008768",
+				"options[0].ribbonFont: one of jakarta, inter");
+	}
+
 }

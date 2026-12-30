@@ -320,6 +320,44 @@ public class ProductService {
 	 * @throws ApiException 404 product_not_found, 400 invalid_product
 	 */
 	@Transactional
+	/**
+	 * The edit as sent: an option (by id) that leaves out ribbonColor or ribbonFont keeps its stored value (an old hub
+	 * tab must not clear them; owner, 2026-12-30). An explicit null clears it.
+	 */
+	public ProductResponse update(UUID actorId, UUID id, tools.jackson.databind.JsonNode raw) {
+		ProductRequest body;
+		try {
+			if (raw != null && raw.path("options").isArray()) {
+				requireNotSystem(id);
+				requireType(this.jdbc, id, DAY_TRIP);
+				Map<String, ProductRequest.Option> stored = new HashMap<>();
+				for (ProductRequest.Option option : load(id).product().options()) {
+					if (option.id() != null) {
+						stored.put(option.id().toString(), option);
+					}
+				}
+				for (tools.jackson.databind.JsonNode node : raw.get("options")) {
+					ProductRequest.Option old = node.isObject() ? stored.get(node.path("id").asString("")) : null;
+					if (old != null) {
+						tools.jackson.databind.node.ObjectNode object = (tools.jackson.databind.node.ObjectNode) node;
+						if (!object.has("ribbonColor")) {
+							object.put("ribbonColor", old.ribbonColor());
+						}
+						if (!object.has("ribbonFont")) {
+							object.put("ribbonFont", old.ribbonFont());
+						}
+					}
+				}
+			}
+			body = (raw == null || raw.isNull()) ? null : this.json.treeToValue(raw, ProductRequest.class);
+		}
+		catch (tools.jackson.core.JacksonException ex) {
+			throw new ma.atlaswings.backoffice.common.ApiException(org.springframework.http.HttpStatus.BAD_REQUEST,
+					"bad_request", "The request is not valid");
+		}
+		return update(actorId, id, body);
+	}
+
 	public ProductResponse update(UUID actorId, UUID id, ProductRequest body) {
 		requireNotSystem(id);
 		requireType(this.jdbc, id, DAY_TRIP);
@@ -855,7 +893,7 @@ public class ProductService {
 					OptionDefaults.schedule(option), OptionDefaults.people(p, option),
 					OptionDefaults.perkIds(p, option), option.isActive(),
 					(option.safety() != null) ? option.safety() : List.of(), option.tier(),
-					option.ribbon()))
+					option.ribbon(), option.ribbonColor(), option.ribbonFont()))
 			.toList();
 		List<ImageResponse> images = this.jdbc.query("""
 				SELECT id, content_type, size_bytes, position FROM product_images WHERE product_id = ?

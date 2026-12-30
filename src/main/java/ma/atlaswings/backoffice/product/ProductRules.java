@@ -470,7 +470,9 @@ final class ProductRules {
 					privacy(option.privacy(), at + ".privacy", reasons),
 					itinerary(option.itinerary(), at + ".itinerary", reasons), schedule, people, option.perkIds(),
 					option.active(), safety(option.safety(), at + ".safety", reasons),
-					tier(option.tier(), at + ".tier", reasons), ribbon(option.ribbon(), at + ".ribbon", reasons)));
+					tier(option.tier(), at + ".tier", reasons), ribbon(option.ribbon(), at + ".ribbon", reasons),
+					ribbonColor(option.ribbonColor(), at + ".ribbonColor", reasons),
+					ribbonFont(option.ribbonFont(), at + ".ribbonFont", reasons)));
 		}
 		return clean;
 	}
@@ -1013,6 +1015,32 @@ final class ProductRules {
 			return null;
 		}
 		return clean;
+	}
+
+	/** Owner, 2026-12-30: null = today's ribbon colour, else "#rrggbb" (saved lower case); no contrast rule. */
+	static String ribbonColor(String value, String at, List<String> reasons) {
+		if (value == null) {
+			return null;
+		}
+		String clean = value.strip();
+		if (!clean.matches("#[0-9a-fA-F]{6}")) {
+			reasons.add(at + ": a colour like #008768");
+			return null;
+		}
+		return clean.toLowerCase(Locale.ROOT);
+	}
+
+	/** Owner, 2026-12-30: null = the form's font, else one of the form fonts. */
+	static String ribbonFont(String value, String at, List<String> reasons) {
+		if (value == null) {
+			return null;
+		}
+		List<String> fonts = ma.atlaswings.backoffice.configuration.FormSettingsService.FormSettings.Appearance.FONTS;
+		if (!fonts.contains(value.strip())) {
+			reasons.add(at + ": one of " + String.join(", ", fonts));
+			return null;
+		}
+		return value.strip();
 	}
 
 	static String privacy(String value, String at, List<String> reasons) {

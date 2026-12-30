@@ -59,7 +59,8 @@ public record ProductResponse(UUID id, String name, UUID categoryId, List<Catego
 			ProductRequest.OptionPickup pickup, Capacity capacity, ProductRequest.OptionGuide guide,
 			ProductRequest.OptionDropoff dropoff, String privacy, ProductRequest.OptionItinerary itinerary,
 			ProductRequest.OptionSchedule schedule, ProductRequest.OptionPeople people, List<UUID> perkIds,
-			boolean active, List<ProductRequest.SafetyItem> safety, String tier, String ribbon) {
+			boolean active, List<ProductRequest.SafetyItem> safety, String tier, String ribbon, String ribbonColor,
+			String ribbonFont) {
 	}
 
 	/** @param discountPercent null, or round((1 - price / oldPrice) x 100) */

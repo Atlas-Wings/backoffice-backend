@@ -119,7 +119,21 @@ public final class PublicFormResponse {
 			ProductRequest.OptionPickup pickup, Capacity capacity, ProductRequest.OptionGuide guide,
 			ProductRequest.OptionDropoff dropoff, String privacy, ProductRequest.OptionItinerary itinerary,
 			List<String> weekdays, OptionPeople people, String scheduleMode, List<ProductRequest.TimeWindow> windows,
-			List<UUID> perkIds, List<Safety> safety, String tier, String ribbon) {
+			List<UUID> perkIds, List<Safety> safety, String tier, String ribbon, String ribbonColor,
+			String ribbonFont) {
+
+		/** Without a ribbon style (owner, 2026-12-30: ribbonColor "#rrggbb" or null, ribbonFont a form font or null). */
+		public Option(UUID id, String name, String description, Integer durationMinutes, List<String> startTimes,
+				List<String> included, List<String> notIncluded, List<ProductRequest.OptionPrice> prices,
+				ProductRequest.OptionPickup pickup, Capacity capacity, ProductRequest.OptionGuide guide,
+				ProductRequest.OptionDropoff dropoff, String privacy, ProductRequest.OptionItinerary itinerary,
+				List<String> weekdays, OptionPeople people, String scheduleMode,
+				List<ProductRequest.TimeWindow> windows, List<UUID> perkIds, List<Safety> safety, String tier,
+				String ribbon) {
+			this(id, name, description, durationMinutes, startTimes, included, notIncluded, prices, pickup, capacity,
+					guide, dropoff, privacy, itinerary, weekdays, people, scheduleMode, windows, perkIds, safety, tier,
+					ribbon, null, null);
+		}
 
 		public Option(UUID id, String name, String description, Integer durationMinutes, List<String> startTimes,
 				List<String> included, List<String> notIncluded, List<ProductRequest.OptionPrice> prices,

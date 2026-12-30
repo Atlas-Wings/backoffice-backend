@@ -132,15 +132,38 @@ public record ProductRequest(String name, UUID categoryId, String overview, Stri
 	 * product may share a tier (owner, 2026-12-25: no longer in the UI; kept as it is)
 	 * @param ribbon owner, 2026-12-25: an optional strip on the option card, e.g. "Most popular"; trimmed, empty =
 	 * null, one line, 24 characters at most
+	 * @param ribbonColor owner, 2026-12-30: null = today's ribbon colour, else "#rrggbb" (lower case); kept when the
+	 * ribbon is off
+	 * @param ribbonFont owner, 2026-12-30: null = the form's font, else one of the form fonts; kept when the ribbon is
+	 * off
 	 */
 	public record Option(UUID id, String name, String description, Integer durationMinutes, List<String> startTimes,
 			List<String> included, List<String> notIncluded, List<OptionPrice> prices, OptionPickup pickup,
 			Capacity capacity, OptionGuide guide, OptionDropoff dropoff, String privacy, OptionItinerary itinerary,
 			OptionSchedule schedule, OptionPeople people, List<UUID> perkIds, Boolean active, List<SafetyItem> safety,
-			String tier, String ribbon) {
+			String tier, String ribbon, String ribbonColor, String ribbonFont) {
 
 		public Option {
 			active = !Boolean.FALSE.equals(active);
+		}
+
+		/** Without a ribbon style (before 2026-12-30). */
+		public Option(UUID id, String name, String description, Integer durationMinutes, List<String> startTimes,
+				List<String> included, List<String> notIncluded, List<OptionPrice> prices, OptionPickup pickup,
+				Capacity capacity, OptionGuide guide, OptionDropoff dropoff, String privacy, OptionItinerary itinerary,
+				OptionSchedule schedule, OptionPeople people, List<UUID> perkIds, Boolean active,
+				List<SafetyItem> safety, String tier, String ribbon) {
+			this(id, name, description, durationMinutes, startTimes, included, notIncluded, prices, pickup, capacity,
+					guide, dropoff, privacy, itinerary, schedule, people, perkIds, active, safety, tier, ribbon, null,
+					null);
+		}
+
+		/** The same option with this ribbon style. */
+		public Option withRibbonStyle(String color, String font) {
+			return new Option(this.id, this.name, this.description, this.durationMinutes, this.startTimes,
+					this.included, this.notIncluded, this.prices, this.pickup, this.capacity, this.guide, this.dropoff,
+					this.privacy, this.itinerary, this.schedule, this.people, this.perkIds, this.active, this.safety,
+					this.tier, this.ribbon, color, font);
 		}
 
 		/** Without a ribbon. */
@@ -220,7 +243,7 @@ public record ProductRequest(String name, UUID categoryId, String overview, Stri
 			return new Option(this.id, this.name, this.description, this.durationMinutes, this.startTimes,
 					this.included, this.notIncluded, this.prices, this.pickup, this.capacity, this.guide, this.dropoff,
 					this.privacy, value, this.schedule, this.people, this.perkIds, this.active, this.safety, this.tier,
-					this.ribbon);
+					this.ribbon, this.ribbonColor, this.ribbonFont);
 		}
 
 		/** The same option with these perks. */
@@ -228,7 +251,7 @@ public record ProductRequest(String name, UUID categoryId, String overview, Stri
 			return new Option(this.id, this.name, this.description, this.durationMinutes, this.startTimes,
 					this.included, this.notIncluded, this.prices, this.pickup, this.capacity, this.guide, this.dropoff,
 					this.privacy, this.itinerary, this.schedule, this.people, value, this.active, this.safety, this.tier,
-					this.ribbon);
+					this.ribbon, this.ribbonColor, this.ribbonFont);
 		}
 
 		/** The same option with these people and prices. */
@@ -236,7 +259,7 @@ public record ProductRequest(String name, UUID categoryId, String overview, Stri
 			return new Option(this.id, this.name, this.description, this.durationMinutes, this.startTimes,
 					this.included, this.notIncluded, pricesValue, this.pickup, this.capacity, this.guide, this.dropoff,
 					this.privacy, this.itinerary, this.schedule, value, this.perkIds, this.active, this.safety, this.tier,
-					this.ribbon);
+					this.ribbon, this.ribbonColor, this.ribbonFont);
 		}
 
 		/** Without pickup zones, own capacity, guide or drop-off. */
