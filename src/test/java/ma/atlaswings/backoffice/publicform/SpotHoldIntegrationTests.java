@@ -80,6 +80,7 @@ class SpotHoldIntegrationTests extends IntegrationTestBase {
 
 	@AfterEach
 	void clean() {
+		this.jdbc.update("UPDATE booking_forms SET active = TRUE WHERE key = 'booking'");
 		this.jdbc.update("DELETE FROM booking_holds");
 		this.jdbc.update("DELETE FROM booking_leads");
 		this.jdbc.update("DELETE FROM bookings");
@@ -175,6 +176,55 @@ class SpotHoldIntegrationTests extends IntegrationTestBase {
 				request(4, token).replace("emma@example.com", "paul@example.com"));
 		assertThat(again.statusCode()).isEqualTo(409);
 		assertThat(again.body()).contains("hold_expired");
+	}
+
+	@Test
+	void aFormTurnedOffRefusesNewRequestsButAStartedHoldFinishes() throws Exception {
+		Client owner = loggedIn("owner@example.com");
+		Client alice = visitor("10.0.9.1");
+		// Alice holds while the form is on; then the owner turns the form off (design/form-off).
+		String token = created(alice.post("/api/public/holds?brand=" + BRAND, hold(2, null))).get("token").asString();
+		ok(owner.patch("/api/config/booking-forms/booking/active", "{\"active\":false}"));
+		Client bob = visitor("10.0.9.2");
+		String month = java.time.YearMonth.from(this.day).toString();
+		String promo = "{\"code\":\"NOPE\",\"kind\":\"booking\",\"productId\":\"" + this.productId + "\",\"total\":40";
+		// Every call that starts something new: 410 form_off with what the off page needs (no product data).
+		for (HttpResponse<String> refused : List.of(
+				bob.get("/api/public/form?brand=" + BRAND + "&product=" + this.productId),
+				bob.get("/api/public/availability?brand=" + BRAND + "&product=" + this.productId + "&month=" + month),
+				bob.post("/api/public/holds?brand=" + BRAND, hold(1, null)),
+				bob.post("/api/public/leads?brand=" + BRAND, hold(1, null)),
+				bob.post("/api/public/promo/check?brand=" + BRAND, promo + "}"),
+				bob.post("/api/public/requests", request(1, null)))) {
+			assertThat(refused.statusCode()).as(refused.body()).isEqualTo(410);
+			assertThat(refused.body()).contains("\"error\":\"form_off\"", "\"brand\"", "\"logoUrl\"",
+					"\"appearance\"", "\"languages\"", "\"helpWhatsapp\"").doesNotContain("\"options\"");
+		}
+		// Alice's hold, made before, still finishes: her promo check and her request go through.
+		assertThat(alice.post("/api/public/promo/check?brand=" + BRAND, promo + ",\"holdToken\":\"" + token + "\"}")
+			.body()).contains("promo_invalid").doesNotContain("form_off");
+		assertThat(ok(alice.get("/api/public/holds/" + token)).get("status").asString()).isEqualTo("ACTIVE");
+		HttpResponse<String> sent = alice.post("/api/public/requests", request(2, token));
+		assertThat(sent.statusCode()).as(sent.body()).isEqualTo(201);
+		// A hold that has ended counts as new: refused.
+		this.jdbc.update("UPDATE booking_forms SET active = TRUE WHERE key = 'booking'");
+		String late = created(visitor("10.0.9.3").post("/api/public/holds?brand=" + BRAND, hold(1, null))).get("token")
+			.asString();
+		ok(owner.patch("/api/config/booking-forms/booking/active", "{\"active\":false}"));
+		this.jdbc.update("UPDATE booking_holds SET expires_at = now() - interval '1 second' WHERE token = ?", late);
+		assertThat(visitor("10.0.9.3").post("/api/public/requests", request(1, late).replace("emma@", "ines@")).body())
+			.contains("form_off");
+		// The product, its category and the website catalog are not touched.
+		assertThat(this.jdbc.queryForObject("SELECT active FROM products WHERE id = ?::uuid", Boolean.class,
+				this.productId)).isTrue();
+		assertThat(client().get("/api/public/catalog?brand=" + BRAND).body()).contains("Small group tour");
+		// On again: back to normal at once.
+		ok(owner.patch("/api/config/booking-forms/booking/active", "{\"active\":true}"));
+		assertThat(bob.get("/api/public/form?brand=" + BRAND + "&product=" + this.productId).statusCode())
+			.isEqualTo(200);
+		assertThat(this.jdbc.queryForList("""
+				SELECT action FROM audit_log WHERE target_type = 'BOOKING_FORM' AND target_id = 'booking'
+				ORDER BY id""", String.class)).containsSubsequence("BOOKING_FORM_DEACTIVATED", "BOOKING_FORM_ACTIVATED");
 	}
 
 	@Test

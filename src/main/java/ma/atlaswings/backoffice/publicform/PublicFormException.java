@@ -29,6 +29,11 @@ public class PublicFormException extends RuntimeException {
 		return this;
 	}
 
+	/** The error code, e.g. "form_off". */
+	public String getCode() {
+		return this.code;
+	}
+
 	public HttpStatus getStatus() {
 		return this.status;
 	}

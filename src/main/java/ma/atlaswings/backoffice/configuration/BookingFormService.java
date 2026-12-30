@@ -50,7 +50,11 @@ public class BookingFormService {
 
 	private final Clock clock;
 
-	public BookingFormService(JdbcTemplate jdbc, AuditLog auditLog, Clock clock) {
+	private final org.springframework.beans.factory.ObjectProvider<ma.atlaswings.backoffice.transfer.TransferSettingsService> transferSettings;
+
+	public BookingFormService(JdbcTemplate jdbc, AuditLog auditLog, Clock clock,
+			org.springframework.beans.factory.ObjectProvider<ma.atlaswings.backoffice.transfer.TransferSettingsService> transferSettings) {
+		this.transferSettings = transferSettings;
 		this.jdbc = jdbc;
 		this.auditLog = auditLog;
 		this.clock = clock;
@@ -124,6 +128,9 @@ public class BookingFormService {
 			throw invalid(List.of("active: true or false (and nothing else)"));
 		}
 		BookingForm before = lock(key);
+		if (!before.active() && active.booleanValue()) {
+			requireCanTurnOn(key);
+		}
 		if (before.active() != active.booleanValue()) {
 			this.jdbc.update("UPDATE booking_forms SET active = ?, updated_at = ?, updated_by = ? WHERE key = ?",
 					active.booleanValue(), Timestamp.from(this.clock.instant()), actorId, key);
@@ -243,6 +250,9 @@ public class BookingFormService {
 		String description = fields.description();
 		String url = (fields.url() != null) ? fields.url() : before.url();
 		boolean active = fields.active();
+		if (!before.active() && active) {
+			requireCanTurnOn(key);
+		}
 		if (name.equals(before.name()) && description.equals(before.description()) && active == before.active()
 				&& java.util.Objects.equals(url, before.url())) {
 			return before;
@@ -268,6 +278,19 @@ public class BookingFormService {
 	private BookingForm form(java.sql.ResultSet rs, int n) throws java.sql.SQLException {
 		return new BookingForm(rs.getString("key"), rs.getString("name"), rs.getString("description"),
 				rs.getString("url"), rs.getBoolean("active"), rs.getLong("category_count"), rs.getTimestamp("updated_at").toInstant());
+	}
+
+	/**
+	 * The transfer form turns on only with the Transfer tab's checks (form-off contract: one value, the same rules);
+	 * turning a form off is never blocked. @throws ApiException 400 invalid_booking_form with the tab's reasons
+	 */
+	private void requireCanTurnOn(String key) {
+		if ("transfer".equals(key)) {
+			List<String> problems = this.transferSettings.getObject().problemsToTurnOn();
+			if (!problems.isEmpty()) {
+				throw invalid(problems);
+			}
+		}
 	}
 
 	private static ApiException invalid(List<String> reasons) {

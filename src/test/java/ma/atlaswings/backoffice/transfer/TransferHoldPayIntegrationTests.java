@@ -47,6 +47,7 @@ class TransferHoldPayIntegrationTests extends IntegrationTestBase {
 	void setUp() throws Exception {
 		this.original = this.jdbc.queryForObject("SELECT settings::text FROM transfer_settings WHERE id = 1",
 				String.class);
+		matchTransferSwitch();
 		this.formSettings = this.jdbc.queryForObject("SELECT settings::text FROM form_settings WHERE id = 1",
 				String.class);
 		clean();
@@ -76,6 +77,7 @@ class TransferHoldPayIntegrationTests extends IntegrationTestBase {
 		this.jdbc.update("DELETE FROM vehicle_classes WHERE name LIKE 'Test H %'");
 		if (this.original != null) {
 			this.jdbc.update("UPDATE transfer_settings SET settings = ?::jsonb WHERE id = 1", this.original);
+			matchTransferSwitch();
 		}
 		if (this.formSettings != null) {
 			this.jdbc.update("UPDATE form_settings SET settings = ?::jsonb WHERE id = 1", this.formSettings);
@@ -127,6 +129,53 @@ class TransferHoldPayIntegrationTests extends IntegrationTestBase {
 	private static JsonNode created(HttpResponse<String> response) {
 		assertThat(response.statusCode()).as(response.body()).isEqualTo(201);
 		return JSON.readTree(response.body());
+	}
+
+	@Test
+	void theTransferFormHasOneSwitchAndAStartedHoldFinishes() throws Exception {
+		Client owner = loggedIn("owner@example.com");
+		Client visitor = client();
+		String trip = trip("oneWay", 2, "");
+		String token = created(visitor.post(holds(), trip)).get("token").asString();
+		// Off from the Forms table (design/form-off): the Transfer tab shows the same value.
+		JsonNode table = JSON.readTree(owner.patch("/api/config/booking-forms/transfer/active", "{\"active\":false}")
+			.body());
+		assertThat(table.get("active").asBoolean()).isFalse();
+		assertThat(JSON.readTree(owner.get("/api/config/transfer-settings").body()).get("general").get("active")
+			.asBoolean()).isFalse();
+		// Every new-request call: 410 transfer_form_off (the live form's code) with what the off page needs.
+		Client other = client().header("X-Forwarded-For", "10.0.8.2");
+		for (HttpResponse<String> refused : java.util.List.of(
+				other.get("/api/public/transfer/settings?brand=" + BRAND),
+				other.post("/api/public/transfer/quote?brand=" + BRAND, trip),
+				other.post(holds(), trip),
+				other.get("/api/public/transfer/products/any-product"),
+				other.post("/api/public/transfer/products/any-product/zone", "{\"lat\":31.7,\"lng\":-8.0}"),
+				other.post("/api/public/promo/check?brand=" + BRAND, "{\"code\":\"NOPE\",\"kind\":\"transfer\",\"total\":30}"),
+				other.post(requests(), request(trip, "")))) {
+			assertThat(refused.statusCode()).as(refused.body()).isEqualTo(410);
+			assertThat(refused.body()).contains("\"error\":\"transfer_form_off\"", "\"offMessage\"",
+					"\"appearance\"", "\"languages\"", "\"helpWhatsapp\"").doesNotContain("\"vehicles\"");
+		}
+		assertThat(other.get("/api/public/transfer/settings?brand=" + BRAND).body()).contains("\"brand\"",
+				"\"logoUrl\"");
+		// The stored copy saying "on" does not matter: the table wins.
+		this.jdbc.update("UPDATE transfer_settings SET settings = jsonb_set(settings, '{general,active}', 'true') WHERE id = 1");
+		assertThat(other.post("/api/public/transfer/quote?brand=" + BRAND, trip).statusCode()).isEqualTo(410);
+		// The hold made before still finishes, with its payment.
+		JsonNode sent = created(visitor.post(requests(), request(trip,
+				"\"holdToken\":\"" + token + "\",\"payment\":\"full\",")));
+		assertThat(sent.get("payment").get("clientSecret").asString()).isNotBlank();
+		// On from the Transfer tab: the table follows, and the form is back at once.
+		settings(5);
+		assertThat(this.jdbc.queryForObject("SELECT active FROM booking_forms WHERE key = 'transfer'", Boolean.class))
+			.isTrue();
+		assertThat(other.post("/api/public/transfer/quote?brand=" + BRAND, trip).statusCode()).isEqualTo(200);
+		// Off and on from the table: on passes the tab's checks (here it can), off is never blocked.
+		owner.patch("/api/config/booking-forms/transfer/active", "{\"active\":false}");
+		assertThat(JSON.readTree(owner.patch("/api/config/booking-forms/transfer/active", "{\"active\":true}").body())
+			.get("active").asBoolean()).isTrue();
+		assertThat(other.get("/api/public/transfer/settings?brand=" + BRAND).statusCode()).isEqualTo(200);
 	}
 
 	@Test

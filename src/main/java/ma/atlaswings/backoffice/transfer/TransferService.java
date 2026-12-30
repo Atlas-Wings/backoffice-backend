@@ -129,7 +129,7 @@ public class TransferService {
 	@Transactional(readOnly = true)
 	public TransferResponse.Settings publicSettings(String brandParam) {
 		Brand brand = brand(brandParam);
-		TransferSettings s = openSettings();
+		TransferSettings s = openSettings(brandParam);
 		List<String> types = enabledTypes(s);
 		List<TransferResponse.Place> airports = s.places()
 			.airports()
@@ -198,7 +198,7 @@ public class TransferService {
 	@Transactional(readOnly = true)
 	public TransferResponse.Quote quote(String brandParam, TransferRequest in) {
 		brand(brandParam);
-		TransferSettings s = openSettings();
+		TransferSettings s = openSettings(brandParam);
 		Map<String, String> reasons = new LinkedHashMap<>();
 		Trip trip = trip(s, in, reasons);
 		if (!reasons.isEmpty()) {
@@ -248,7 +248,16 @@ public class TransferService {
 	/** GET /api/public/transfer/products/{slug}. @throws PublicFormException 404, 410 transfer_form_off */
 	@Transactional(readOnly = true)
 	public TransferResponse.Product publicProduct(String slug) {
-		TransferSettings s = openSettings();
+		return publicProduct(slug, false);
+	}
+
+	/**
+	 * @param forCatalog the website catalog: shown even when the form is off (form-off contract: turning a form off
+	 * never hides products on the website)
+	 */
+	@Transactional(readOnly = true)
+	public TransferResponse.Product publicProduct(String slug, boolean forCatalog) {
+		TransferSettings s = forCatalog ? this.settings.current() : openSettings(null);
 		Product p = product(s, slug);
 		TransferProductService.Data d = p.data();
 		String type = KIND_OF_TYPE.entrySet().stream().filter((k) -> k.getValue().equals(d.kind())).findFirst()
@@ -460,7 +469,7 @@ public class TransferService {
 			throw invalid(Map.of("body", "required"));
 		}
 		Brand brand = brand(brandParam);
-		TransferSettings s = openSettings();
+		TransferSettings s = openSettings(brandParam);
 		Map<String, String> reasons = new LinkedHashMap<>();
 		Trip trip = trip(s, in, reasons);
 		Car car = car(s, trip, in, reasons);
@@ -526,7 +535,10 @@ public class TransferService {
 			return new TransferResponse.Created(fakeReference(), null);
 		}
 		Brand brand = brand(brandParam);
-		TransferSettings s = openSettings();
+		// A hold made while the form was on still finishes until it ends (form-off contract); else off = refused.
+		TransferHolds.Hold started = blank(in.holdToken()) ? null : this.holds.find(in.holdToken().strip());
+		TransferSettings s = (started != null && started.activeAt(this.clock.instant())) ? this.settings.current()
+				: openSettings(brandParam);
 		Map<String, String> reasons = new LinkedHashMap<>();
 		Trip trip = trip(s, in, reasons);
 
@@ -1225,14 +1237,48 @@ public class TransferService {
 		return cars;
 	}
 
-	/** The settings, when the form is on. @throws PublicFormException 410 transfer_form_off {message} */
-	private TransferSettings openSettings() {
+	/**
+	 * The settings, when the form is on (the Forms table's value). Off: 410 transfer_form_off with what the off page
+	 * needs (design/form-off): offMessage, brand (when known), appearance, languages, helpWhatsapp; no prices.
+	 */
+	private TransferSettings openSettings(String brandParam) {
 		TransferSettings s = this.settings.current();
 		if (!s.general().active()) {
-			throw new PublicFormException(HttpStatus.GONE, "transfer_form_off", "Transfers are not available")
-				.with("offMessage", s.general().offMessage());
+			var look = this.formSettings.current();
+			PublicFormException off = new PublicFormException(HttpStatus.GONE, "transfer_form_off",
+					"Transfers are not available")
+				.with("offMessage", s.general().offMessage())
+				.with("appearance", look.appearance())
+				.with("languages", look.contact().languages())
+				.with("helpWhatsapp", (look.help() != null) ? look.help().whatsappNumber() : null);
+			if (!blank(brandParam)) {
+				List<Map<String, Object>> rows = this.jdbc.queryForList(
+						"SELECT public_id, name, website_url FROM brands WHERE public_id = ? AND active",
+						cut(brandParam.strip(), 40));
+				if (!rows.isEmpty()) {
+					String id = (String) rows.get(0).get("public_id");
+					off.with("brand", new ma.atlaswings.backoffice.publicform.PublicFormResponse.Brand(id,
+							(String) rows.get(0).get("name"), "/api/public/brands/" + id + "/logo",
+							(String) rows.get(0).get("website_url")));
+				}
+			}
+			throw off;
 		}
 		return s;
+	}
+
+	/** For the zone check (form-off): 410 transfer_form_off when the form is off. */
+	public void requireOpen() {
+		openSettings(null);
+	}
+
+	/** For the promo check (form-off): the same, unless the client holds an active transfer hold. */
+	@Transactional(readOnly = true)
+	public void requireOpen(String brandParam, String holdToken) {
+		TransferHolds.Hold started = blank(holdToken) ? null : this.holds.find(holdToken.strip());
+		if (started == null || !started.activeAt(this.clock.instant())) {
+			openSettings(brandParam);
+		}
 	}
 
 	private static List<String> enabledTypes(TransferSettings s) {

@@ -45,6 +45,8 @@ class BookingFormsIntegrationTests extends IntegrationTestBase {
 
 	@Test
 	void theFormsAreATableWithCreateEditAndDelete() throws Exception {
+		// The audit log is append-only: only this test's rows count.
+		long auditStart = this.jdbc.queryForObject("SELECT coalesce(max(id), 0) FROM audit_log", Long.class);
 		user("owner@example.com", Role.OWNER);
 		Client owner = loggedIn("owner@example.com");
 		created(owner.post("/api/config/categories", "{\"name\":\"Airport\",\"bookingFormKey\":\"transfer\"}"));
@@ -78,8 +80,11 @@ class BookingFormsIntegrationTests extends IntegrationTestBase {
 		assertThat(edited.get("name").asString()).isEqualTo("Airport transfer");
 		assertThat(edited.get("url").asString()).isEqualTo("https://transfer.atlaswings.ma");
 		assertThat(edited.get("active").asBoolean()).isFalse();
-		assertThat(ok(owner.patch("/api/config/booking-forms/transfer/active", "{\"active\":true}")).get("active")
-			.asBoolean()).isTrue();
+		// Form-off (2026-12-30): turning the transfer form on from the table passes the Transfer tab's checks.
+		HttpResponse<String> notReady = owner.patch("/api/config/booking-forms/transfer/active", "{\"active\":true}");
+		assertError(notReady, 400, "invalid_booking_form");
+		assertThat(notReady.body()).contains("general.active: give at least one vehicle class a price first");
+		assertThat(ok(owner.get("/api/config/transfer-settings")).get("general").get("active").asBoolean()).isFalse();
 		assertThat(ok(owner.put("/api/config/booking-forms/golf",
 				"{\"name\":\"Golf\",\"url\":\"https://golf2.atlaswings.ma\",\"active\":true}")).get("url").asString())
 			.isEqualTo("https://golf2.atlaswings.ma");
@@ -90,8 +95,8 @@ class BookingFormsIntegrationTests extends IntegrationTestBase {
 		assertThat(owner.delete("/api/config/booking-forms/golf").statusCode()).isEqualTo(204);
 		assertThat(this.jdbc.queryForList("""
 				SELECT action FROM audit_log WHERE target_type = 'BOOKING_FORM' AND target_id IN ('golf', 'transfer')
-				ORDER BY id""", String.class)).containsExactly("BOOKING_FORM_CREATED", "BOOKING_FORM_UPDATED",
-						"BOOKING_FORM_ACTIVATED", "BOOKING_FORM_UPDATED", "BOOKING_FORM_DELETED");
+				  AND id > ? ORDER BY id""", String.class, auditStart)).containsExactly("BOOKING_FORM_CREATED", "BOOKING_FORM_UPDATED",
+						"BOOKING_FORM_UPDATED", "BOOKING_FORM_DELETED");
 	}
 
 	@Test
@@ -153,11 +158,13 @@ class BookingFormsIntegrationTests extends IntegrationTestBase {
 			.get("bookingForm").get("key").asString()).isEqualTo("transfer");
 		ok(owner.put("/api/config/categories/" + tours, "{\"name\":\"Desert\"}"));
 
+		// Form-off (2026-12-30): the form refuses new requests; its categories are not hidden.
 		ok(owner.patch("/api/config/booking-forms/booking/active", "{\"active\":false}"));
-		assertThat(ok(owner.get("/api/config/categories/" + tours)).get("visible").asBoolean()).isFalse();
-		HttpResponse<String> hidden = client().get("/api/public/form?brand=" + BRAND + "&product=" + productId);
-		assertThat(hidden.statusCode()).isEqualTo(410);
-		assertThat(hidden.body()).contains("product_inactive");
+		assertThat(ok(owner.get("/api/config/categories/" + tours)).get("visible").asBoolean()).isTrue();
+		HttpResponse<String> off = client().get("/api/public/form?brand=" + BRAND + "&product=" + productId);
+		assertThat(off.statusCode()).isEqualTo(410);
+		assertThat(off.body()).contains("\"error\":\"form_off\"", "\"brand\"", "\"appearance\"", "\"languages\"",
+				"\"helpWhatsapp\"").doesNotContain("\"options\"", "\"prices\"");
 	}
 
 	@Test

@@ -145,8 +145,18 @@ public class PublicFormService {
 	 */
 	@Transactional(readOnly = true)
 	public Form form(String brandParam, String productParam) {
+		return form(brandParam, productParam, false);
+	}
+
+	/** The same data for the website catalog: shown even when the form is off (form-off contract). */
+	@Transactional(readOnly = true)
+	public Form catalogForm(String brandParam, String productParam) {
+		return form(brandParam, productParam, true);
+	}
+
+	private Form form(String brandParam, String productParam, boolean evenIfOff) {
 		BrandRow brand = brand(brandParam);
-		Found found = product(productParam, brand);
+		Found found = product(productParam, brand, evenIfOff);
 		FormSettings settings = this.formSettings.current();
 		return new Form(brand.view(), new PublicFormResponse.Settings(settings.dates(), settings.tickets(),
 				settings.contact(), settings.help(), FormSettingsService.MESSAGING_APPS,
@@ -162,7 +172,8 @@ public class PublicFormService {
 	@Transactional(readOnly = true)
 	public ProductImageService.Image mainImage(String productParam, String brandParam) {
 		BrandRow brand = brand(brandParam);
-		Found found = product(productParam, brand);
+		// The photo starts nothing: the catalog and an open page keep it when the form is off.
+		Found found = product(productParam, brand, true);
 		UUID imageId = this.images.mainImageId(found.id());
 		if (imageId != null) {
 			try {
@@ -714,7 +725,9 @@ public class PublicFormService {
 
 	private PublicFormResponse.Created book(PublicRequest in) {
 		BrandRow brand = brand(in.brandId());
-		Found found = product(in.productRef(), brand);
+		// A hold made while the form was on still finishes until it ends (form-off contract); else off = refused.
+		SpotHolds.Hold started = blank(in.holdToken()) ? null : this.holds.find(in.holdToken());
+		Found found = product(in.productRef(), brand, started != null && started.activeAt(this.clock.instant()));
 		ProductRequest product = found.product();
 		FormSettings settings = this.formSettings.current();
 		Map<String, String> reasons = new LinkedHashMap<>();
@@ -1369,6 +1382,14 @@ public class PublicFormService {
 	 * above it are on.
 	 */
 	private Found product(String ref, BrandRow brand) {
+		return product(ref, brand, false);
+	}
+
+	/**
+	 * @param evenIfOff true = the product's booking form being off does not matter (the catalog, a hold already
+	 * made); false = off gives 410 form_off (form-off contract)
+	 */
+	private Found product(String ref, BrandRow brand, boolean evenIfOff) {
 		if (blank(ref)) {
 			throw productError(HttpStatus.BAD_REQUEST, "product_required", "The link has no product", brand);
 		}
@@ -1405,8 +1426,9 @@ public class PublicFormService {
 		List<Ref> path = new ArrayList<>();
 		boolean visible = Boolean.TRUE.equals(product.active());
 		PublicFormResponse.BookingForm form = null;
-		// A category whose booking form is off is hidden like a turned-off one (batch 5); the form shown is
-		// the one of the deepest category that has a form.
+		boolean formOn = true;
+		// The form shown is the one of the deepest category that has a form. Owner, 2026-12-30 (form-off): a form
+		// that is off no longer hides its categories or products; it refuses new requests (410 form_off).
 		for (Map<String, Object> row : this.jdbc.queryForList("""
 				WITH RECURSIVE path AS (SELECT id, parent_id, name, active, booking_form_key, 0 AS depth
 				                        FROM categories WHERE id = ?
@@ -1418,14 +1440,17 @@ public class PublicFormService {
 				ORDER BY path.depth DESC""", product.categoryId())) {
 			path.add(new Ref((UUID) row.get("id"), (String) row.get("name")));
 			visible &= Boolean.TRUE.equals(row.get("active"));
-			visible &= !Boolean.FALSE.equals(row.get("form_active"));
 			if (row.get("form_name") != null) {
+				formOn = !Boolean.FALSE.equals(row.get("form_active"));
 				form = new PublicFormResponse.BookingForm((String) row.get("booking_form_key"),
 						(String) row.get("form_name"), (String) row.get("form_description"), (String) row.get("form_url"));
 			}
 		}
 		if (!visible) {
 			throw productError(HttpStatus.GONE, "product_inactive", "This product is not available", brand);
+		}
+		if (!formOn && !evenIfOff) {
+			throw formOff(brand);
 		}
 		// Batch 17: options turned off are not on the form (times, prices, holds, requests); all off = inactive.
 		List<Option> on = product.options().stream().filter(Option::isActive).toList();
@@ -1439,6 +1464,56 @@ public class PublicFormService {
 		}
 		return new Found(id, product.withOptions(on), path.isEmpty() ? null : path.get(0),
 				(path.size() > 1) ? path.get(path.size() - 1) : null, form, off);
+	}
+
+	/**
+	 * 410 form_off (design/form-off): what the off page needs (brand, appearance, languages, the help WhatsApp
+	 * number); no prices, no product data.
+	 */
+	private PublicFormException formOff(BrandRow brand) {
+		FormSettings settings = this.formSettings.current();
+		return productError(HttpStatus.GONE, "form_off", "We're not taking requests at the moment", brand)
+			.with("appearance", settings.appearance())
+			.with("languages", settings.contact().languages())
+			.with("helpWhatsapp", (settings.help() != null) ? settings.help().whatsappNumber() : null);
+	}
+
+	/**
+	 * For the promo check (form-off): 410 form_off when this product's form (or, without a product, the booking
+	 * form) is off, unless the client holds an active hold.
+	 */
+	@Transactional(readOnly = true)
+	public void requireOpen(String brandParam, UUID productId, String holdToken) {
+		SpotHolds.Hold started = blank(holdToken) ? null : this.holds.find(holdToken);
+		if (started != null && started.activeAt(this.clock.instant())) {
+			return;
+		}
+		BrandRow brand = blank(brandParam) ? null : brandOrNull(brandParam);
+		if (productId != null) {
+			try {
+				product(productId.toString(), brand, false);
+			}
+			catch (PublicFormException ex) {
+				if ("form_off".equals(ex.getCode())) {
+					throw ex;
+				}
+			}
+			return;
+		}
+		List<Boolean> on = this.jdbc.queryForList("SELECT active FROM booking_forms WHERE key = 'booking'",
+				Boolean.class);
+		if (!on.isEmpty() && !Boolean.TRUE.equals(on.get(0))) {
+			throw formOff(brand);
+		}
+	}
+
+	private BrandRow brandOrNull(String publicId) {
+		try {
+			return brand(publicId);
+		}
+		catch (PublicFormException ex) {
+			return null;
+		}
 	}
 
 	/** Product errors carry the brand, so the form can still show it. */

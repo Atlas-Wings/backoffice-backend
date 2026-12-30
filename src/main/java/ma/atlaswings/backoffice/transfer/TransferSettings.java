@@ -13,6 +13,17 @@ public record TransferSettings(int version, General general, Window window, Plac
 
 	public static final int CURRENT_VERSION = 1;
 
+	/** The same settings with the form on or off (form-off contract: the Forms table holds the one value). */
+	public TransferSettings withActive(boolean active) {
+		if (this.general == null || this.general.active() == active) {
+			return this;
+		}
+		General g = this.general;
+		return new TransferSettings(this.version, new General(active, g.offMessage(), g.types(), g.roundTrip(),
+				g.roundTripDiscountPercent(), g.roundingStep()), this.window, this.places, this.prices, this.night,
+				this.extras, this.rules, this.texts);
+	}
+
 	/** @param types airport, cityToCity, inCity, golf on/off */
 	public record General(boolean active, String offMessage, Types types, boolean roundTrip,
 			int roundTripDiscountPercent, BigDecimal roundingStep) {

@@ -129,6 +129,7 @@ public class TransferPublicController {
 	public TransferProductService.ZoneCheck zone(@PathVariable String slug,
 			@RequestBody(required = false) TransferProductService.ZonePoint body, HttpServletRequest request) {
 		limit(this.reads, request);
+		this.service.requireOpen();
 		return this.products.publicZone(slug, body);
 	}
 

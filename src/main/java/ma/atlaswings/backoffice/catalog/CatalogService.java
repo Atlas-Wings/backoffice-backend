@@ -319,7 +319,7 @@ public class CatalogService {
 
 	private Found found(UUID id, Brand brand) {
 		try {
-			PublicFormResponse.Form form = this.forms.form(brand.publicId(), id.toString());
+			PublicFormResponse.Form form = this.forms.catalogForm(brand.publicId(), id.toString());
 			return new Found(form.product(), this.products.get(id));
 		}
 		catch (PublicFormException | ma.atlaswings.backoffice.common.ApiException ex) {
@@ -471,7 +471,7 @@ public class CatalogService {
 
 	private TransferResponse.Product transferProduct(String slug) {
 		try {
-			return this.transfers.publicProduct(slug);
+			return this.transfers.publicProduct(slug, true);
 		}
 		catch (PublicFormException ex) {
 			return null;

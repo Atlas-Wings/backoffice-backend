@@ -55,12 +55,24 @@ public class TransferSettingsService {
 		this.clock = clock;
 	}
 
-	/** The saved settings. */
+	/**
+	 * The saved settings. general.active is the Forms table's "transfer" row (design/form-off: ONE value; the stored
+	 * copy is only used when there is no such row).
+	 */
 	@Transactional(readOnly = true)
 	public TransferSettings current() {
 		String stored = this.jdbc.queryForObject("SELECT settings::text FROM transfer_settings WHERE id = 1",
 				String.class);
-		return this.json.readValue(stored, TransferSettings.class);
+		TransferSettings s = this.json.readValue(stored, TransferSettings.class);
+		List<Boolean> row = this.jdbc.queryForList("SELECT active FROM booking_forms WHERE key = 'transfer'",
+				Boolean.class);
+		return row.isEmpty() ? s : s.withActive(Boolean.TRUE.equals(row.get(0)));
+	}
+
+	/** What stops the transfer form from being turned on (empty = it can be); the Forms table uses it too. */
+	@Transactional(readOnly = true)
+	public List<String> problemsToTurnOn() {
+		return onProblems(current());
 	}
 
 	/**
@@ -84,6 +96,11 @@ public class TransferSettingsService {
 			this.jdbc.update("UPDATE transfer_settings SET settings = ?::jsonb, updated_at = ?, updated_by = ? WHERE id = 1",
 					this.json.writeValueAsString(next), Timestamp.from(this.clock.instant()), actorId);
 			this.auditLog.record(AuditAction.TRANSFER_SETTINGS_CHANGED, actorId, TARGET, null, before, next);
+		}
+		// The one on/off value lives in the Forms table (form-off contract): the tab writes it there too.
+		if (next.general() != null && before.general() != null && next.general().active() != before.general().active()) {
+			this.jdbc.update("UPDATE booking_forms SET active = ?, updated_at = ?, updated_by = ? WHERE key = 'transfer'",
+					next.general().active(), Timestamp.from(this.clock.instant()), actorId);
 		}
 		return current();
 	}
@@ -288,16 +305,7 @@ public class TransferSettingsService {
 		}
 		// Turning the form on needs something to sell.
 		if (cleanGeneral != null && cleanGeneral.active()) {
-			TransferSettings.Types t = cleanGeneral.types();
-			if (!t.airport() && !t.cityToCity() && !t.inCity() && !t.golf()) {
-				reasons.add("general.active: turn on at least one type first");
-			}
-			if (prices.stream().noneMatch(TransferSettings.ClassPrice::active)) {
-				reasons.add("general.active: give at least one vehicle class a price first");
-			}
-			if (cleanPlaces != null && cleanPlaces.serviceArea().stream().noneMatch(TransferSettings.Area::active)) {
-				reasons.add("general.active: add (or turn on) at least one service area first");
-			}
+			reasons.addAll(onProblems(cleanGeneral.types(), prices, cleanPlaces));
 		}
 		if (!reasons.isEmpty()) {
 			throw invalid(reasons);
@@ -339,6 +347,26 @@ public class TransferSettingsService {
 			return null;
 		}
 		return value.setScale(2, RoundingMode.UNNECESSARY);
+	}
+
+	private static List<String> onProblems(TransferSettings s) {
+		return (s.general() == null) ? List.of("general.active: the settings are missing")
+				: onProblems(s.general().types(), (s.prices() != null) ? s.prices() : List.of(), s.places());
+	}
+
+	private static List<String> onProblems(TransferSettings.Types t, List<TransferSettings.ClassPrice> prices,
+			TransferSettings.Places places) {
+		List<String> reasons = new ArrayList<>();
+		if (t == null || (!t.airport() && !t.cityToCity() && !t.inCity() && !t.golf())) {
+			reasons.add("general.active: turn on at least one type first");
+		}
+		if (prices.stream().noneMatch(TransferSettings.ClassPrice::active)) {
+			reasons.add("general.active: give at least one vehicle class a price first");
+		}
+		if (places != null && places.serviceArea().stream().noneMatch(TransferSettings.Area::active)) {
+			reasons.add("general.active: add (or turn on) at least one service area first");
+		}
+		return reasons;
 	}
 
 	private static ApiException invalid(List<String> reasons) {

@@ -243,7 +243,8 @@ public class CategoryService {
 
 	/** Every category, loaded once (the table is small). */
 	private Tree tree() {
-		return new Tree(this.categories.findAllOrdered(), this.forms.offKeys());
+		// Owner, 2026-12-30 (form-off): a form that is off no longer hides its categories.
+		return new Tree(this.categories.findAllOrdered(), java.util.Set.of());
 	}
 
 	private static void requireFreeName(List<Category> siblings, String name, UUID self) {

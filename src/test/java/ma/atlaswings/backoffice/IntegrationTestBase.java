@@ -486,4 +486,14 @@ public abstract class IntegrationTestBase {
 
 	}
 
+	/**
+	 * Form-off (2026-12-30): the Forms table's "transfer" row is the transfer form's one on/off value. A test that
+	 * writes transfer_settings.general.active straight into the database calls this so both agree.
+	 */
+	protected void matchTransferSwitch() {
+		this.jdbc.update("""
+				UPDATE booking_forms SET active = coalesce((SELECT (settings -> 'general' ->> 'active')::boolean
+				  FROM transfer_settings WHERE id = 1), active) WHERE key = 'transfer'""");
+	}
+
 }

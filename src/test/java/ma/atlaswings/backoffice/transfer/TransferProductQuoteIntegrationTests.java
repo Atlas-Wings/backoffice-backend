@@ -47,6 +47,7 @@ class TransferProductQuoteIntegrationTests extends IntegrationTestBase {
 	void setUp() {
 		this.original = this.jdbc.queryForObject("SELECT settings::text FROM transfer_settings WHERE id = 1",
 				String.class);
+		matchTransferSwitch();
 		clean();
 		this.form.clearLimits();
 		this.day = LocalDate.now(ZoneId.of("Africa/Casablanca")).plusDays(10);
@@ -76,6 +77,7 @@ class TransferProductQuoteIntegrationTests extends IntegrationTestBase {
 				 "rules":{"flightRequiredForAirportPickup":true,"freeCancellationHours":24},
 				 "texts":{"trustLine":"","intro":"","infoBox":"","thankYou":"Thanks","termsLegalPageId":null}}"""
 			.formatted(AIRPORT, GOLF, AREA, this.sedan, this.van));
+		matchTransferSwitch();
 		this.category = UUID.randomUUID();
 		this.jdbc.update("""
 				INSERT INTO categories (id, name, display_order, active, parent_id, booking_form_key, created_at, updated_at)
@@ -122,6 +124,7 @@ class TransferProductQuoteIntegrationTests extends IntegrationTestBase {
 		this.jdbc.update("DELETE FROM vehicle_classes WHERE name LIKE 'Test Q %'");
 		if (this.original != null) {
 			this.jdbc.update("UPDATE transfer_settings SET settings = ?::jsonb WHERE id = 1", this.original);
+			matchTransferSwitch();
 		}
 	}
 

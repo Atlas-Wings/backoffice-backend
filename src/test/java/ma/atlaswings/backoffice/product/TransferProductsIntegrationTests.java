@@ -41,6 +41,7 @@ class TransferProductsIntegrationTests extends IntegrationTestBase {
 	void setUp() {
 		this.original = this.jdbc.queryForObject("SELECT settings::text FROM transfer_settings WHERE id = 1",
 				String.class);
+		matchTransferSwitch();
 		clean();
 		settings(false);
 		this.category = UUID.randomUUID();
@@ -61,6 +62,7 @@ class TransferProductsIntegrationTests extends IntegrationTestBase {
 		this.jdbc.update("DELETE FROM vehicle_classes WHERE name LIKE 'Test TP %'");
 		if (this.original != null) {
 			this.jdbc.update("UPDATE transfer_settings SET settings = ?::jsonb WHERE id = 1", this.original);
+			matchTransferSwitch();
 		}
 	}
 
@@ -92,6 +94,7 @@ class TransferProductsIntegrationTests extends IntegrationTestBase {
 				 "rules":{"flightRequiredForAirportPickup":true,"freeCancellationHours":24},
 				 "texts":{"trustLine":"","intro":"","infoBox":"","thankYou":"Thanks","termsLegalPageId":null}}"""
 			.formatted(formActive, AIRPORT, GOLF, MARRAKECH, PALMERAIE));
+		matchTransferSwitch();
 	}
 
 	private String body(String status, String route, String prices, String rules) {
@@ -362,6 +365,8 @@ class TransferProductsIntegrationTests extends IntegrationTestBase {
 	@Test
 	void airportsUseDrawnZonesAndTheFirstOneWins() throws Exception {
 		Client owner = loggedIn("owner@example.com");
+		// The public zone check needs the transfer form on (form-off, 2026-12-30); clean() restores it.
+		this.jdbc.update("UPDATE booking_forms SET active = TRUE WHERE key = 'transfer'");
 		String drawn = """
 				{"mode":"drawn","polygons":[
 				 {"name":"Medina","price":0,"points":[{"lat":31.60,"lng":-8.02},{"lat":31.64,"lng":-8.02},

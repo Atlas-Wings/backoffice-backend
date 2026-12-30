@@ -36,7 +36,15 @@ public class PublicPromoController {
 
 	private final org.springframework.jdbc.core.JdbcTemplate jdbc;
 
-	public PublicPromoController(PromoService service, Clock clock, org.springframework.jdbc.core.JdbcTemplate jdbc) {
+	private final org.springframework.beans.factory.ObjectProvider<ma.atlaswings.backoffice.publicform.PublicFormService> forms;
+
+	private final org.springframework.beans.factory.ObjectProvider<ma.atlaswings.backoffice.transfer.TransferService> transfers;
+
+	public PublicPromoController(PromoService service, Clock clock, org.springframework.jdbc.core.JdbcTemplate jdbc,
+			org.springframework.beans.factory.ObjectProvider<ma.atlaswings.backoffice.publicform.PublicFormService> forms,
+			org.springframework.beans.factory.ObjectProvider<ma.atlaswings.backoffice.transfer.TransferService> transfers) {
+		this.forms = forms;
+		this.transfers = transfers;
 		this.jdbc = jdbc;
 		this.service = service;
 		this.checks = new AttemptLimiter(CHECKS, Duration.ofMinutes(10), clock);
@@ -44,8 +52,15 @@ public class PublicPromoController {
 
 	/** @param total the total the form shows, before the promo (a preview: the booking works it out again) */
 	/** @param optionId optional (batch 17): an option turned off gives 400 reasons.optionId "inactive" */
+	/** @param holdToken optional (form-off): the client's active hold, so a promo can still be checked when the form
+	 * was turned off after the hold */
 	public record CheckRequest(String code, String kind, UUID productId, BigDecimal total, String email,
-			UUID optionId) {
+			UUID optionId, String holdToken) {
+
+		public CheckRequest(String code, String kind, UUID productId, BigDecimal total, String email, UUID optionId) {
+			this(code, kind, productId, total, email, optionId, null);
+		}
+
 	}
 
 	public record CheckAnswer(String code, String type, BigDecimal value, BigDecimal discount, BigDecimal newTotal) {
@@ -84,6 +99,13 @@ public class PublicPromoController {
 		if (!reasons.isEmpty()) {
 			throw new PublicFormException(HttpStatus.BAD_REQUEST, "invalid_request", "Some answers need a fix")
 				.with("reasons", reasons);
+		}
+		// Form-off: a form that is off checks no promo (410 form_off / transfer_form_off), unless the client holds.
+		if ("transfer".equals(kind)) {
+			this.transfers.getObject().requireOpen(brand, body.holdToken());
+		}
+		else {
+			this.forms.getObject().requireOpen(brand, body.productId(), body.holdToken());
 		}
 		try {
 			PromoService.Applied a = this.service.evaluate(body.code(), kind, body.productId(), body.total(),
