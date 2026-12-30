@@ -246,7 +246,15 @@ public class PublicFormController {
 						"Too many tries. Please try again later.").with("retryAfterSeconds", limiter.secondsLeft(key));
 			}
 		}
-		MyBookingService.Answer answer = this.myBookings.find(body);
+		long start = System.nanoTime();
+		MyBookingService.Answer answer;
+		try {
+			answer = this.myBookings.find(body);
+		}
+		finally {
+			// The wait is out of the transaction: no database connection is held while it waits.
+			MyBookingService.waitTheRest(start);
+		}
 		ResponseEntity.BodyBuilder response = ResponseEntity.status((answer != null) ? HttpStatus.OK : HttpStatus.NOT_FOUND)
 			.cacheControl(CacheControl.noStore());
 		if (answer != null) {

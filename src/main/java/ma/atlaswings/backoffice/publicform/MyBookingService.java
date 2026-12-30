@@ -110,27 +110,13 @@ public class MyBookingService {
 		return (given == null) ? "" : given.strip().toLowerCase(Locale.ROOT);
 	}
 
-	/** The booking, or null for any miss (wrong code, email or brand, bad shape, unknown brand). */
+	/**
+	 * The booking, or null for any miss (wrong code, email or brand, bad shape, unknown brand). The caller waits up
+	 * to {@link #MIN_TIME} AFTER this returns (outside the transaction, so no database connection is held while it
+	 * waits): see {@link #waitTheRest}.
+	 */
 	@Transactional(readOnly = true)
 	public Answer find(Lookup in) {
-		long start = System.nanoTime();
-		try {
-			return lookUp(in);
-		}
-		finally {
-			long left = MIN_TIME.toNanos() - (System.nanoTime() - start);
-			if (left > 0) {
-				try {
-					Thread.sleep(left / 1_000_000, (int) (left % 1_000_000));
-				}
-				catch (InterruptedException ex) {
-					Thread.currentThread().interrupt();
-				}
-			}
-		}
-	}
-
-	private Answer lookUp(Lookup in) {
 		String reference = reference((in != null) ? in.reference() : null);
 		String email = email((in != null) ? in.email() : null);
 		String brand = (in != null && in.brand() != null) ? in.brand().strip() : "";
@@ -162,6 +148,19 @@ public class MyBookingService {
 			}
 		}
 		return answer(legs);
+	}
+
+	/** Waits until {@link #MIN_TIME} has passed since {@code startNanos}, so the time tells nothing. */
+	public static void waitTheRest(long startNanos) {
+		long left = MIN_TIME.toNanos() - (System.nanoTime() - startNanos);
+		if (left > 0) {
+			try {
+				Thread.sleep(left / 1_000_000, (int) (left % 1_000_000));
+			}
+			catch (InterruptedException ex) {
+				Thread.currentThread().interrupt();
+			}
+		}
 	}
 
 	private Answer answer(List<BookingResponse.Booking> legs) {
