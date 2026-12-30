@@ -53,6 +53,9 @@ public record ProductResponse(UUID id, String name, UUID categoryId, List<Catego
 	 * @param people travelers or byType with the types and ages
 	 * @param tier null or STARTER, CLASSIC, MOST_POPULAR, PREMIUM, ULTIMATE (design t6e)
 	 * @param ribbon null or the option card's ribbon text, e.g. "Most popular"
+	 * @param guide the default guide (owner, 2026-12-30: the first active included one, else the first active one,
+	 * else the first), provided = it is active; kept for the hub of before
+	 * @param guides every guide of the option, in order (design/multiple-guides)
 	 */
 	public record OptionResponse(UUID id, String name, String description, Integer durationMinutes,
 			List<String> startTimes, List<String> included, List<String> notIncluded, List<PriceResponse> prices,
@@ -60,7 +63,7 @@ public record ProductResponse(UUID id, String name, UUID categoryId, List<Catego
 			ProductRequest.OptionDropoff dropoff, String privacy, ProductRequest.OptionItinerary itinerary,
 			ProductRequest.OptionSchedule schedule, ProductRequest.OptionPeople people, List<UUID> perkIds,
 			boolean active, List<ProductRequest.SafetyItem> safety, String tier, String ribbon, String ribbonColor,
-			String ribbonFont) {
+			String ribbonFont, List<ProductRequest.Guide> guides) {
 	}
 
 	/** @param discountPercent null, or round((1 - price / oldPrice) x 100) */

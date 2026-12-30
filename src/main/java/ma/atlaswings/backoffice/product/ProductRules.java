@@ -456,6 +456,8 @@ final class ProductRules {
 				reasons.add(at + ".people.priceRanges: the last range ends after the option's " + maxPeople
 						+ " max people");
 			}
+			List<ProductRequest.Guide> guides = guides(option, id, at, reasons);
+			ProductRequest.Guide defaultGuide = OptionDefaults.defaultGuide(guides);
 			clean.add(new Option(id, name,
 					text(option.description(), at + ".description", 0, OPTION_DESCRIPTION_MAX, false, reasons),
 					duration(option.durationMinutes(), at + ".durationMinutes", reasons), startTimes(schedule),
@@ -465,14 +467,58 @@ final class ProductRules {
 							: (people.priceRanges() != null) ? rangePrices(people.priceRanges())
 									: prices(option.prices(), at + ".prices", priceCodes(people), reasons),
 					pickup, capacity,
-					guide(option.guide(), at + ".guide", reasons),
+					// The old single guide = the default guide (readers of before), else none.
+					(defaultGuide != null) ? defaultGuide.view() : NO_GUIDE,
 					dropoff(option.dropoff(), pickup, at + ".dropoff", reasons),
 					privacy(option.privacy(), at + ".privacy", reasons),
 					itinerary(option.itinerary(), at + ".itinerary", reasons), schedule, people, option.perkIds(),
 					option.active(), safety(option.safety(), at + ".safety", reasons),
 					tier(option.tier(), at + ".tier", reasons), ribbon(option.ribbon(), at + ".ribbon", reasons),
 					ribbonColor(option.ribbonColor(), at + ".ribbonColor", reasons),
-					ribbonFont(option.ribbonFont(), at + ".ribbonFont", reasons)));
+					ribbonFont(option.ribbonFont(), at + ".ribbonFont", reasons), guides));
+		}
+		return clean;
+	}
+
+	static final int GUIDES_MAX = 10;
+
+	static final int GUIDE_NAME_MAX = 60;
+
+	static final int GUIDE_EXTRA_MAX = 80;
+
+	/**
+	 * The option's guides (owner, 2026-12-30, design/multiple-guides): at most 10, in order, each checked as the one
+	 * guide was, plus name (optional, 60) and extra (optional, 80). Left out: made from the old single {@code guide}
+	 * (its fixed id). Several may be included.
+	 */
+	static List<ProductRequest.Guide> guides(Option option, UUID optionId, String at, List<String> reasons) {
+		if (option.guides() == null) {
+			OptionGuide old = guide(option.guide(), at + ".guide", reasons);
+			return OptionDefaults.fromOldGuide(optionId, old);
+		}
+		List<ProductRequest.Guide> clean = new ArrayList<>();
+		if (option.guides().size() > GUIDES_MAX) {
+			reasons.add(at + ".guides: at most " + GUIDES_MAX);
+			return clean;
+		}
+		Set<UUID> ids = new HashSet<>();
+		for (int i = 0; i < option.guides().size(); i++) {
+			ProductRequest.Guide g = option.guides().get(i);
+			String gat = at + ".guides[" + i + "]";
+			if (g == null) {
+				reasons.add(gat + ": required");
+				continue;
+			}
+			UUID id = (g.id() != null) ? g.id() : UUID.randomUUID();
+			if (!ids.add(id)) {
+				reasons.add(gat + ".id: used twice");
+			}
+			String name = text(g.name(), gat + ".name", 1, GUIDE_NAME_MAX, false, reasons);
+			String extra = text(g.extra(), gat + ".extra", 1, GUIDE_EXTRA_MAX, false, reasons);
+			OptionGuide checked = guide(new OptionGuide(true, g.type(), g.languages(), g.otherLanguage(), g.included(),
+					g.price()), gat, reasons);
+			clean.add(new ProductRequest.Guide(id, g.isActive(), name, checked.type(), checked.languages(),
+					checked.otherLanguage(), checked.included(), checked.price(), extra));
 		}
 		return clean;
 	}

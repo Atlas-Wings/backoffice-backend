@@ -98,6 +98,20 @@ public final class PublicFormResponse {
 	}
 
 	/**
+	 * One guide the client may pick (owner, 2026-12-30). name null = the type's name in the client's language; extra =
+	 * text only (its cost is in the price); price per booking, null when included.
+	 */
+	public record Guide(UUID id, String name, String type, List<String> languages, String otherLanguage,
+			boolean included, java.math.BigDecimal price, String extra) {
+
+		static Guide of(ProductRequest.Guide g) {
+			return new Guide(g.id(), g.name(), g.type(), g.languages(), g.otherLanguage(), g.isIncluded(), g.price(),
+					g.extra());
+		}
+
+	}
+
+	/**
 	 * @param prices the product prices; the day price is in GET /api/public/availability
 	 * @param pickup the option's pickup zones (mode "none" when it has none); the booking sends
 	 * the place id (places) or the point (radius)
@@ -113,6 +127,8 @@ public final class PublicFormResponse {
 	 * @param perkIds the product perks (extras) this option offers (batch 6)
 	 * @param tier null or STARTER, CLASSIC, MOST_POPULAR, PREMIUM, ULTIMATE (design t6e)
 	 * @param ribbon null or the option card's ribbon text, e.g. "Most popular" (owner, 2026-12-25)
+	 * @param guides owner, 2026-12-30 (design/multiple-guides): the ACTIVE guides, in order; the client picks one
+	 * (request guide: {id, languages: [one]}). {@code guide} = the default one, for the form of before.
 	 */
 	public record Option(UUID id, String name, String description, Integer durationMinutes, List<String> startTimes,
 			List<String> included, List<String> notIncluded, List<ProductRequest.OptionPrice> prices,
@@ -120,7 +136,20 @@ public final class PublicFormResponse {
 			ProductRequest.OptionDropoff dropoff, String privacy, ProductRequest.OptionItinerary itinerary,
 			List<String> weekdays, OptionPeople people, String scheduleMode, List<ProductRequest.TimeWindow> windows,
 			List<UUID> perkIds, List<Safety> safety, String tier, String ribbon, String ribbonColor,
-			String ribbonFont, List<String> nextDayTimes) {
+			String ribbonFont, List<String> nextDayTimes, List<Guide> guides) {
+
+		/** Without guides (before 2026-12-30). */
+		public Option(UUID id, String name, String description, Integer durationMinutes, List<String> startTimes,
+				List<String> included, List<String> notIncluded, List<ProductRequest.OptionPrice> prices,
+				ProductRequest.OptionPickup pickup, Capacity capacity, ProductRequest.OptionGuide guide,
+				ProductRequest.OptionDropoff dropoff, String privacy, ProductRequest.OptionItinerary itinerary,
+				List<String> weekdays, OptionPeople people, String scheduleMode,
+				List<ProductRequest.TimeWindow> windows, List<UUID> perkIds, List<Safety> safety, String tier,
+				String ribbon, String ribbonColor, String ribbonFont, List<String> nextDayTimes) {
+			this(id, name, description, durationMinutes, startTimes, included, notIncluded, prices, pickup, capacity,
+					guide, dropoff, privacy, itinerary, weekdays, people, scheduleMode, windows, perkIds, safety, tier,
+					ribbon, ribbonColor, ribbonFont, nextDayTimes, List.of());
+		}
 
 		/** Without next-day times (owner, 2026-12-30: nextDayTimes = the starts after midnight, "01:00 (next day)"). */
 		public Option(UUID id, String name, String description, Integer durationMinutes, List<String> startTimes,

@@ -1,5 +1,6 @@
 package ma.atlaswings.backoffice.product;
 
+import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 
@@ -16,6 +17,70 @@ public final class OptionDefaults {
 
 	public static OptionGuide guide(OptionGuide guide) {
 		return (guide == null || guide.provided() == null) ? ProductRules.NO_GUIDE : guide;
+	}
+
+	/**
+	 * The option's guides (owner, 2026-12-30, design/multiple-guides). Stored before: made from the one guide, filled on
+	 * read (no migration): name and extra null, active, and a fixed id made from the option id (the same on every read).
+	 */
+	public static List<ProductRequest.Guide> guides(Option option) {
+		if (option == null) {
+			return List.of();
+		}
+		List<ProductRequest.Guide> guides = (option.guides() != null) ? option.guides()
+				: fromOldGuide(option.id(), option.guide());
+		// Prices as saved: 2 decimals (a stored 30.00 may read back as 30.0).
+		return guides.stream()
+			.map((g) -> (g.price() == null || g.price().scale() == 2) ? g
+					: new ProductRequest.Guide(g.id(), g.active(), g.name(), g.type(), g.languages(), g.otherLanguage(),
+							g.included(), g.price().setScale(2, java.math.RoundingMode.HALF_UP), g.extra()))
+			.toList();
+	}
+
+	/** One guide from the old single guide (provided), else none. */
+	public static List<ProductRequest.Guide> fromOldGuide(UUID optionId, OptionGuide old) {
+		OptionGuide g = guide(old);
+		if (!Boolean.TRUE.equals(g.provided())) {
+			return List.of();
+		}
+		return List.of(new ProductRequest.Guide(oldGuideId(optionId), true, null, g.type(),
+				(g.languages() != null) ? g.languages() : List.of(), g.otherLanguage(), g.included(), g.price(), null));
+	}
+
+	/** The fixed id of a guide made from the old single guide. */
+	public static UUID oldGuideId(UUID optionId) {
+		return UUID.nameUUIDFromBytes(("option-guide:" + optionId).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+	}
+
+	/** The default guide: the first active included one, else the first active one, else the first; null = none. */
+	public static ProductRequest.Guide defaultGuide(List<ProductRequest.Guide> guides) {
+		ProductRequest.Guide active = defaultActiveGuide(guides);
+		return (active != null) ? active : (guides.isEmpty() ? null : guides.get(0));
+	}
+
+	/** The first active included guide, else the first active one; null = no active guide. */
+	public static ProductRequest.Guide defaultActiveGuide(List<ProductRequest.Guide> guides) {
+		return guides.stream()
+			.filter((g) -> g.isActive() && g.isIncluded())
+			.findFirst()
+			.orElse(guides.stream().filter(ProductRequest.Guide::isActive).findFirst().orElse(null));
+	}
+
+	/** The first active included guide; null = none (the guide is then optional). */
+	public static ProductRequest.Guide includedGuide(List<ProductRequest.Guide> guides) {
+		return guides.stream().filter((g) -> g.isActive() && g.isIncluded()).findFirst().orElse(null);
+	}
+
+	/** The old "guide" field of the back office: the default guide, provided = it is active. */
+	public static OptionGuide guideView(Option option) {
+		ProductRequest.Guide d = defaultGuide(guides(option));
+		return (d != null) ? d.view() : ProductRules.NO_GUIDE;
+	}
+
+	/** The old "guide" field of the public form: the default active guide, else none. */
+	public static OptionGuide publicGuideView(Option option) {
+		ProductRequest.Guide d = defaultActiveGuide(guides(option));
+		return (d != null) ? d.view() : ProductRules.NO_GUIDE;
 	}
 
 	public static OptionDropoff dropoff(OptionDropoff dropoff) {
@@ -179,10 +244,9 @@ public final class OptionDefaults {
 		return product.options().stream().filter((o) -> Objects.equals(o.id(), optionId)).findFirst().orElse(null);
 	}
 
-	/** A guide the customer may add for a price (provided, not included). */
+	/** A guide the customer may add for a price (an active one, not included). */
 	public static boolean guideForSale(Option option) {
-		OptionGuide guide = (option != null) ? guide(option.guide()) : ProductRules.NO_GUIDE;
-		return Boolean.TRUE.equals(guide.provided()) && Boolean.FALSE.equals(guide.included());
+		return guides(option).stream().anyMatch((g) -> g.isActive() && !g.isIncluded());
 	}
 
 }

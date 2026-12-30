@@ -42,7 +42,21 @@ public final class BookingResponse {
 			String currency, boolean seen, boolean locked, boolean toCheck, String paymentMethod, String promoCode,
 			String paymentCardBrand, String paymentLast4, Ref paymentRecordedBy, boolean pickupLater,
 			boolean startsNextDay, String scheduleMode,
-			List<ma.atlaswings.backoffice.product.ProductRequest.TimeWindow> scheduleWindows) {
+			List<ma.atlaswings.backoffice.product.ProductRequest.TimeWindow> scheduleWindows, GuideCopy guide) {
+
+		/** Without the guide (owner, 2026-12-30: the booking's guide copy, as in the booking answer; null = none). */
+		public Row(UUID id, String reference, Instant createdAt, ProductRef product, String optionName,
+				LocalDate tripDate, String startTime, String customerName, String customerPhone, int peopleCount,
+				List<PeopleCount> people, FleetRef assignedTo, String status, String paymentStatus, BigDecimal total,
+				String currency, boolean seen, boolean locked, boolean toCheck, String paymentMethod, String promoCode,
+				String paymentCardBrand, String paymentLast4, Ref paymentRecordedBy, boolean pickupLater,
+				boolean startsNextDay, String scheduleMode,
+				List<ma.atlaswings.backoffice.product.ProductRequest.TimeWindow> scheduleWindows) {
+			this(id, reference, createdAt, product, optionName, tripDate, startTime, customerName, customerPhone,
+					peopleCount, people, assignedTo, status, paymentStatus, total, currency, seen, locked, toCheck,
+					paymentMethod, promoCode, paymentCardBrand, paymentLast4, paymentRecordedBy, pickupLater,
+					startsNextDay, scheduleMode, scheduleWindows, null);
+		}
 
 		/** Without the next-day flag (owner, 2026-12-30: true = the start time is on the day after tripDate). */
 		public Row(UUID id, String reference, Instant createdAt, ProductRef product, String optionName,
@@ -150,11 +164,22 @@ public final class BookingResponse {
 	}
 
 	/**
-	 * The guide copied on a booking (V35): an included guide, or one the customer added.
+	 * The guide copied on a booking (V35): an included guide, or one the customer added. A copy: a guide changed or
+	 * turned off later doesn't change it.
 	 * @param price per booking, part of the total; null when included
+	 * @param id owner, 2026-12-30: the option's guide it was copied from (null on bookings from before)
+	 * @param name null = the type's label ("Local guide"; null on bookings from before)
+	 * @param extra null or the guide's extra ("Teaches you how to cook"), text only
 	 */
 	public record GuideCopy(String type, List<String> languages, String otherLanguage, boolean included,
-			BigDecimal price) {
+			BigDecimal price, java.util.UUID id, String name, String extra) {
+
+		/** Before 2026-12-30: no id, name or extra. */
+		public GuideCopy(String type, List<String> languages, String otherLanguage, boolean included,
+				BigDecimal price) {
+			this(type, languages, otherLanguage, included, price, null, null, null);
+		}
+
 	}
 
 	public record CancelInfo(String reason, String note, Instant at, Ref by) {

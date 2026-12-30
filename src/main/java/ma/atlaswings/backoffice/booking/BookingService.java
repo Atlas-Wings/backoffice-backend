@@ -61,7 +61,6 @@ import ma.atlaswings.backoffice.product.ProductCalendarService.ProductDay;
 import ma.atlaswings.backoffice.product.ProductRequest;
 import ma.atlaswings.backoffice.product.ProductRequest.Extra;
 import ma.atlaswings.backoffice.product.ProductRequest.Option;
-import ma.atlaswings.backoffice.product.ProductRequest.OptionGuide;
 import ma.atlaswings.backoffice.product.ProductRequest.OptionPickup;
 import ma.atlaswings.backoffice.product.ProductRequest.Payment;
 import ma.atlaswings.backoffice.product.ProductRequest.PeopleType;
@@ -497,7 +496,7 @@ public class BookingService {
 		BookingInput request = new BookingInput(in.productId(), in.optionId(), in.tripDate(), in.startTime(),
 				in.people(), in.extras(), in.pickupAddress(), in.flight(), in.customer(), in.brandId(), in.channelId(),
 				"NEW", null, in.pickup(), in.guide(), in.vehicleClassId(), in.dropoff(), in.safety(), null,
-				in.pickupLater(), in.guideLanguages());
+				in.pickupLater(), in.guideLanguages(), in.guideId());
 		Draft d = build(request, null, false);
 		if (d.day != null && d.day.brandStopped()) {
 			d.reasons.add("tripDate: this day is stopped");
@@ -1115,7 +1114,7 @@ public class BookingService {
 				: existing != null && existing.pickupLater();
 		d.pickupLater = later && (pickup || zoned) && d.pickupAddress == null && d.pickupZone == null;
 		if (option != null) {
-			guideAndDropoff(in.guide(), in.guideLanguages(), option, existing, d);
+			guideAndDropoff(in.guide(), in.guideLanguages(), in.guideId(), option, existing, d);
 			dropoffZone(in.dropoff(), option, existing, d);
 		}
 		if (!d.reasons.isEmpty() || option == null) {
@@ -1298,39 +1297,39 @@ public class BookingService {
 	}
 
 	/**
-	 * The guide and drop-off copies (V35). Guide: an included one is always copied; one not included
-	 * only when the customer adds it (guide: true), with its price per booking. On an edit of the same
-	 * option, left out = the stored copies stay (snapshots).
+	 * The guide and drop-off copies (V35). Guide (owner, 2026-12-30, design/multiple-guides): the client picks one of
+	 * the option's active guides (guideId; guide true or languages = the default guide), its price per booking
+	 * (included: free). None picked: the first included guide when there is one, else none. On an edit of the same
+	 * option, left out = the stored copies stay (snapshots, not checked again).
 	 */
-	private void guideAndDropoff(Boolean want, List<String> languages, Option option, Stored existing, Draft d) {
+	private void guideAndDropoff(Boolean want, List<String> languages, java.util.UUID guideId, Option option,
+			Stored existing, Draft d) {
 		boolean sameOption = existing != null && option.id().equals(existing.optionId());
-		OptionGuide guide = OptionDefaults.guide(option.guide());
-		boolean provided = Boolean.TRUE.equals(guide.provided());
-		if (languages != null && provided) {
-			// Local guide (owner, 2026-12-25): the client's 1 or 2 languages.
-			String problem = guideLanguagesProblem(guide, languages);
-			if (problem != null) {
-				d.reasons.add("guideLanguages: " + problem);
+		List<ProductRequest.Guide> guides = OptionDefaults.guides(option);
+		boolean picking = guideId != null || languages != null || Boolean.TRUE.equals(want);
+		if (picking) {
+			ProductRequest.Guide chosen = (guideId != null)
+					? guides.stream().filter((g) -> g.isActive() && g.id().equals(guideId)).findFirst().orElse(null)
+					: OptionDefaults.defaultActiveGuide(guides);
+			if (chosen == null) {
+				d.reasons.add((guideId != null) ? "guideId: not one of this option's active guides"
+						: "guide: this option has no guide");
+			}
+			else if (languages != null && guideLanguagesProblem(chosen, languages) != null) {
+				d.reasons.add("guideLanguages: " + guideLanguagesProblem(chosen, languages));
 			}
 			else {
-				boolean included = Boolean.TRUE.equals(guide.included());
-				List<String> chosen = languages.stream().map(String::strip).distinct().toList();
-				d.guide = new GuideCopy(guide.type(), chosen, chosen.contains("other") ? guide.otherLanguage() : null,
-						included, included ? null : ((guide.price() != null) ? guide.price() : BigDecimal.ZERO)
-							.setScale(2, RoundingMode.HALF_UP));
+				d.guide = copy(chosen, (languages != null) ? List.of(languages.get(0).strip()) : null);
 			}
-		}
-		else if ((Boolean.TRUE.equals(want) || languages != null) && !provided) {
-			d.reasons.add("guide: this option has no guide");
 		}
 		else if (want == null && sameOption) {
 			d.guide = existing.guide();
 		}
-		else if (provided && (Boolean.TRUE.equals(guide.included()) || Boolean.TRUE.equals(want))) {
-			boolean included = Boolean.TRUE.equals(guide.included());
-			d.guide = new GuideCopy(guide.type(), guide.languages(), guide.otherLanguage(), included,
-					included ? null : ((guide.price() != null) ? guide.price() : BigDecimal.ZERO)
-						.setScale(2, RoundingMode.HALF_UP));
+		else {
+			ProductRequest.Guide included = OptionDefaults.includedGuide(guides);
+			if (included != null) {
+				d.guide = copy(included, null);
+			}
 		}
 		// Privacy: copied when booked (or when the option changes), like the drop-off.
 		d.optionPrivacy = sameOption ? existing.optionPrivacy() : option.privacy();
@@ -1351,18 +1350,30 @@ public class BookingService {
 			"it", "Italian", "ar", "Arabic");
 
 	/**
-	 * Null when 1 or 2 different languages, all offered by the option's guide; else the reason.
+	 * Null when ONE language offered by the guide (owner, 2026-12-30: one language); else the reason.
 	 */
-	public static String guideLanguagesProblem(OptionGuide guide, List<String> languages) {
+	public static String guideLanguagesProblem(ProductRequest.Guide guide, List<String> languages) {
 		List<String> offered = (guide.languages() != null) ? guide.languages() : List.of();
 		if (languages.stream().anyMatch((l) -> l == null || !offered.contains(l.strip()))) {
 			return "each one of " + String.join(", ", offered);
 		}
-		long count = languages.stream().map(String::strip).distinct().count();
-		if (count < 1 || count > 2) {
-			return "choose 1 or 2 languages";
+		if (languages.stream().map(String::strip).distinct().count() != 1) {
+			return "choose 1 language";
 		}
 		return null;
+	}
+
+	/**
+	 * The booking's copy of a guide. Languages: the one chosen; none chosen = the guide's only language, or (several)
+	 * all of them, as before.
+	 */
+	private static GuideCopy copy(ProductRequest.Guide guide, List<String> chosen) {
+		List<String> languages = (chosen != null) ? chosen
+				: (guide.languages() != null) ? guide.languages() : List.of();
+		boolean included = guide.isIncluded();
+		return new GuideCopy(guide.type(), languages, languages.contains("other") ? guide.otherLanguage() : null,
+				included, included ? null : ((guide.price() != null) ? guide.price() : BigDecimal.ZERO)
+					.setScale(2, RoundingMode.HALF_UP), guide.id(), guide.name(), guide.extra());
 	}
 
 	/** "English, French" ("other" = the option's other language). */
@@ -1375,21 +1386,29 @@ public class BookingService {
 		return String.join(", ", names);
 	}
 
-	/** "Local guide" (the guide type's label). */
+	/** The guide's name, else the type's label ("Local guide"). */
 	static String guideLabel(GuideCopy guide) {
+		if (guide.name() != null && !guide.name().isBlank()) {
+			return guide.name();
+		}
 		return (guide.type() != null) ? GUIDE_LABELS.getOrDefault(guide.type(), guide.type()) : "Guide";
 	}
 
-	/** "Local guide: English, French" (emails). */
+	/** "Local guide: English" (emails), then " · " and the extra when it has one. */
 	public static String guideLine(GuideCopy guide) {
 		String languages = languageNames(guide);
-		return guideLabel(guide) + (languages.isEmpty() ? "" : ": " + languages);
+		return guideLabel(guide) + (languages.isEmpty() ? "" : ": " + languages) + extraText(guide);
 	}
 
 	static String guideText(GuideCopy guide) {
 		String languages = languageNames(guide);
 		return guideLabel(guide) + (languages.isEmpty() ? "" : " (" + languages + ")")
-				+ (guide.included() ? ", included" : ", " + guide.price().toPlainString() + " " + CURRENCY);
+				+ (guide.included() ? ", included" : ", " + guide.price().toPlainString() + " " + CURRENCY)
+				+ extraText(guide);
+	}
+
+	private static String extraText(GuideCopy guide) {
+		return (guide.extra() != null && !guide.extra().isBlank()) ? " · " + guide.extra() : "";
 	}
 
 	/** "Same as pickup", the place name, or the address. */
@@ -1753,7 +1772,7 @@ public class BookingService {
 				toCheck(s, today), (pay != null) ? pay.method() : null, (s.promo() != null) ? s.promo().code() : null,
 				(pay != null) ? pay.cardBrand() : null, (pay != null) ? pay.last4() : null,
 				(pay != null) ? pay.recordedBy() : null, s.pickupLater(), s.startsNextDay(), s.scheduleMode(),
-				s.scheduleWindows());
+				s.scheduleWindows(), s.guide());
 	}
 
 	/** Batch 17: the latest payment of a booking for the list (method, card, who entered it). */

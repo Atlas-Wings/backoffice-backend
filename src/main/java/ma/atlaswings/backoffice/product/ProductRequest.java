@@ -136,15 +136,29 @@ public record ProductRequest(String name, UUID categoryId, String overview, Stri
 	 * ribbon is off
 	 * @param ribbonFont owner, 2026-12-30: null = the form's font, else one of the form fonts; kept when the ribbon is
 	 * off
+	 * @param guides owner, 2026-12-30 (design/multiple-guides): the option's guides, in order, at most 10; the client
+	 * picks one. Null (stored before) = made from {@code guide} (see OptionDefaults.guides). {@code guide} is then the
+	 * default guide (OptionDefaults.defaultGuide), kept for the readers of before.
 	 */
 	public record Option(UUID id, String name, String description, Integer durationMinutes, List<String> startTimes,
 			List<String> included, List<String> notIncluded, List<OptionPrice> prices, OptionPickup pickup,
 			Capacity capacity, OptionGuide guide, OptionDropoff dropoff, String privacy, OptionItinerary itinerary,
 			OptionSchedule schedule, OptionPeople people, List<UUID> perkIds, Boolean active, List<SafetyItem> safety,
-			String tier, String ribbon, String ribbonColor, String ribbonFont) {
+			String tier, String ribbon, String ribbonColor, String ribbonFont, List<Guide> guides) {
 
 		public Option {
 			active = !Boolean.FALSE.equals(active);
+		}
+
+		/** Without guides (before 2026-12-30): made from {@code guide}. */
+		public Option(UUID id, String name, String description, Integer durationMinutes, List<String> startTimes,
+				List<String> included, List<String> notIncluded, List<OptionPrice> prices, OptionPickup pickup,
+				Capacity capacity, OptionGuide guide, OptionDropoff dropoff, String privacy, OptionItinerary itinerary,
+				OptionSchedule schedule, OptionPeople people, List<UUID> perkIds, Boolean active,
+				List<SafetyItem> safety, String tier, String ribbon, String ribbonColor, String ribbonFont) {
+			this(id, name, description, durationMinutes, startTimes, included, notIncluded, prices, pickup, capacity,
+					guide, dropoff, privacy, itinerary, schedule, people, perkIds, active, safety, tier, ribbon,
+					ribbonColor, ribbonFont, null);
 		}
 
 		/** Without a ribbon style (before 2026-12-30). */
@@ -163,7 +177,7 @@ public record ProductRequest(String name, UUID categoryId, String overview, Stri
 			return new Option(this.id, this.name, this.description, this.durationMinutes, this.startTimes,
 					this.included, this.notIncluded, this.prices, this.pickup, this.capacity, this.guide, this.dropoff,
 					this.privacy, this.itinerary, this.schedule, this.people, this.perkIds, this.active, this.safety,
-					this.tier, this.ribbon, color, font);
+					this.tier, this.ribbon, color, font, this.guides);
 		}
 
 		/** Without a ribbon. */
@@ -243,7 +257,7 @@ public record ProductRequest(String name, UUID categoryId, String overview, Stri
 			return new Option(this.id, this.name, this.description, this.durationMinutes, this.startTimes,
 					this.included, this.notIncluded, this.prices, this.pickup, this.capacity, this.guide, this.dropoff,
 					this.privacy, value, this.schedule, this.people, this.perkIds, this.active, this.safety, this.tier,
-					this.ribbon, this.ribbonColor, this.ribbonFont);
+					this.ribbon, this.ribbonColor, this.ribbonFont, this.guides);
 		}
 
 		/** The same option with these perks. */
@@ -251,7 +265,7 @@ public record ProductRequest(String name, UUID categoryId, String overview, Stri
 			return new Option(this.id, this.name, this.description, this.durationMinutes, this.startTimes,
 					this.included, this.notIncluded, this.prices, this.pickup, this.capacity, this.guide, this.dropoff,
 					this.privacy, this.itinerary, this.schedule, this.people, value, this.active, this.safety, this.tier,
-					this.ribbon, this.ribbonColor, this.ribbonFont);
+					this.ribbon, this.ribbonColor, this.ribbonFont, this.guides);
 		}
 
 		/** The same option with these people and prices. */
@@ -259,7 +273,7 @@ public record ProductRequest(String name, UUID categoryId, String overview, Stri
 			return new Option(this.id, this.name, this.description, this.durationMinutes, this.startTimes,
 					this.included, this.notIncluded, pricesValue, this.pickup, this.capacity, this.guide, this.dropoff,
 					this.privacy, this.itinerary, this.schedule, value, this.perkIds, this.active, this.safety, this.tier,
-					this.ribbon, this.ribbonColor, this.ribbonFont);
+					this.ribbon, this.ribbonColor, this.ribbonFont, this.guides);
 		}
 
 		/** Without pickup zones, own capacity, guide or drop-off. */
@@ -287,6 +301,41 @@ public record ProductRequest(String name, UUID categoryId, String overview, Stri
 	 * @param position the order on the form (renumbered 0..n-1 on save)
 	 */
 	public record SafetyItem(String kind, Boolean active, BigDecimal price, Integer maxQuantity, Integer position) {
+	}
+
+	/**
+	 * One guide of an option (owner, 2026-12-30, design/multiple-guides). The client picks one per booking.
+	 * @param id kept on save; left out = a new one (the server gives it)
+	 * @param active off = not on the form (bookings made keep their copy); left out = on
+	 * @param name null (= the type's name, in the client's language) or 1 to 60 characters
+	 * @param type driver, local, certified or cookingInstructor
+	 * @param languages 1 or more of en, fr, es, it, ar, other
+	 * @param otherLanguage required with "other", 1 to 40 characters
+	 * @param included true = in the price (free)
+	 * @param price required (0 or more) when not included; per booking; null when included
+	 * @param extra null or at most 80 characters, text only ("Teaches you how to cook"): its cost is in the price
+	 */
+	public record Guide(UUID id, Boolean active, String name, String type, List<String> languages,
+			String otherLanguage, Boolean included, BigDecimal price, String extra) {
+
+		public boolean isActive() {
+			return !Boolean.FALSE.equals(this.active);
+		}
+
+		public boolean isIncluded() {
+			return Boolean.TRUE.equals(this.included);
+		}
+
+		/** The old single-guide view of this guide ({@code provided} = active). */
+		public OptionGuide view() {
+			return new OptionGuide(isActive(), this.type, this.languages, this.otherLanguage, this.included, this.price);
+		}
+
+		public Guide withActive(boolean value) {
+			return new Guide(this.id, value, this.name, this.type, this.languages, this.otherLanguage, this.included,
+					this.price, this.extra);
+		}
+
 	}
 
 	/**

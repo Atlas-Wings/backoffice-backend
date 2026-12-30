@@ -264,7 +264,7 @@ class OptionCapacityGuideDropoffIntegrationTests extends IntegrationTestBase {
 		JsonNode manual = created(owner.post("/api/bookings", manual(this.small, 1, true)));
 		String id = manual.get("id").asString();
 		assertThat(manual.get("total").decimalValue()).isEqualByComparingTo("50");
-		this.jdbc.update("UPDATE products SET options = jsonb_set(options, '{0,guide,price}', '99')");
+		this.jdbc.update("UPDATE products SET options = jsonb_set(options, '{0,guides,0,price}', '99')");
 		JsonNode edited = ok(owner.put("/api/bookings/" + id, manual(this.small, 2, null)));
 		assertThat(edited.get("guide").get("price").decimalValue()).isEqualByComparingTo("30");
 		assertThat(edited.get("total").decimalValue()).isEqualByComparingTo("70");
@@ -284,22 +284,22 @@ class OptionCapacityGuideDropoffIntegrationTests extends IntegrationTestBase {
 	}
 
 	@Test
-	void theClientPicksOneOrTwoGuideLanguages() throws Exception {
+	void theClientPicksOneGuideLanguage() throws Exception {
 		Client visitor = client();
-		// Paid guide: the chosen languages, its price once per booking.
+		// Paid guide: the chosen language (owner, 2026-12-30: one), its price once per booking.
 		JsonNode paid = booking(reference(visitor.post("/api/public/requests",
-				requestWithGuide(this.small, 2, "{\"languages\":[\"other\",\"en\"]}"))));
-		assertThat(paid.get("guide").get("languages").toString()).isEqualTo("[\"other\",\"en\"]");
+				requestWithGuide(this.small, 2, "{\"languages\":[\"other\"]}"))));
+		assertThat(paid.get("guide").get("languages").toString()).isEqualTo("[\"other\"]");
 		assertThat(paid.get("guide").get("otherLanguage").asString()).isEqualTo("Tamazight");
 		assertThat(paid.get("price").get("guidePrice").decimalValue()).isEqualByComparingTo("30");
 		assertThat(paid.get("total").decimalValue()).isEqualByComparingTo("70");
 		// The emails show "Local guide: ...".
 		String text = ma.atlaswings.backoffice.booking.ReceiptEmail.text(this.bookingEmails
 			.receipt(this.bookingService.forEmail(UUID.fromString(paid.get("id").asString())), false));
-		assertThat(text).contains("Local guide: Tamazight, English");
+		assertThat(text).contains("Local guide: Tamazight");
 		String html = ma.atlaswings.backoffice.booking.ReceiptEmail.html(this.bookingEmails
 			.receipt(this.bookingService.forEmail(UUID.fromString(paid.get("id").asString())), true));
-		assertThat(html).contains("Local guide: Tamazight, English");
+		assertThat(html).contains("Local guide: Tamazight");
 		this.jdbc.update("DELETE FROM bookings");
 		JsonNode one = booking(reference(visitor.post("/api/public/requests",
 				requestWithGuide(this.small, 1, "{\"languages\":[\"en\"]}"))));
@@ -315,9 +315,10 @@ class OptionCapacityGuideDropoffIntegrationTests extends IntegrationTestBase {
 		assertThat(included.get("guide").get("included").asBoolean()).isTrue();
 		assertThat(included.get("total").decimalValue()).isEqualByComparingTo("20");
 
-		// 1 or 2, all offered; an option without a guide refuses it.
+		// One, offered; two are refused (owner, 2026-12-30); an option without a guide refuses it.
 		this.form.clearLimits();
-		for (String wrong : new String[] { "{\"languages\":[]}", "{\"languages\":[\"en\",\"other\",\"fr\"]}",
+		for (String wrong : new String[] { "{\"languages\":[]}", "{\"languages\":[\"en\",\"other\"]}",
+				"{\"languages\":[\"en\",\"other\",\"fr\"]}",
 				"{\"languages\":[\"de\"]}", "{\"languages\":[\"fr\"]}" }) {
 			HttpResponse<String> bad = visitor.post("/api/public/requests", requestWithGuide(this.small, 1, wrong));
 			assertError(bad, 400, "invalid_request");
@@ -339,7 +340,8 @@ class OptionCapacityGuideDropoffIntegrationTests extends IntegrationTestBase {
 		assertThat(staff.get("total").decimalValue()).isEqualByComparingTo("50");
 
 		this.jdbc.update("""
-				UPDATE products SET options = jsonb_set(options, '{0,guide}', '{"provided":false,"languages":[]}')""");
+				UPDATE products SET options = jsonb_set(jsonb_set(options, '{0,guide}', '{"provided":false,"languages":[]}'),
+				  '{0,guides}', '[]')""");
 		HttpResponse<String> none = visitor.post("/api/public/requests",
 				requestWithGuide(this.small, 1, "{\"languages\":[\"en\"]}"));
 		assertThat(JSON.readTree(none.body()).get("reasons").get("guide").asString()).isEqualTo("not_offered");
@@ -349,7 +351,8 @@ class OptionCapacityGuideDropoffIntegrationTests extends IntegrationTestBase {
 	void aGuideCanOnlyBeAddedWhenTheOptionHasOne() throws Exception {
 		Client owner = loggedIn("owner@example.com");
 		this.jdbc.update("""
-				UPDATE products SET options = jsonb_set(options, '{0,guide}', '{"provided":false,"languages":[]}')""");
+				UPDATE products SET options = jsonb_set(jsonb_set(options, '{0,guide}', '{"provided":false,"languages":[]}'),
+				  '{0,guides}', '[]')""");
 		HttpResponse<String> bad = owner.post("/api/bookings", manual(this.small, 1, true));
 		assertError(bad, 400, "invalid_booking");
 		assertThat(bad.body()).contains("guide: this option has no guide");
@@ -363,7 +366,7 @@ class OptionCapacityGuideDropoffIntegrationTests extends IntegrationTestBase {
 		// Make the product look like before V33: no option capacity/guide/dropoff, a guide extra.
 		this.jdbc.update("""
 				UPDATE products SET min_people = 2, max_people = 6, seats_per_day = 12,
-				  options = (SELECT jsonb_agg(o - 'capacity' - 'guide' - 'dropoff') FROM jsonb_array_elements(options) o),
+				  options = (SELECT jsonb_agg(o - 'capacity' - 'guide' - 'guides' - 'dropoff') FROM jsonb_array_elements(options) o),
 				  extras = '[{"id":"6f1e0c2a-1111-4111-8111-111111111111","name":"Guide","type":"guide",
 				              "pricing":"perGroup","price":45.5,"peopleTypePrices":null},
 				             {"id":"6f1e0c2a-2222-4222-8222-222222222222","name":"Quad","type":"other",

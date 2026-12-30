@@ -183,7 +183,8 @@ public class Billing {
 		priced(lines, node(b.get("dropoff_zone")), "Drop-off", "zone");
 		JsonNode guide = node(b.get("guide"));
 		if (guide != null && !guide.path("included").asBoolean(false)) {
-			priced(lines, guide, "Guide", "type");
+			// Owner, 2026-12-30: the guide's name when it has one, else the type (as before).
+			priced(lines, guide, "Guide", guide.hasNonNull("name") ? "name" : "type");
 		}
 		JsonNode extras = node(b.get("extras"));
 		if (extras != null) {

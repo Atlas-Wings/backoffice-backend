@@ -336,10 +336,13 @@ public class ProductService {
 						stored.put(option.id().toString(), option);
 					}
 				}
+				List<String> guideProblems = new ArrayList<>();
+				int index = 0;
 				for (tools.jackson.databind.JsonNode node : raw.get("options")) {
 					ProductRequest.Option old = node.isObject() ? stored.get(node.path("id").asString("")) : null;
 					if (old != null) {
 						tools.jackson.databind.node.ObjectNode object = (tools.jackson.databind.node.ObjectNode) node;
+						guides(object, old, "options[" + index + "]", guideProblems);
 						if (!object.has("ribbonColor")) {
 							object.put("ribbonColor", old.ribbonColor());
 						}
@@ -347,6 +350,10 @@ public class ProductService {
 							object.put("ribbonFont", old.ribbonFont());
 						}
 					}
+					index++;
+				}
+				if (!guideProblems.isEmpty()) {
+					throw ProductRules.invalid(guideProblems);
 				}
 			}
 			body = (raw == null || raw.isNull()) ? null : this.json.treeToValue(raw, ProductRequest.class);
@@ -356,6 +363,50 @@ public class ProductService {
 					"bad_request", "The request is not valid");
 		}
 		return update(actorId, id, body);
+	}
+
+	/**
+	 * The guides of a stored option on save (owner, 2026-12-30, design/multiple-guides). With "guides": every stored
+	 * guide must be in it (no Delete: turn it off). Without (a hub of before, or a save of "guide" only): the stored
+	 * guides are kept, and "guide" changes the default guide only ({provided:false} = that one off). An option that
+	 * has no guide yet is left as sent ("guide" makes the first one).
+	 */
+	private void guides(tools.jackson.databind.node.ObjectNode node, ProductRequest.Option old, String at,
+			List<String> problems) {
+		List<ProductRequest.Guide> stored = OptionDefaults.guides(old);
+		if (node.has("guides") && !node.get("guides").isNull()) {
+			if (!node.get("guides").isArray()) {
+				return;
+			}
+			Set<String> sent = new HashSet<>();
+			for (tools.jackson.databind.JsonNode g : node.get("guides")) {
+				sent.add(g.path("id").asString(""));
+			}
+			for (ProductRequest.Guide g : stored) {
+				if (!sent.contains(g.id().toString())) {
+					problems.add(at + ".guides: guide " + g.id() + " is missing (turn it off instead)");
+				}
+			}
+			return;
+		}
+		if (stored.isEmpty()) {
+			return;
+		}
+		List<ProductRequest.Guide> guides = new ArrayList<>(stored);
+		tools.jackson.databind.JsonNode given = node.get("guide");
+		if (given != null && given.isObject()) {
+			int d = guides.indexOf(OptionDefaults.defaultGuide(guides));
+			ProductRequest.Guide current = guides.get(d);
+			if (!given.path("provided").asBoolean(false)) {
+				guides.set(d, current.withActive(false));
+			}
+			else {
+				ProductRequest.OptionGuide g = this.json.treeToValue(given, ProductRequest.OptionGuide.class);
+				guides.set(d, new ProductRequest.Guide(current.id(), true, current.name(), g.type(),
+						g.languages(), g.otherLanguage(), g.included(), g.price(), current.extra()));
+			}
+		}
+		node.set("guides", this.json.valueToTree(guides));
 	}
 
 	public ProductResponse update(UUID actorId, UUID id, ProductRequest body) {
@@ -888,12 +939,12 @@ public class ProductService {
 						.map((price) -> new PriceResponse(price.peopleType(), price.price(), price.oldPrice(),
 								discountPercent(price.price(), price.oldPrice())))
 						.toList(),
-					PickupZones.of(option.pickup()), OptionDefaults.capacity(p, option), OptionDefaults.guide(option.guide()),
+					PickupZones.of(option.pickup()), OptionDefaults.capacity(p, option), OptionDefaults.guideView(option),
 					OptionDefaults.dropoff(option.dropoff()), option.privacy(), OptionDefaults.itinerary(option.itinerary()),
 					OptionDefaults.schedule(option), OptionDefaults.people(p, option),
 					OptionDefaults.perkIds(p, option), option.isActive(),
 					(option.safety() != null) ? option.safety() : List.of(), option.tier(),
-					option.ribbon(), option.ribbonColor(), option.ribbonFont()))
+					option.ribbon(), option.ribbonColor(), option.ribbonFont(), OptionDefaults.guides(option)))
 			.toList();
 		List<ImageResponse> images = this.jdbc.query("""
 				SELECT id, content_type, size_bytes, position FROM product_images WHERE product_id = ?

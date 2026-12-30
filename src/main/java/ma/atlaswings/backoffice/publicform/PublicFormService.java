@@ -871,34 +871,52 @@ public class PublicFormService {
 		BookingInput.PickupPoint pickupPoint = (option != null && !pickupLater && !reasons.containsKey("pickup"))
 				? pickupPoint(option, in.pickup(), reasons) : null;
 		BookingInput.PickupPoint dropoffPoint = (option != null) ? dropoffPoint(option, in.dropoff(), reasons) : null;
-		// The guide: true (old form) or {languages: [..]} (local guide, owner 2026-12-25).
+		// The guide (owner, 2026-12-30, design/multiple-guides): {id, languages: [one]}; the old shapes true and
+		// {languages: [..]} = the default guide. Left out: none (an included one is still copied, see BookingService).
 		boolean wantsGuide = Boolean.TRUE.equals(in.guide());
 		List<String> guideLanguages = null;
+		UUID guideId = null;
 		if (in.guide() instanceof Map<?, ?> choice) {
+			wantsGuide = true;
 			Object given = choice.get("languages");
 			if (given instanceof List<?> list && list.stream().allMatch(String.class::isInstance)) {
 				guideLanguages = list.stream().map(String.class::cast).toList();
-				wantsGuide = true;
 			}
-			else {
+			else if (given != null) {
+				reasons.put("guide", "invalid");
+			}
+			Object id = choice.get("id");
+			if (id instanceof String text && !text.isBlank()) {
+				try {
+					guideId = UUID.fromString(text.strip());
+				}
+				catch (IllegalArgumentException ex) {
+					reasons.put("guide", "not_offered");
+				}
+			}
+			else if (id != null) {
 				reasons.put("guide", "invalid");
 			}
 		}
 		else if (in.guide() != null && !(in.guide() instanceof Boolean)) {
 			reasons.put("guide", "invalid");
 		}
-		if (option != null && guideLanguages != null) {
-			ProductRequest.OptionGuide optionGuide = OptionDefaults.guide(option.guide());
-			if (!Boolean.TRUE.equals(optionGuide.provided())) {
+		if (option != null && wantsGuide && !reasons.containsKey("guide")) {
+			List<ProductRequest.Guide> guides = OptionDefaults.guides(option);
+			UUID asked = guideId;
+			ProductRequest.Guide chosen = (asked != null)
+					? guides.stream().filter((g) -> g.isActive() && g.id().equals(asked)).findFirst().orElse(null)
+					: OptionDefaults.defaultActiveGuide(guides);
+			if (chosen == null) {
 				reasons.put("guide", "not_offered");
 			}
-			else if (ma.atlaswings.backoffice.booking.BookingService.guideLanguagesProblem(optionGuide,
-					guideLanguages) != null) {
+			else if (guideLanguages != null
+					&& ma.atlaswings.backoffice.booking.BookingService.guideLanguagesProblem(chosen, guideLanguages) != null) {
 				reasons.put("guide", "invalid_languages");
 			}
-		}
-		else if (wantsGuide && option != null && !OptionDefaults.guideForSale(option)) {
-			reasons.put("guide", "not_offered");
+			else {
+				guideId = chosen.id();
+			}
 		}
 		boolean outOfZone = pickupPoint != null
 				&& PickupZones.match(option.pickup(), pickupPoint.placeId(), pickupPoint.lat(), pickupPoint.lng()) == null;
@@ -957,7 +975,7 @@ public class PublicFormService {
 		}
 		BookingInput booking = new BookingInput(found.id(), option.id(), date.toString(), time, people, extras, pickup,
 				null, new BookingInput.Customer(fullName, phone, email), brand.id(), channel(tracking), "NEW", null,
-				pickupPoint, wantsGuide, vehicleClassId, dropoffPoint, safety, null, pickupLater, guideLanguages);
+				pickupPoint, wantsGuide, vehicleClassId, dropoffPoint, safety, null, pickupLater, guideLanguages, guideId);
 		FormOutcome outcome;
 		try {
 			outcome = this.bookings.createFromForm(booking, details, in.promoCode());
@@ -1562,7 +1580,7 @@ public class PublicFormService {
 			.stream()
 			.map((o) -> new PublicFormResponse.Option(o.id(), o.name(), o.description(), o.durationMinutes(),
 					o.startTimes(), o.included(), o.notIncluded(), o.prices(), PickupZones.of(o.pickup()),
-					capacityOf(p, o), OptionDefaults.guide(o.guide()), OptionDefaults.dropoff(o.dropoff()), o.privacy(),
+					capacityOf(p, o), OptionDefaults.publicGuideView(o), OptionDefaults.dropoff(o.dropoff()), o.privacy(),
 					OptionDefaults.itinerary(o.itinerary()), OptionDefaults.schedule(o).weekdays(),
 					peopleOf(p, o, infantsCount, vehicleNames, vehicleImages), OptionDefaults.schedule(o).mode(),
 					OptionDefaults.open(o) ? OptionDefaults.schedule(o).windows() : List.of(),
@@ -1572,7 +1590,9 @@ public class PublicFormService {
 								ma.atlaswings.backoffice.product.SafetyKinds.name(s.kind()), s.price(), s.maxQuantity()))
 						.toList(), o.tier(), o.ribbon(), o.ribbonColor(), o.ribbonFont(),
 					(o.startTimes() != null) ? o.startTimes().stream().filter((t) -> OptionDefaults.nextDay(o, t)).toList()
-							: List.of()))
+							: List.of(),
+					OptionDefaults.guides(o).stream().filter(ProductRequest.Guide::isActive)
+						.map(PublicFormResponse.Guide::of).toList()))
 			.toList();
 		List<PublicFormResponse.PeopleType> types = p.peopleTypes()
 			.stream()
