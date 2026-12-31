@@ -18,9 +18,9 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 /**
- * Road routes for option itineraries (design/option-itinerary). Owner, 2026-12-31 (real roads): Google first when a
- * server key is set and there are at most 12 points, then OSRM (a failure is tried once more), then straight segments
- * (source "straight"). Road results are cached by the points (preview and save); a straight one never is.
+ * Road routes for option itineraries (design/option-itinerary). OSRM only (OpenStreetMap roads may be stored and drawn
+ * on any map; Google's may not); owner, 2026-12-31: a failure is tried once more, then straight segments (source
+ * "straight"). Road results are cached by the points (preview and save); a straight one never is.
  */
 @Service
 public class RoutingService {
@@ -33,9 +33,6 @@ public class RoutingService {
 
 	private final RouteClient client;
 
-	/** Google's road (TransferRouter holds the key and its pauses); none in tests without a router. */
-	private final org.springframework.beans.factory.ObjectProvider<ma.atlaswings.backoffice.transfer.TransferRouter> google;
-
 	/** Road routes only (a straight one is never cached, so a retry tries OSRM again). */
 	private final Map<List<Point>, ItineraryRoute> cache = Collections
 		.synchronizedMap(new LinkedHashMap<>(64, 0.75f, true) {
@@ -45,10 +42,8 @@ public class RoutingService {
 			}
 		});
 
-	public RoutingService(RouteClient client,
-			org.springframework.beans.factory.ObjectProvider<ma.atlaswings.backoffice.transfer.TransferRouter> google) {
+	public RoutingService(RouteClient client) {
 		this.client = client;
-		this.google = google;
 	}
 
 	/**
@@ -66,13 +61,8 @@ public class RoutingService {
 				return cached;
 			}
 		}
-		ma.atlaswings.backoffice.transfer.TransferRouter router = this.google.getIfAvailable();
-		RouteClient.Road road = (router != null) ? router.googleRoad(key) : null;
-		String source = "google";
-		if (road == null || road.geometry() == null) {
-			road = osrm(key);
-			source = "osrm";
-		}
+		RouteClient.Road road = osrm(key);
+		String source = "osrm";
 		if (road == null) {
 			return straight(key);
 		}

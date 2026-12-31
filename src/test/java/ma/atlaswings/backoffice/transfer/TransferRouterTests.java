@@ -79,15 +79,30 @@ class TransferRouterTests {
 	void googleFirstCached24Hours() {
 		TransferRouter router = router("test-key", this.osrm);
 		TransferRouter.Route route = router.route(31.60, -8.03, 31.63, -7.99);
-		// Owner, 2026-12-31: the road's shape too (Google's encoded polyline, the same cheapest tier).
-		assertThat(route).isEqualTo(new TransferRouter.Route(20.5, 25, "google", "_p~iF~ps|U_ulLnnqC"));
-		assertThat(this.fieldMasks.get(0)).isEqualTo("routes.distanceMeters,routes.duration,routes.polyline.encodedPolyline");
-		this.clock.advance(Duration.ofHours(23));
-		router.route(31.60, -8.03, 31.63, -7.99);
+		// Km and minutes from Google; the road's SHAPE from OSRM, asked at the same time (Google's Routes content may
+		// not be stored or drawn on a non-Google map, Maps Service Specific Terms 20.2). Google gives no shape.
+		assertThat(route.source()).isEqualTo("google");
+		assertThat(route.km()).isEqualTo(20.5);
+		assertThat(route.minutes()).isEqualTo(25);
+		assertThat(route.geometry()).isNotBlank().isNotEqualTo("_p~iF~ps|U_ulLnnqC");
+		assertThat(this.fieldMasks.get(0)).isEqualTo("routes.distanceMeters,routes.duration");
+		assertThat(this.osrm.calls).hasSize(1);
+		// Within 10 minutes: both from the caches.
+		this.clock.advance(Duration.ofMinutes(9));
+		assertThat(router.route(31.60, -8.03, 31.63, -7.99).geometry()).isEqualTo(route.geometry());
 		assertThat(this.googleCalls.get()).isEqualTo(1);
-		assertThat(this.osrm.calls).isEmpty();
-		this.clock.advance(Duration.ofHours(2));
-		router.route(31.60, -8.03, 31.63, -7.99);
+		assertThat(this.osrm.calls).hasSize(1);
+		// The Google answer is kept 24 h; the shape on its own 10 minutes, then asked again.
+		this.clock.advance(Duration.ofHours(14));
+		assertThat(router.route(31.60, -8.03, 31.63, -7.99).geometry()).isEqualTo(route.geometry());
+		assertThat(this.googleCalls.get()).isEqualTo(1);
+		assertThat(this.osrm.calls).hasSize(2);
+		// OSRM down: the km still from Google, no shape (null, never a fake road).
+		this.osrm.down = true;
+		this.clock.advance(Duration.ofHours(11));
+		TransferRouter.Route noShape = router.route(31.60, -8.03, 31.63, -7.99);
+		assertThat(noShape.source()).isEqualTo("google");
+		assertThat(noShape.geometry()).isNull();
 		assertThat(this.googleCalls.get()).isEqualTo(2);
 	}
 
@@ -154,7 +169,7 @@ class TransferRouterTests {
 	}
 
 	@Test
-	void googleRetriesOnceAndItinerariesUseGoogleFirst() {
+	void googleRetriesOnceAndItinerariesUseOsrmOnly() {
 		// A Google 500: tried once more right away, then the road.
 		java.util.concurrent.atomic.AtomicInteger fails = new java.util.concurrent.atomic.AtomicInteger(1);
 		this.google.removeContext("/");
@@ -170,35 +185,18 @@ class TransferRouterTests {
 		TransferRouter router = router("test-key", this.osrm);
 		assertThat(router.route(31.60, -8.03, 31.63, -7.99).source()).isEqualTo("google");
 		assertThat(this.googleCalls.get()).isEqualTo(2);
-		// Option itineraries: Google first (with the stops in between), OSRM when there are more than 12 points.
+		// Option itineraries: OSRM only (never Google); a failure is tried once more, then straight lines.
 		ma.atlaswings.backoffice.routing.RoutingService routing = new ma.atlaswings.backoffice.routing.RoutingService(
-				this.osrm, provider(router));
+				this.osrm);
 		List<RouteClient.Point> three = List.of(new RouteClient.Point(31.60, -8.03), new RouteClient.Point(31.62, -8.00),
 				new RouteClient.Point(31.63, -7.99));
-		assertThat(routing.route(three, false).source()).isEqualTo("google");
-		assertThat(this.googleBodies.get(this.googleBodies.size() - 1)).contains("\"intermediates\":[{");
-		List<RouteClient.Point> many = new java.util.ArrayList<>();
-		for (int i = 0; i < 13; i++) {
-			many.add(new RouteClient.Point(31.60 + i * 0.01, -8.03));
-		}
 		int before = this.googleCalls.get();
-		assertThat(routing.route(many, false).source()).isEqualTo("osrm");
+		assertThat(routing.route(three, false).source()).isEqualTo("osrm");
 		assertThat(this.googleCalls.get()).isEqualTo(before);
-		// No key: OSRM; OSRM down too: straight lines (both OSRM tries used).
-		ma.atlaswings.backoffice.routing.RoutingService noKey = new ma.atlaswings.backoffice.routing.RoutingService(
-				this.osrm, provider(router("", this.osrm)));
-		assertThat(noKey.route(three, false).source()).isEqualTo("osrm");
 		this.osrm.reset();
 		this.osrm.down = true;
-		assertThat(noKey.route(three, false).source()).isEqualTo("straight");
+		assertThat(routing.route(three, false).source()).isEqualTo("straight");
 		assertThat(this.osrm.calls).hasSize(2);
-	}
-
-	private static org.springframework.beans.factory.ObjectProvider<TransferRouter> provider(TransferRouter router) {
-		org.springframework.beans.factory.support.StaticListableBeanFactory beans =
-				new org.springframework.beans.factory.support.StaticListableBeanFactory();
-		beans.addBean("router", router);
-		return beans.getBeanProvider(TransferRouter.class);
 	}
 
 	@Test

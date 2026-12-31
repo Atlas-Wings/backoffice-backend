@@ -110,9 +110,11 @@ public class TransferRouter {
 	}
 
 	/**
-	 * @param source google, osrm or estimate
-	 * @param geometry owner, 2026-12-31: the road as an encoded polyline (precision 5); null for an estimate (never a
-	 * fake road)
+	 * @param source google, osrm or estimate: where the km and minutes come from
+	 * @param geometry owner, 2026-12-31: the road as an encoded polyline (precision 5), ALWAYS from OSRM (OpenStreetMap
+	 * roads may be stored and drawn on any map; Google's Routes content may not be shown on a non-Google map or
+	 * stored, Maps Service Specific Terms 20.2). Null when OSRM gave none (also with source "google"), and always for
+	 * an estimate: never a fake road.
 	 */
 	public record Route(double km, int minutes, String source, String geometry) {
 
@@ -124,72 +126,121 @@ public class TransferRouter {
 
 	public Route route(double fromLat, double fromLng, double toLat, double toLng) {
 		String cacheKey = String.format(Locale.ROOT, "%.5f,%.5f>%.5f,%.5f", fromLat, fromLng, toLat, toLng);
+		List<RouteClient.Point> points = List.of(new RouteClient.Point(fromLat, fromLng),
+				new RouteClient.Point(toLat, toLng));
 		Instant now = this.clock.instant();
 		Cached cached = this.cache.get(cacheKey);
 		if (cached != null && cached.until().isAfter(now)) {
-			return cached.route();
+			Route r = cached.route();
+			// A Google answer is kept 24 h without a shape: the shape has its own cache and is asked again soon.
+			return "google".equals(r.source()) ? withShape(r, shape(cacheKey, points, SHAPE_WAIT)) : r;
 		}
+		// The shape (OSRM) is asked at the same time as Google, so it costs no extra wait.
+		Future<RouteClient.Road> osrmCall = osrmUsable(now) ? this.osrmCalls.submit(() -> osrmTwice(points)) : null;
 		Route route = (key().isEmpty() || now.isBefore(this.googlePausedUntil)) ? null
 				: google(fromLat, fromLng, toLat, toLng);
-		if (route == null && this.osrm != null && !now.isBefore(this.osrmPausedUntil)) {
-			route = osrm(fromLat, fromLng, toLat, toLng);
+		if (route != null) {
+			RouteClient.Road road = await(osrmCall, SHAPE_WAIT);
+			if (road != null && road.geometry() != null) {
+				this.shapes.put(cacheKey, new Shape(road.geometry(), now.plus(FALLBACK_CACHE_TIME)));
+			}
+		}
+		else if (osrmCall != null) {
+			RouteClient.Road road = await(osrmCall, STEP_TIMEOUT);
+			if (road != null && road.meters() > 0) {
+				double km = Math.round(road.meters() / 100.0) / 10.0;
+				route = new Route(km, (int) Math.ceil(road.seconds() / 60.0), "osrm", road.geometry());
+			}
 		}
 		if (route == null) {
 			route = estimate(fromLat, fromLng, toLat, toLng);
 		}
 		if (this.cache.size() > 5000) {
 			this.cache.clear();
+			this.shapes.clear();
 		}
 		Duration keep = "google".equals(route.source()) ? CACHE_TIME
 				: "osrm".equals(route.source()) ? FALLBACK_CACHE_TIME : ESTIMATE_CACHE_TIME;
 		this.cache.put(cacheKey, new Cached(route, now.plus(keep)));
-		return route;
+		return "google".equals(route.source()) ? withShape(route, shapeCached(cacheKey, now)) : route;
+	}
+
+	/** After Google answered, the shape is waited for this much longer at most (a quote never waits much more). */
+	static final Duration SHAPE_WAIT = Duration.ofMillis(1500);
+
+	/** The OSRM shapes of Google answers, kept 10 minutes (on their own, so a missing one is asked again soon). */
+	private final Map<String, Shape> shapes = new ConcurrentHashMap<>();
+
+	private record Shape(String geometry, Instant until) {
+	}
+
+	private static Route withShape(Route r, String geometry) {
+		return (geometry == null) ? r : new Route(r.km(), r.minutes(), r.source(), geometry);
+	}
+
+	private String shapeCached(String key, Instant now) {
+		Shape s = this.shapes.get(key);
+		return (s != null && s.until().isAfter(now)) ? s.geometry() : null;
+	}
+
+	/** The cached shape, else OSRM's (waiting at most {@code wait}); null when OSRM is paused or gives none. */
+	private String shape(String key, List<RouteClient.Point> points, Duration wait) {
+		Instant now = this.clock.instant();
+		String cached = shapeCached(key, now);
+		if (cached != null || !osrmUsable(now)) {
+			return cached;
+		}
+		RouteClient.Road road = await(this.osrmCalls.submit(() -> osrmTwice(points)), wait);
+		if (road == null || road.geometry() == null) {
+			return null;
+		}
+		this.shapes.put(key, new Shape(road.geometry(), now.plus(FALLBACK_CACHE_TIME)));
+		return road.geometry();
+	}
+
+	private boolean osrmUsable(Instant now) {
+		return this.osrm != null && !now.isBefore(this.osrmPausedUntil);
+	}
+
+	/** OSRM, a fast failure tried once more right away (owner, 2026-12-31). */
+	private RouteClient.Road osrmTwice(List<RouteClient.Point> points) {
+		try {
+			return this.osrm.route(points);
+		}
+		catch (RuntimeException ex) {
+			if (Thread.currentThread().isInterrupted()) {
+				throw ex;
+			}
+			return this.osrm.route(points);
+		}
+	}
+
+	/**
+	 * The OSRM answer, waiting at most {@code wait} (its queue allows 1 call per second: a busy moment never makes a
+	 * quote wait longer); null when it fails, times out or was not asked (a failure pauses OSRM ERROR_PAUSE).
+	 */
+	private RouteClient.Road await(Future<RouteClient.Road> call, Duration wait) {
+		if (call == null) {
+			return null;
+		}
+		try {
+			return call.get(wait.toMillis(), TimeUnit.MILLISECONDS);
+		}
+		catch (Exception ex) {
+			call.cancel(true);
+			if (ex instanceof InterruptedException) {
+				Thread.currentThread().interrupt();
+			}
+			return osrmFailed(ex);
+		}
 	}
 
 	/** Tests: forget the cached answers and the pauses. */
 	void forget() {
 		this.cache.clear();
+		this.shapes.clear();
 		this.googlePausedUntil = Instant.MIN;
 		this.osrmPausedUntil = Instant.MIN;
-	}
-
-	/**
-	 * The OpenStreetMap road (OSRM), at most STEP_TIMEOUT a try; a fast failure is tried once more right away (owner,
-	 * 2026-12-31); null when it fails (paused ERROR_PAUSE).
-	 */
-	private Route osrm(double fromLat, double fromLng, double toLat, double toLng) {
-		RouteClient.Road road = osrmRoad(List.of(new RouteClient.Point(fromLat, fromLng),
-				new RouteClient.Point(toLat, toLng)));
-		if (road == null || road.meters() <= 0) {
-			return null;
-		}
-		double km = Math.round(road.meters() / 100.0) / 10.0;
-		return new Route(km, (int) Math.ceil(road.seconds() / 60.0), "osrm", road.geometry());
-	}
-
-	/** OSRM through these points: a fast failure is tried once more; a timeout is not (the leg would wait too long). */
-	private RouteClient.Road osrmRoad(List<RouteClient.Point> points) {
-		for (int attempt = 1; attempt <= 2; attempt++) {
-			Future<RouteClient.Road> call = this.osrmCalls.submit(() -> this.osrm.route(points));
-			try {
-				return call.get(STEP_TIMEOUT.toMillis(), TimeUnit.MILLISECONDS);
-			}
-			catch (java.util.concurrent.TimeoutException ex) {
-				call.cancel(true);
-				return osrmFailed(ex);
-			}
-			catch (Exception ex) {
-				call.cancel(true);
-				if (ex instanceof InterruptedException) {
-					Thread.currentThread().interrupt();
-					return osrmFailed(ex);
-				}
-				if (attempt == 2) {
-					return osrmFailed(ex);
-				}
-			}
-		}
-		return null;
 	}
 
 	private RouteClient.Road osrmFailed(Exception ex) {
@@ -223,46 +274,30 @@ public class TransferRouter {
 	}
 
 	private Route google(double fromLat, double fromLng, double toLat, double toLng) {
-		RouteClient.Road road = googleRoad(List.of(new RouteClient.Point(fromLat, fromLng),
-				new RouteClient.Point(toLat, toLng)));
+		RouteClient.Road road = googleRoad(new RouteClient.Point(fromLat, fromLng), new RouteClient.Point(toLat, toLng));
 		if (road == null) {
 			return null;
 		}
 		double km = Math.round(road.meters() / 100.0) / 10.0;
-		return new Route(km, (int) Math.ceil(road.seconds() / 60.0), "google", road.geometry());
+		return new Route(km, (int) Math.ceil(road.seconds() / 60.0), "google", null);
 	}
 
-	/** The most points Google gets for one road: 10 stops in between stay in its cheapest tier (Essentials). */
-	public static final int GOOGLE_MAX_POINTS = 12;
-
 	/**
-	 * Google's road through these points (2 to {@link #GOOGLE_MAX_POINTS}), with its shape (owner, 2026-12-31:
-	 * routes.polyline.encodedPolyline, the same Essentials tier); null when there is no key, Google is paused, or it
-	 * fails. A fast failure is tried once more right away; a timeout is not. Used by option itineraries too.
+	 * Google's km and minutes between two points (no shape: Google's Routes content may not be stored or drawn on a
+	 * non-Google map, Maps Service Specific Terms 20.2); null when it fails. A fast failure is tried once more right
+	 * away; a timeout is not.
 	 */
-	public RouteClient.Road googleRoad(List<RouteClient.Point> points) {
-		if (points == null || points.size() < 2 || points.size() > GOOGLE_MAX_POINTS || key().isEmpty()
-				|| this.clock.instant().isBefore(this.googlePausedUntil)) {
-			return null;
-		}
-		StringBuilder body = new StringBuilder("{").append(waypoint("origin", points.get(0)));
-		if (points.size() > 2) {
-			body.append(",\"intermediates\":[");
-			for (int i = 1; i < points.size() - 1; i++) {
-				body.append((i > 1) ? "," : "").append("{").append(location(points.get(i))).append("}");
-			}
-			body.append("]");
-		}
-		body.append(",").append(waypoint("destination", points.get(points.size() - 1)))
-			.append(",\"travelMode\":\"DRIVE\",\"routingPreference\":\"TRAFFIC_UNAWARE\"}");
+	private RouteClient.Road googleRoad(RouteClient.Point from, RouteClient.Point to) {
+		String body = "{" + waypoint("origin", from) + "," + waypoint("destination", to)
+				+ ",\"travelMode\":\"DRIVE\",\"routingPreference\":\"TRAFFIC_UNAWARE\"}";
 		for (int attempt = 1; attempt <= 2; attempt++) {
 			try {
 				HttpRequest request = HttpRequest.newBuilder(this.routes)
 					.timeout(STEP_TIMEOUT)
 					.header("Content-Type", "application/json")
 					.header("X-Goog-Api-Key", key())
-					.header("X-Goog-FieldMask", "routes.distanceMeters,routes.duration,routes.polyline.encodedPolyline")
-					.POST(HttpRequest.BodyPublishers.ofString(body.toString()))
+					.header("X-Goog-FieldMask", "routes.distanceMeters,routes.duration")
+					.POST(HttpRequest.BodyPublishers.ofString(body))
 					.build();
 				HttpResponse<String> response = this.http.send(request, HttpResponse.BodyHandlers.ofString());
 				if (response.statusCode() == 429 || response.statusCode() == 403) {
@@ -282,8 +317,7 @@ public class TransferRouter {
 				}
 				String duration = first.path("duration").asString("0s");
 				double seconds = Double.parseDouble(duration.replace("s", ""));
-				String geometry = first.path("polyline").path("encodedPolyline").asString(null);
-				return new RouteClient.Road(geometry, first.get("distanceMeters").asDouble(), seconds);
+				return new RouteClient.Road(null, first.get("distanceMeters").asDouble(), seconds);
 			}
 			catch (java.net.http.HttpTimeoutException ex) {
 				pauseGoogle(ERROR_PAUSE, "timed out");
