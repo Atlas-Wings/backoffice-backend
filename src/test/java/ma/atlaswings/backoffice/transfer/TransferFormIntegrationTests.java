@@ -331,7 +331,7 @@ class TransferFormIntegrationTests extends IntegrationTestBase {
 		assertThat(JSON.readTree(bad.body()).get("reasons").get("from").asString()).isEqualTo("airport_required");
 		// The booking keeps the road.
 		JsonNode sent = JSON.readTree(client().post(requests(), request(trip("oneWay", 2, 2, "10:00", null, ""),
-				this.sedan, "")).body());
+				this.sedan, "\"flight\":\"AT 800\",")).body());
 		String id = this.jdbc.queryForObject("SELECT id::text FROM bookings WHERE reference = ?", String.class,
 				sent.get("reference").asString());
 		assertThat(ok(owner.get("/api/bookings/" + id)).get("transfer").get("geometry").asString())
@@ -376,10 +376,12 @@ class TransferFormIntegrationTests extends IntegrationTestBase {
 		assertThat(this.bookingEmails.awaitSent(java.time.Duration.ofSeconds(10))).isTrue();
 		assertThat(this.mails.to("owner@example.com").get(0).html()).contains("Flight: AT 805");
 		assertThat(this.mails.to("owner@example.com").get(0).text()).contains("Flight: AT 805");
-		// No flight: no row, no empty line.
+		// No flight (an old booking, or a pickup not at an airport): no row, no empty line.
 		JsonNode none = JSON.readTree(client().header("X-Forwarded-For", "10.0.6.2").post(requests(), request(
-				trip("oneWay", 2, 2, "11:00", null, ""), this.sedan, "").replace("emma@example.com", "paul@example.com"))
+				trip("oneWay", 2, 2, "11:00", null, ""), this.sedan, "\"flight\":\"AT 801\",")
+			.replace("emma@example.com", "paul@example.com"))
 			.body());
+		this.jdbc.update("UPDATE bookings SET flight = NULL WHERE reference = ?", none.get("reference").asString());
 		var plain = this.bookingEmails.receipt(this.bookingService.forEmail(java.util.UUID.fromString(
 				id(none.get("reference").asString()))), false);
 		assertThat(ma.atlaswings.backoffice.booking.ReceiptEmail.text(plain)).doesNotContain("Flight");
@@ -400,10 +402,15 @@ class TransferFormIntegrationTests extends IntegrationTestBase {
 		Client visitor = client();
 		String body = request(trip("roundTrip", 2, 2, "10:00", "18:00",
 				",\"extras\":[{\"id\":\"" + CHILD_SEAT + "\",\"quantity\":2}]"), this.sedan, "\"flight\":\"at 805\",");
-		// The flight number is always optional (owner, 2026-12-26), even with flightRequiredForAirportPickup on.
+		// Owner, 2026-12-31: a pickup at an airport always needs its flight number (only empty is refused).
 		HttpResponse<String> noFlight = visitor.post(requests(), request(trip("oneWay", 4, 2, "10:00", null, ""),
 				this.sedan, ""));
-		assertThat(noFlight.body()).contains("too_small").doesNotContain("\"flight\"");
+		assertThat(noFlight.body()).contains("too_small", "\"flight\":\"required\"");
+		assertThat(visitor.post(requests(), request(trip("oneWay", 2, 2, "10:00", null, ""), this.sedan,
+				"\"flight\":\"   \",")).body()).contains("\"flight\":\"required\"");
+		// A round trip from the airport: the return starts at the riad, so no return flight is asked.
+		assertThat(visitor.post(requests(), request(trip("roundTrip", 2, 2, "10:00", "18:00", ""), this.sedan,
+				"")).body()).contains("\"flight\":\"required\"").doesNotContain("returnFlight");
 		assertThat(visitor.post(requests(), request(trip("oneWay", 4, 2, "10:00", null, ""), this.sedan,
 				"\"flight\":\"AT805\",")).body()).contains("\"vehicle\":\"too_small\"");
 

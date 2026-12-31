@@ -166,7 +166,8 @@ public class TransferService {
 				new TransferResponse.Window(s.window().minNoticeHours(), s.window().maxMonthsAhead(),
 						s.window().serviceHours(), today()),
 				airports, golf, area, offered(s, null).stream().map(Car::view).toList(), extras,
-				new TransferResponse.Rules(s.rules().flightRequiredForAirportPickup(), s.rules().freeCancellationHours()),
+				// Owner, 2026-12-31: the flight is always required at an airport pickup (the field stays, always true).
+				new TransferResponse.Rules(true, s.rules().freeCancellationHours()),
 				new TransferResponse.Texts(s.texts().trustLine(), s.texts().intro(), s.texts().infoBox(),
 						s.texts().thankYou(), termsUrl),
 				paymentView(s), this.formSettings.current().appearance(),
@@ -294,8 +295,8 @@ public class TransferService {
 		int notice = (r != null && r.minNoticeHours() != null) ? r.minNoticeHours() : s.window().minNoticeHours();
 		Integer cancel = (r != null && r.freeCancellation() != null) ? r.freeCancellation().hours()
 				: s.rules().freeCancellationHours();
-		boolean flight = (r != null && r.flightRequired() != null) ? r.flightRequired()
-				: s.rules().flightRequiredForAirportPickup();
+		// Owner, 2026-12-31: always required at an airport pickup, whatever is stored (the field stays, always true).
+		boolean flight = true;
 		return new TransferResponse.Product(p.slug(), p.name(), d.kind(), type, d.shortDescription(), d.route(),
 				d.zones(), p.golf() ? d.fixedPrice() : null, cars, p.golf() || (d.roundTripOn() && s.general().roundTrip()),
 				p.golf(), d.nightExtraOn(), new TransferResponse.ProductRules(hours, notice, cancel, flight), d.infoBox(),
@@ -627,7 +628,8 @@ public class TransferService {
 						"Your choices changed after the spot was held. Hold your spot again.");
 			}
 		}
-		// Flights: a pickup AT an airport needs one (rule on).
+		// Flights: a pickup AT an airport always needs one (owner, 2026-12-31). Checked at the request only: the hold
+		// does not receive the flight.
 		String flight = flight(in.flight(), trip != null && trip.from().airport() != null, s, "flight", reasons);
 		String returnFlight = (trip != null && trip.roundTrip())
 				? flight(in.returnFlight(), trip.to().airport() != null, s, "returnFlight", reasons) : null;
@@ -1167,7 +1169,11 @@ public class TransferService {
 		String flight = (given == null) ? ""
 				: given.replaceAll("\\p{Cntrl}", " ").replaceAll("\\s+", " ").strip().toUpperCase(Locale.ROOT);
 		if (flight.isEmpty()) {
-			// Owner, 2026-12-26: the flight is always optional; the flight-required settings are kept but ignored.
+			// Owner, 2026-12-31: a pickup AT an airport always needs its flight number (only empty is refused, never
+			// the format); the stored flight-required settings have no switch any more and are ignored.
+			if (needed) {
+				reasons.put(field, "required");
+			}
 			return null;
 		}
 		return (flight.length() > FLIGHT_MAX) ? flight.substring(0, FLIGHT_MAX).strip() : flight;

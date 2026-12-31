@@ -131,6 +131,10 @@ class TransferHoldPayIntegrationTests extends IntegrationTestBase {
 	}
 
 	private String request(String trip, String more) {
+		// Owner, 2026-12-31: an airport pickup always needs its flight number (the hold ignores it).
+		if (!more.contains("\"flight\"")) {
+			more = "\"flight\":\"AT 800\"," + more;
+		}
 		return trip.substring(0, trip.lastIndexOf('}')) + """
 				,%s"fullName":"Emma Laurent","phone":{"country":"FR","e164":"+33612345678"},"email":"emma@example.com",
 				 "language":"en","website":"","startedAt":"%s"}""".formatted(more, Instant.now().minusSeconds(60));
