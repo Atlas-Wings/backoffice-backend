@@ -476,7 +476,8 @@ final class ProductRules {
 					tier(option.tier(), at + ".tier", reasons), ribbon(option.ribbon(), at + ".ribbon", reasons),
 					ribbonColor(option.ribbonColor(), at + ".ribbonColor", reasons),
 					ribbonFont(option.ribbonFont(), at + ".ribbonFont", reasons), guides,
-					minNotice(option.minNoticeHours(), at + ".minNoticeHours", reasons)));
+					minNotice(option.minNoticeHours(), at + ".minNoticeHours", reasons),
+					ribbonColor(option.ribbonTextColor(), at + ".ribbonTextColor", "#ffffff", reasons)));
 		}
 		return clean;
 	}
@@ -1129,12 +1130,17 @@ final class ProductRules {
 
 	/** Owner, 2026-12-30: null = today's ribbon colour, else "#rrggbb" (saved lower case); no contrast rule. */
 	static String ribbonColor(String value, String at, List<String> reasons) {
+		return ribbonColor(value, at, "#008768", reasons);
+	}
+
+	/** null = the default, else "#rrggbb" saved lower case (no contrast rule); the reason shows {@code example}. */
+	static String ribbonColor(String value, String at, String example, List<String> reasons) {
 		if (value == null) {
 			return null;
 		}
 		String clean = value.strip();
 		if (!clean.matches("#[0-9a-fA-F]{6}")) {
-			reasons.add(at + ": a colour like #008768");
+			reasons.add(at + ": a colour like " + example);
 			return null;
 		}
 		return clean.toLowerCase(Locale.ROOT);

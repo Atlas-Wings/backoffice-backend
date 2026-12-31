@@ -113,7 +113,7 @@ public class ProductController {
 	@PutMapping("/{id}")
 	public ProductResponse update(@AuthenticationPrincipal AuthUser actor, @PathVariable UUID id,
 			@RequestBody tools.jackson.databind.JsonNode body) {
-		// Raw JSON: an option leaving out ribbonColor / ribbonFont keeps them (an old hub tab).
+		// Raw JSON: an option leaving out ribbonColor / ribbonFont / ribbonTextColor keeps them (an old hub tab).
 		return this.products.update(actor.id(), id, body);
 	}
 

@@ -322,7 +322,7 @@ public class ProductService {
 	 */
 	@Transactional
 	/**
-	 * The edit as sent: an option (by id) that leaves out ribbonColor or ribbonFont keeps its stored value (an old hub
+	 * The edit as sent: an option (by id) that leaves out ribbonColor, ribbonFont or ribbonTextColor keeps its stored value (an old hub
 	 * tab must not clear them; owner, 2026-12-30). An explicit null clears it.
 	 */
 	public ProductResponse update(UUID actorId, UUID id, tools.jackson.databind.JsonNode raw) {
@@ -349,6 +349,9 @@ public class ProductService {
 						}
 						if (!object.has("ribbonFont")) {
 							object.put("ribbonFont", old.ribbonFont());
+						}
+						if (!object.has("ribbonTextColor")) {
+							object.put("ribbonTextColor", old.ribbonTextColor());
 						}
 						// Owner, 2026-12-30: the option's minimum notice, left out = kept (null = the general one).
 						if (!object.has("minNoticeHours")) {
@@ -950,7 +953,7 @@ public class ProductService {
 					OptionDefaults.perkIds(p, option), option.isActive(),
 					(option.safety() != null) ? option.safety() : List.of(), option.tier(),
 					option.ribbon(), option.ribbonColor(), option.ribbonFont(), OptionDefaults.guides(option),
-					option.minNoticeHours()))
+					option.minNoticeHours(), option.ribbonTextColor()))
 			.toList();
 		List<ImageResponse> images = this.jdbc.query("""
 				SELECT id, content_type, size_bytes, position FROM product_images WHERE product_id = ?

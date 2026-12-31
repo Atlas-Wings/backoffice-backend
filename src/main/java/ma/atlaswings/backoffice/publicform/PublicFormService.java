@@ -1597,7 +1597,7 @@ public class PublicFormService {
 							: List.of(),
 					OptionDefaults.guides(o).stream().filter(ProductRequest.Guide::isActive)
 						.map(PublicFormResponse.Guide::of).toList(),
-					OptionDefaults.minNoticeHours(o, generalNotice)))
+					OptionDefaults.minNoticeHours(o, generalNotice), o.ribbonTextColor()))
 			.toList();
 		List<PublicFormResponse.PeopleType> types = p.peopleTypes()
 			.stream()

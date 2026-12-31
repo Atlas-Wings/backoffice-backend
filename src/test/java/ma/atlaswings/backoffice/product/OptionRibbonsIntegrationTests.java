@@ -156,4 +156,44 @@ class OptionRibbonsIntegrationTests extends IntegrationTestBase {
 				"options[0].ribbonFont: one of jakarta, inter");
 	}
 
+	@Test
+	void eachRibbonMayHaveItsOwnTextColour() throws Exception {
+		Client owner = loggedIn("owner@example.com");
+		// Owner, 2026-12-31: null = automatic (dark or white by contrast); else "#rrggbb" saved lower case, no
+		// contrast rule.
+		HttpResponse<String> made = owner.post("/api/products", product(
+				styled(null, "A", "\"ribbonColor\":\"#1E3A8A\",\"ribbonTextColor\":\" #FFFFFF \""), styled(null, "B", "")));
+		assertThat(made.statusCode()).as(made.body()).isEqualTo(201);
+		JsonNode p = JSON.readTree(made.body());
+		String id = p.get("id").asString();
+		String aId = p.get("options").get(0).get("id").asString();
+		String bId = p.get("options").get(1).get("id").asString();
+		assertThat(p.get("options").get(0).get("ribbonTextColor").asString()).isEqualTo("#ffffff");
+		assertThat(p.get("options").get(1).get("ribbonTextColor").isNull()).isTrue();
+		// The booking form gets it (null = automatic).
+		JsonNode form = JSON.readTree(client().get("/api/public/form?brand=" + BRAND + "&product=" + id).body())
+			.get("product").get("options");
+		assertThat(form.get(0).get("ribbonTextColor").asString()).isEqualTo("#ffffff");
+		assertThat(form.get(1).has("ribbonTextColor")).isTrue();
+		assertThat(form.get(1).get("ribbonTextColor").isNull()).isTrue();
+		// No contrast rule: white text on a white ribbon saves.
+		assertThat(owner.put("/api/products/" + id, product(
+				styled(aId, "A", "\"ribbonColor\":\"#ffffff\",\"ribbonTextColor\":\"#ffffff\""), styled(bId, "B", "")))
+			.statusCode()).isEqualTo(200);
+		// An old hub tab (no key) keeps it; the ribbon switched off keeps it too.
+		JsonNode kept = JSON.readTree(owner.put("/api/products/" + id, product(option(aId, "A", "null"),
+				option(bId, "B", "\"Most popular\""))).body()).get("options").get(0);
+		assertThat(kept.get("ribbon").isNull()).isTrue();
+		assertThat(kept.get("ribbonTextColor").asString()).isEqualTo("#ffffff");
+		// An explicit null = automatic again.
+		JsonNode cleared = JSON.readTree(owner.put("/api/products/" + id, product(
+				styled(aId, "A", "\"ribbonTextColor\":null"), styled(bId, "B", ""))).body()).get("options").get(0);
+		assertThat(cleared.get("ribbonTextColor").isNull()).isTrue();
+		// A bad value: its own reason.
+		HttpResponse<String> bad = owner.post("/api/products", product(
+				styled(null, "A", "\"ribbonTextColor\":\"white\"")));
+		assertThat(bad.statusCode()).isEqualTo(400);
+		assertThat(bad.body()).contains("options[0].ribbonTextColor: a colour like #ffffff");
+	}
+
 }

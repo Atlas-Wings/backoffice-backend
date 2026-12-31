@@ -141,16 +141,30 @@ public record ProductRequest(String name, UUID categoryId, String overview, Stri
 	 * default guide (OptionDefaults.defaultGuide), kept for the readers of before.
 	 * @param minNoticeHours owner, 2026-12-30: the option's own minimum notice, 0 to 720 hours (0 = none); null = the
 	 * Form settings one (dates.minNoticeHours, read live)
+	 * @param ribbonTextColor owner, 2026-12-31: null = automatic (the form picks dark or white by contrast), else
+	 * "#rrggbb" (lower case), no contrast rule; kept when the ribbon is off
 	 */
 	public record Option(UUID id, String name, String description, Integer durationMinutes, List<String> startTimes,
 			List<String> included, List<String> notIncluded, List<OptionPrice> prices, OptionPickup pickup,
 			Capacity capacity, OptionGuide guide, OptionDropoff dropoff, String privacy, OptionItinerary itinerary,
 			OptionSchedule schedule, OptionPeople people, List<UUID> perkIds, Boolean active, List<SafetyItem> safety,
 			String tier, String ribbon, String ribbonColor, String ribbonFont, List<Guide> guides,
-			Integer minNoticeHours) {
+			Integer minNoticeHours, String ribbonTextColor) {
 
 		public Option {
 			active = !Boolean.FALSE.equals(active);
+		}
+
+		/** Without a ribbon text colour (before 2026-12-31): automatic. */
+		public Option(UUID id, String name, String description, Integer durationMinutes, List<String> startTimes,
+				List<String> included, List<String> notIncluded, List<OptionPrice> prices, OptionPickup pickup,
+				Capacity capacity, OptionGuide guide, OptionDropoff dropoff, String privacy, OptionItinerary itinerary,
+				OptionSchedule schedule, OptionPeople people, List<UUID> perkIds, Boolean active,
+				List<SafetyItem> safety, String tier, String ribbon, String ribbonColor, String ribbonFont,
+				List<Guide> guides, Integer minNoticeHours) {
+			this(id, name, description, durationMinutes, startTimes, included, notIncluded, prices, pickup, capacity,
+					guide, dropoff, privacy, itinerary, schedule, people, perkIds, active, safety, tier, ribbon,
+					ribbonColor, ribbonFont, guides, minNoticeHours, null);
 		}
 
 		/** Without its own minimum notice (before 2026-12-30): the Form settings one. */
@@ -192,7 +206,7 @@ public record ProductRequest(String name, UUID categoryId, String overview, Stri
 			return new Option(this.id, this.name, this.description, this.durationMinutes, this.startTimes,
 					this.included, this.notIncluded, this.prices, this.pickup, this.capacity, this.guide, this.dropoff,
 					this.privacy, this.itinerary, this.schedule, this.people, this.perkIds, this.active, this.safety,
-					this.tier, this.ribbon, color, font, this.guides, this.minNoticeHours);
+					this.tier, this.ribbon, color, font, this.guides, this.minNoticeHours, this.ribbonTextColor);
 		}
 
 		/** Without a ribbon. */
@@ -272,7 +286,7 @@ public record ProductRequest(String name, UUID categoryId, String overview, Stri
 			return new Option(this.id, this.name, this.description, this.durationMinutes, this.startTimes,
 					this.included, this.notIncluded, this.prices, this.pickup, this.capacity, this.guide, this.dropoff,
 					this.privacy, value, this.schedule, this.people, this.perkIds, this.active, this.safety, this.tier,
-					this.ribbon, this.ribbonColor, this.ribbonFont, this.guides, this.minNoticeHours);
+					this.ribbon, this.ribbonColor, this.ribbonFont, this.guides, this.minNoticeHours, this.ribbonTextColor);
 		}
 
 		/** The same option with these perks. */
@@ -280,7 +294,7 @@ public record ProductRequest(String name, UUID categoryId, String overview, Stri
 			return new Option(this.id, this.name, this.description, this.durationMinutes, this.startTimes,
 					this.included, this.notIncluded, this.prices, this.pickup, this.capacity, this.guide, this.dropoff,
 					this.privacy, this.itinerary, this.schedule, this.people, value, this.active, this.safety, this.tier,
-					this.ribbon, this.ribbonColor, this.ribbonFont, this.guides, this.minNoticeHours);
+					this.ribbon, this.ribbonColor, this.ribbonFont, this.guides, this.minNoticeHours, this.ribbonTextColor);
 		}
 
 		/** The same option with these people and prices. */
@@ -288,7 +302,7 @@ public record ProductRequest(String name, UUID categoryId, String overview, Stri
 			return new Option(this.id, this.name, this.description, this.durationMinutes, this.startTimes,
 					this.included, this.notIncluded, pricesValue, this.pickup, this.capacity, this.guide, this.dropoff,
 					this.privacy, this.itinerary, this.schedule, value, this.perkIds, this.active, this.safety, this.tier,
-					this.ribbon, this.ribbonColor, this.ribbonFont, this.guides, this.minNoticeHours);
+					this.ribbon, this.ribbonColor, this.ribbonFont, this.guides, this.minNoticeHours, this.ribbonTextColor);
 		}
 
 		/** Without pickup zones, own capacity, guide or drop-off. */
