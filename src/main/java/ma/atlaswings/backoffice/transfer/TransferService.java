@@ -174,20 +174,25 @@ public class TransferService {
 				(this.formSettings.current().help() != null) ? this.formSettings.current().help().whatsappNumber() : null);
 	}
 
-	/** The transfer form's deposit rule ("default" = the form settings' rule; batch 11). */
+	/**
+	 * The transfer form's OWN deposit rule (owner, 2026-12-31). "default" or none stored (only before V84) still reads
+	 * as the form settings' rule.
+	 */
 	private ma.atlaswings.backoffice.product.ProductRequest.Payment rule(TransferSettings s) {
 		return ma.atlaswings.backoffice.product.PaymentRules.effective(s.rules().payment(),
 				this.formSettings.current().payment().defaultRule());
 	}
 
-	private boolean onlineAvailable() {
-		return this.formSettings.onlinePaymentAvailable(this.formSettings.current());
+	/** The transfer form's OWN switch (owner, 2026-12-31) and Stripe on the server. */
+	private boolean onlineAvailable(TransferSettings s) {
+		return s.rules() != null && s.rules().onlineOn() && this.formSettings.stripeAvailable();
 	}
 
 	private TransferResponse.Payment paymentView(TransferSettings s) {
 		ma.atlaswings.backoffice.product.ProductRequest.Payment rule = rule(s);
-		boolean available = onlineAvailable() && !"none".equals(rule.depositType());
-		return new TransferResponse.Payment(available, this.formSettings.current().payment().timeToPayMinutes(),
+		boolean available = onlineAvailable(s) && !"none".equals(rule.depositType());
+		// Owner, 2026-12-31: the hold time is the only one; timeToPayMinutes stays for old open forms, = the hold time.
+		return new TransferResponse.Payment(available, this.formSettings.current().payment().holdMinutes(),
 				rule.depositType(), rule.depositValue(), ma.atlaswings.backoffice.product.PaymentRules.fullAllowed(rule),
 				available ? this.formSettings.publishableKey() : null, available ? this.formSettings.paymentMode() : null,
 				this.formSettings.current().payment().holdMinutes());
@@ -650,7 +655,7 @@ public class TransferService {
 		}
 		// Online payment (batch 11).
 		String choice = blank(in.payment()) ? null : in.payment().strip();
-		String paymentProblem = ma.atlaswings.backoffice.payment.OnlinePaymentService.check(choice, onlineAvailable(),
+		String paymentProblem = ma.atlaswings.backoffice.payment.OnlinePaymentService.check(choice, onlineAvailable(s),
 				rule(s));
 		if (paymentProblem != null) {
 			reasons.put("payment", paymentProblem);
@@ -748,7 +753,9 @@ public class TransferService {
 		}
 		ma.atlaswings.backoffice.payment.OnlinePaymentService.Start start = this.payments.start(ids, outboundReference,
 				choice, rule(s), payTotal, email, description, formUrl,
-				this.formSettings.current().payment().timeToPayMinutes());
+				// Owner, 2026-12-31: the old path without a hold also uses the hold time (Stripe Checkout needs 30
+				// minutes at least: OnlinePaymentService.start keeps that floor).
+				this.formSettings.current().payment().holdMinutes());
 		return new TransferResponse.Created(outboundReference, returnReference, start);
 	}
 

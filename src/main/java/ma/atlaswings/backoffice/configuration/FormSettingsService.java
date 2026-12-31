@@ -95,9 +95,17 @@ public class FormSettingsService {
 		});
 	}
 
-	/** Online payment can be offered: the owner's switch and the server's Stripe key (batch 11). */
+	/**
+	 * The BOOKING form's online payment can be offered: its switch and the server's Stripe key (batch 11; owner,
+	 * 2026-12-31: the transfer form has its own switch, see {@link #stripeAvailable}).
+	 */
 	public boolean onlinePaymentAvailable(FormSettings s) {
 		return s.payment().onlineEnabled() && this.gateway.available();
+	}
+
+	/** Stripe is set on the server (the keys and mode are shared by both forms). */
+	public boolean stripeAvailable() {
+		return this.gateway.available();
 	}
 
 	/** The booking form's own card fields (batch 14) also need the publishable key. */
@@ -229,7 +237,10 @@ public class FormSettingsService {
 				keys(paymentNode, "payment.", Set.of("onlineEnabled", "defaultRule", "timeToPayMinutes", "holdMinutes"),
 						reasons);
 				boolean enabled = bool(paymentNode, "payment.onlineEnabled", reasons);
-				int minutes = integer(paymentNode, "payment.timeToPayMinutes", 30, 1440, reasons);
+				// Owner, 2026-12-31: "Time to pay" left the hub (the hold time is the only one); an old tab that still
+				// sends it is checked as before, a save without it keeps the stored value.
+				int minutes = paymentNode.has("timeToPayMinutes")
+						? integer(paymentNode, "payment.timeToPayMinutes", 30, 1440, reasons) : payment.timeToPayMinutes();
 				// Batch 16: the booking form's spot hold (= its time to pay); left out = kept.
 				int hold = paymentNode.has("holdMinutes")
 						? integer(paymentNode, "payment.holdMinutes", 5, 60, reasons) : payment.holdMinutes();

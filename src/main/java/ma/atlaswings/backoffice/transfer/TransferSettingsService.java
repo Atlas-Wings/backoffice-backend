@@ -83,6 +83,21 @@ public class TransferSettingsService {
 		if (body == null || !body.isObject()) {
 			throw invalid(List.of("body: must be a JSON object"));
 		}
+		// Owner, 2026-12-31: the transfer form's own payment switch and rule; an old hub tab that leaves them out keeps
+		// the stored values.
+		JsonNode rulesNode = body.get("rules");
+		if (rulesNode instanceof tools.jackson.databind.node.ObjectNode rulesObject) {
+			TransferSettings.Rules stored = current().rules();
+			if (rulesObject.has("onlineEnabled") && !rulesObject.get("onlineEnabled").isBoolean()) {
+				throw invalid(List.of("rules.onlineEnabled: true or false"));
+			}
+			if (!rulesObject.has("onlineEnabled")) {
+				rulesObject.put("onlineEnabled", stored != null && stored.onlineOn());
+			}
+			if (!rulesObject.has("payment") && stored != null && stored.payment() != null) {
+				rulesObject.set("payment", this.json.valueToTree(stored.payment()));
+			}
+		}
 		TransferSettings given;
 		try {
 			given = this.json.treeToValue(body, TransferSettings.class);
@@ -285,9 +300,10 @@ public class TransferSettingsService {
 					&& (rules.freeCancellationHours() < 1 || rules.freeCancellationHours() > 168)) {
 				reasons.add("rules.freeCancellationHours: null or 1 to 168");
 			}
-			// Batch 11: the deposit rule; left out = the form settings' rule ("default").
+			// Owner, 2026-12-31: the transfer form's own rule (none, fixed or percent; no "default") and switch.
 			rules = new TransferSettings.Rules(rules.flightRequiredForAirportPickup(), rules.freeCancellationHours(),
-					ma.atlaswings.backoffice.product.PaymentRules.check(rules.payment(), "rules.payment", true, reasons));
+					ma.atlaswings.backoffice.product.PaymentRules.check(rules.payment(), "rules.payment", false, reasons),
+					rules.onlineOn());
 		}
 		TransferSettings.Texts texts = s.texts();
 		TransferSettings.Texts cleanTexts = null;

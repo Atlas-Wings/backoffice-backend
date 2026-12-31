@@ -99,10 +99,22 @@ public record TransferSettings(int version, General general, Window window, Plac
 
 	/**
 	 * @param freeCancellationHours null = none
-	 * @param payment the deposit rule (batch 11): default (the form settings' rule), none, fixed or percent
+	 * @param payment the transfer form's OWN deposit rule (owner, 2026-12-31): none, fixed or percent ("default" before;
+	 * V84 wrote the rule that applied)
+	 * @param onlineEnabled owner, 2026-12-31: the transfer form's OWN online payment switch (null on old data = off)
 	 */
 	public record Rules(boolean flightRequiredForAirportPickup, Integer freeCancellationHours,
-			ma.atlaswings.backoffice.product.ProductRequest.Payment payment) {
+			ma.atlaswings.backoffice.product.ProductRequest.Payment payment, Boolean onlineEnabled) {
+
+		public Rules(boolean flightRequiredForAirportPickup, Integer freeCancellationHours,
+				ma.atlaswings.backoffice.product.ProductRequest.Payment payment) {
+			this(flightRequiredForAirportPickup, freeCancellationHours, payment, null);
+		}
+
+		/** The transfer form's switch is on. */
+		public boolean onlineOn() {
+			return Boolean.TRUE.equals(this.onlineEnabled);
+		}
 
 		public Rules(boolean flightRequiredForAirportPickup, Integer freeCancellationHours) {
 			this(flightRequiredForAirportPickup, freeCancellationHours, null);

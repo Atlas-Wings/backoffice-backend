@@ -134,7 +134,8 @@ public class PublicFormService {
 	/** formSettings.payment: with the Stripe.js key and mode when the form can take cards (batch 14). */
 	private PublicFormResponse.OnlinePayment onlinePayment(FormSettings settings) {
 		boolean available = this.formSettings.bookingFormPaymentAvailable(settings);
-		return new PublicFormResponse.OnlinePayment(available, settings.payment().timeToPayMinutes(),
+		// Owner, 2026-12-31: the hold time is the only one; timeToPayMinutes stays for old open forms, = the hold time.
+		return new PublicFormResponse.OnlinePayment(available, settings.payment().holdMinutes(),
 				available ? this.formSettings.publishableKey() : null, available ? this.formSettings.paymentMode() : null,
 				settings.payment().holdMinutes());
 	}

@@ -79,6 +79,11 @@ class TransferHoldPayIntegrationTests extends IntegrationTestBase {
 				UPDATE form_settings SET settings = jsonb_set(settings || '{"version": 3}', '{payment}', '{"onlineEnabled": true,
 				  "defaultRule": {"depositType": "percent", "depositValue": 50, "allowFullPayment": true},
 				  "timeToPayMinutes": 30, "holdMinutes": 15}') WHERE id = 1""");
+		// The transfer form's own switch and rule (owner, 2026-12-31): on, 50 %. A settings save that leaves them out
+		// keeps them.
+		this.jdbc.update("""
+				UPDATE transfer_settings SET settings = jsonb_set(settings, '{rules}', settings -> 'rules' || '{"onlineEnabled": true,
+				  "payment": {"depositType": "percent", "depositValue": 50, "allowFullPayment": true}}') WHERE id = 1""");
 	}
 
 	@AfterEach

@@ -419,11 +419,14 @@ class TransferFormIntegrationTests extends IntegrationTestBase {
 		String formSettings = this.jdbc.queryForObject("SELECT settings::text FROM form_settings WHERE id = 1",
 				String.class);
 		try {
-			// Online payment on, the default rule = 50 %; the transfer form follows it ("default").
+			// Online payment on for the transfer form (its own switch and rule since 2026-12-31): 50 %.
 			this.jdbc.update("""
-					UPDATE form_settings SET settings = jsonb_set(settings || '{"version": 3}', '{payment}', '{"onlineEnabled": true,
-					  "defaultRule": {"depositType": "percent", "depositValue": 50, "allowFullPayment": true},
+					UPDATE form_settings SET settings = jsonb_set(settings || '{"version": 3}', '{payment}', '{"onlineEnabled": false,
+					  "defaultRule": {"depositType": "none", "depositValue": null, "allowFullPayment": true},
 					  "timeToPayMinutes": 30}') WHERE id = 1""");
+			this.jdbc.update("""
+					UPDATE transfer_settings SET settings = jsonb_set(settings, '{rules}', settings -> 'rules' || '{"onlineEnabled": true,
+					  "payment": {"depositType": "percent", "depositValue": 50, "allowFullPayment": true}}') WHERE id = 1""");
 			JsonNode publicSettings = ok(client().get("/api/public/transfer/settings?brand=" + BRAND));
 			assertThat(publicSettings.get("payment").get("available").asBoolean()).isTrue();
 			assertThat(publicSettings.get("payment").get("depositType").asString()).isEqualTo("percent");
