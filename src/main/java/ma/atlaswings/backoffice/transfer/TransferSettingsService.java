@@ -83,6 +83,13 @@ public class TransferSettingsService {
 		if (body == null || !body.isObject()) {
 			throw invalid(List.of("body: must be a JSON object"));
 		}
+		// Owner, 2026-12-31: the types, the round trip switch and its discount are gone (always all on / true / 0); a
+		// save may leave them out, and an old tab that sends them is accepted (the values are ignored).
+		if (body.get("general") instanceof tools.jackson.databind.node.ObjectNode generalObject) {
+			generalObject.set("types", this.json.valueToTree(TransferSettings.Types.ALL));
+			generalObject.put("roundTrip", true);
+			generalObject.put("roundTripDiscountPercent", 0);
+		}
 		// Owner, 2026-12-31: the transfer form's own payment switch and rule; an old hub tab that leaves them out keeps
 		// the stored values.
 		JsonNode rulesNode = body.get("rules");
@@ -130,7 +137,7 @@ public class TransferSettingsService {
 		TransferSettings.General general = s.general();
 		TransferSettings.General cleanGeneral = null;
 		if (general == null || general.types() == null) {
-			reasons.add("general: required (with types)");
+			reasons.add("general: required");
 		}
 		else {
 			if (general.roundTripDiscountPercent() < 0 || general.roundTripDiscountPercent() > 50) {

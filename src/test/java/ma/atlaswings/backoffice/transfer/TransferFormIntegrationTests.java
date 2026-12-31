@@ -113,8 +113,10 @@ class TransferFormIntegrationTests extends IntegrationTestBase {
 				false, 70, "[]").replace("\"code\":\"TST\"", "\"code\":\"T1\"").replace("\"roundingStep\":1",
 						"\"roundingStep\":3"));
 		assertError(bad, 400, "invalid_transfer_settings");
-		assertThat(bad.body()).contains("prices[0].baseFare: 0 to 10000", "general.roundTripDiscountPercent: 0 to 50",
-				"general.roundingStep: 0.01, 0.5, 1, 5 or 10", "places.airports[0].code: 3 letters");
+		// Owner, 2026-12-31: the global round-trip discount is gone (a sent value is accepted and ignored).
+		assertThat(bad.body()).contains("prices[0].baseFare: 0 to 10000",
+				"general.roundingStep: 0.01, 0.5, 1, 5 or 10", "places.airports[0].code: 3 letters")
+			.doesNotContain("roundTripDiscountPercent");
 
 		JsonNode saved = ok(owner.put("/api/config/transfer-settings", settings(true, prices(), false, 10, extras())));
 		assertThat(saved.get("general").get("active").asBoolean()).isTrue();
@@ -181,14 +183,15 @@ class TransferFormIntegrationTests extends IntegrationTestBase {
 		assertThat(cheapest.get("fits").asBoolean()).isTrue();
 		assertThat(oneWay.get("vehicles").get(1).get("price").get("total").decimalValue()).isEqualByComparingTo("44");
 
-		// Round trip, 10 % off each leg, a child seat x 2 (5 each, once): sedan 27 + 27 + 10 = 64.
+		// Round trip (owner, 2026-12-31: no global discount any more), a child seat x 2 (5 each, once): sedan 30 + 30 +
+		// 10 = 70.
 		JsonNode round = ok(visitor.post(quote(), trip("roundTrip", 2, 2, "10:00", "18:00",
 				",\"extras\":[{\"id\":\"" + CHILD_SEAT + "\",\"quantity\":2}]")));
 		JsonNode sedanRound = round.get("vehicles").get(0);
-		assertThat(sedanRound.get("price").get("return").get("total").decimalValue()).isEqualByComparingTo("27");
-		assertThat(sedanRound.get("price").get("discount").decimalValue()).isEqualByComparingTo("6");
+		assertThat(sedanRound.get("price").get("return").get("total").decimalValue()).isEqualByComparingTo("30");
+		assertThat(sedanRound.get("price").get("discount").decimalValue()).isEqualByComparingTo("0");
 		assertThat(sedanRound.get("price").get("extras").decimalValue()).isEqualByComparingTo("10");
-		assertThat(sedanRound.get("price").get("total").decimalValue()).isEqualByComparingTo("64");
+		assertThat(sedanRound.get("price").get("total").decimalValue()).isEqualByComparingTo("70");
 		assertThat(round.get("route").get("return").get("km").asDouble()).isEqualTo(14.5);
 
 		// Too small: people, then bags.
@@ -261,6 +264,43 @@ class TransferFormIntegrationTests extends IntegrationTestBase {
 				settings(true, prices(), false, 10, extras()).replace("\"radiusKm\":40}", "\"radiusKm\":40,\"active\":false}"));
 		assertThat(noArea.statusCode()).isEqualTo(400);
 		assertThat(noArea.body()).contains("general.active: add (or turn on) at least one service area first");
+	}
+
+	@Test
+	void typesAreAlwaysOnAndRoundTripsHaveNoGlobalSwitchOrDiscount() throws Exception {
+		// Owner, 2026-12-31: the 4 types always on, round trips always allowed, no global discount; old keys are
+		// accepted and ignored, and the public shape stays the same.
+		user("owner@example.com", Role.OWNER);
+		Client owner = loggedIn("owner@example.com");
+		String old = settings(true, prices(), false, 30, extras())
+			.replace("\"roundTrip\":true", "\"roundTrip\":false").replace("\"airport\":true", "\"airport\":false");
+		JsonNode saved = ok(owner.put("/api/config/transfer-settings", old));
+		assertThat(saved.get("general").get("types").toString())
+			.isEqualTo("{\"airport\":true,\"cityToCity\":true,\"inCity\":true,\"golf\":true}");
+		assertThat(saved.get("general").get("roundTrip").asBoolean()).isTrue();
+		assertThat(saved.get("general").get("roundTripDiscountPercent").asInt()).isZero();
+		// Without the old keys: fine too.
+		JsonNode body = JSON.readTree(settings(true, prices(), false, 0, extras()));
+		tools.jackson.databind.node.ObjectNode general = (tools.jackson.databind.node.ObjectNode) body.get("general");
+		general.remove("types");
+		general.remove("roundTrip");
+		general.remove("roundTripDiscountPercent");
+		assertThat(owner.put("/api/config/transfer-settings", JSON.writeValueAsString(body)).statusCode()).isEqualTo(200);
+		// Something old stored (a type off, a discount): read as on / 0.
+		this.jdbc.update("""
+				UPDATE transfer_settings SET settings = jsonb_set(jsonb_set(settings, '{general,types,golf}', 'false'),
+				  '{general,roundTripDiscountPercent}', '25') WHERE id = 1""");
+		JsonNode pub = ok(client().get("/api/public/transfer/settings?brand=" + BRAND));
+		assertThat(pub.get("types").toString()).isEqualTo("[\"airport\",\"cityToCity\",\"inCity\",\"golf\"]");
+		assertThat(pub.get("roundTrip").asBoolean()).isTrue();
+		assertThat(pub.get("roundTripDiscountPercent").asInt()).isZero();
+		// A golf quote works, and a round trip has no discount.
+		JsonNode round = ok(client().post(quote(), trip("roundTrip", 2, 2, "10:00", "18:00", "")));
+		assertThat(round.get("vehicles").get(0).get("price").get("discount").decimalValue()).isEqualByComparingTo("0");
+		// The product editor's defaults say the same.
+		JsonNode defaults = ok(owner.get("/api/transfer-products/options")).get("defaults");
+		assertThat(defaults.get("roundTrip").asBoolean()).isTrue();
+		assertThat(defaults.get("roundTripDiscountPercent").asInt()).isZero();
 	}
 
 	@Test
@@ -386,8 +426,8 @@ class TransferFormIntegrationTests extends IntegrationTestBase {
 		assertThat(booking.get("startTime").asString()).isEqualTo("10:00");
 		assertThat(booking.get("flight").asString()).isEqualTo("AT 805");
 		assertThat(booking.get("vehicleClass").get("id").asString()).isEqualTo(this.sedan);
-		// Outbound: the leg (27) + the extras (10) = 37; return: 27.
-		assertThat(booking.get("total").decimalValue()).isEqualByComparingTo("37");
+		// Outbound: the leg (30) + the extras (10) = 40; return: 30.
+		assertThat(booking.get("total").decimalValue()).isEqualByComparingTo("40");
 		assertThat(booking.get("transfer").get("leg").asString()).isEqualTo("outbound");
 		assertThat(booking.get("transfer").get("linkedReference").asString()).isEqualTo(back);
 		assertThat(booking.get("transfer").get("from").get("code").asString()).isEqualTo("TST");
@@ -412,7 +452,7 @@ class TransferFormIntegrationTests extends IntegrationTestBase {
 		String returnId = this.jdbc.queryForObject("SELECT id::text FROM bookings WHERE reference = ?", String.class,
 				back);
 		JsonNode returnLeg = ok(owner.get("/api/bookings/" + returnId));
-		assertThat(returnLeg.get("total").decimalValue()).isEqualByComparingTo("27");
+		assertThat(returnLeg.get("total").decimalValue()).isEqualByComparingTo("30");
 		assertThat(returnLeg.get("startTime").asString()).isEqualTo("18:00");
 		assertThat(returnLeg.get("pickupAddress").asString()).startsWith("Riad Yasmine");
 
@@ -450,12 +490,12 @@ class TransferFormIntegrationTests extends IntegrationTestBase {
 				this.sedan, "\"flight\":\"AT 805\",\"promoCode\":\"TOURS10\","));
 		assertThat(notHere.statusCode()).isEqualTo(409);
 		assertThat(notHere.body()).contains("promo_invalid", "not_for_this_trip");
-		// The round trip (27 + 27 = 54): 10 % = 5.40, split 2.70 per leg; one use.
+		// The round trip (30 + 30 = 60): 10 % = 6, split 3 per leg; one use.
 		created(client().post(requests(), request(trip("roundTrip", 2, 2, "10:00", "18:00", ""), this.sedan,
 				"\"flight\":\"AT 805\",\"promoCode\":\"airport10\",")));
 		assertThat(this.jdbc.queryForList("SELECT total || ' ' || (promo->>'discount') || ' ' || (promo_code_id IS NOT NULL) "
 				+ "FROM bookings ORDER BY trip_date, start_time", String.class))
-			.containsExactly("24.30 2.70 true", "24.30 2.70 false");
+			.containsExactly("27.00 3.00 true", "27.00 3.00 false");
 		assertThat(this.jdbc.queryForObject("""
 				SELECT count(*) FROM bookings b JOIN promo_codes p ON p.id = b.promo_code_id WHERE p.code = 'AIRPORT10'""",
 				Integer.class)).isEqualTo(1);
@@ -481,37 +521,37 @@ class TransferFormIntegrationTests extends IntegrationTestBase {
 			assertThat(publicSettings.get("payment").get("available").asBoolean()).isTrue();
 			assertThat(publicSettings.get("payment").get("depositType").asString()).isEqualTo("percent");
 			JsonNode quote = ok(client().post(quote(), trip("roundTrip", 2, 2, "10:00", "18:00", "")));
-			assertThat(sedanOf(quote).get("price").get("payNow").get("deposit").decimalValue()).isEqualByComparingTo("27");
-			assertThat(sedanOf(quote).get("price").get("payNow").get("full").decimalValue()).isEqualByComparingTo("54");
+			assertThat(sedanOf(quote).get("price").get("payNow").get("deposit").decimalValue()).isEqualByComparingTo("30");
+			assertThat(sedanOf(quote).get("price").get("payNow").get("full").decimalValue()).isEqualByComparingTo("60");
 
 			JsonNode sent = created(client().post(requests(), request(trip("roundTrip", 2, 2, "10:00", "18:00", ""),
 					this.sedan, "\"flight\":\"AT 805\",\"payment\":\"full\",")));
-			assertThat(sent.get("payment").get("amount").decimalValue()).isEqualByComparingTo("54");
+			assertThat(sent.get("payment").get("amount").decimalValue()).isEqualByComparingTo("60");
 			assertThat(this.paymentGateway.created).hasSize(1);
 			assertThat(this.paymentGateway.created.get(0).successUrl())
 				.isEqualTo("https://transfer.atlaswings.ma?paid=" + sent.get("reference").asString());
 			assertThat(this.jdbc.queryForObject("SELECT count(*) FROM bookings WHERE status = 'AWAITING_PAYMENT'",
 					Integer.class)).isEqualTo(2);
-			// Each leg keeps the resolved rule and its part of the deposit (27 of 54 = 13.50 each).
+			// Each leg keeps the resolved rule and its part of the deposit (30 of 60 = 15 each).
 			assertThat(this.jdbc.queryForList("SELECT payment_rule->>'depositType' || ' ' || total || ' ' || deposit_due "
 					+ "FROM bookings ORDER BY trip_date, start_time", String.class))
-				.containsExactly("percent 27.00 13.50", "percent 27.00 13.50");
+				.containsExactly("percent 30.00 15.00", "percent 30.00 15.00");
 
-			// Stripe says paid: both legs confirmed and fully paid (27 each).
-			assertThat(paidWebhook("evt_trf_1", this.paymentGateway.created.get(0).sessionId(), 5400)).isEqualTo(200);
+			// Stripe says paid: both legs confirmed and fully paid (30 each).
+			assertThat(paidWebhook("evt_trf_1", this.paymentGateway.created.get(0).sessionId(), 6000)).isEqualTo(200);
 			assertThat(this.jdbc.queryForList("SELECT status || ' ' || payment_status || ' ' || amount_paid FROM bookings "
 					+ "ORDER BY trip_date, start_time", String.class))
-				.containsExactly("CONFIRMED FULLY_PAID 27.00", "CONFIRMED FULLY_PAID 27.00");
+				.containsExactly("CONFIRMED FULLY_PAID 30.00", "CONFIRMED FULLY_PAID 30.00");
 
-			// A deposit on a new round trip: each leg gets its own deposit (13.50), not 27 + 0.
+			// A deposit on a new round trip: each leg gets its own deposit (15), not 30 + 0.
 			JsonNode deposit = created(client().post(requests(), request(trip("roundTrip", 2, 2, "10:00", "18:00", ""),
 					this.sedan, "\"flight\":\"AT 805\",\"payment\":\"deposit\",")));
-			assertThat(deposit.get("payment").get("amount").decimalValue()).isEqualByComparingTo("27");
-			assertThat(paidWebhook("evt_trf_2", this.paymentGateway.created.get(1).sessionId(), 2700)).isEqualTo(200);
+			assertThat(deposit.get("payment").get("amount").decimalValue()).isEqualByComparingTo("30");
+			assertThat(paidWebhook("evt_trf_2", this.paymentGateway.created.get(1).sessionId(), 3000)).isEqualTo(200);
 			assertThat(this.jdbc.queryForList("SELECT status || ' ' || payment_status || ' ' || amount_paid FROM bookings "
 					+ "WHERE reference = ? OR transfer->>'linkedBookingId' = (SELECT id::text FROM bookings WHERE reference = ?)",
 					String.class, deposit.get("reference").asString(), deposit.get("reference").asString()))
-				.containsExactly("CONFIRMED DEPOSIT_PAID 13.50", "CONFIRMED DEPOSIT_PAID 13.50");
+				.containsExactly("CONFIRMED DEPOSIT_PAID 15.00", "CONFIRMED DEPOSIT_PAID 15.00");
 
 			// The transfer's own rule wins over the default: fixed 5 EUR on a one-way trip.
 			ok(owner.put("/api/config/transfer-settings", settings(true, prices(), false, 10, extras())

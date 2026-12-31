@@ -232,8 +232,8 @@ class TransferProductQuoteIntegrationTests extends IntegrationTestBase {
 		JsonNode sedan = airport.get("cars").get(0);
 		assertThat(sedan.get("vehicleClassId").asString()).isEqualTo(this.sedan);
 		assertThat(sedan.get("oneWay").decimalValue()).isEqualByComparingTo("30");
-		// One way x 2 minus 10 % on each leg.
-		assertThat(sedan.get("roundTrip").decimalValue()).isEqualByComparingTo("54");
+		// No round trip price set: one way x 2 (owner, 2026-12-31: no global discount any more).
+		assertThat(sedan.get("roundTrip").decimalValue()).isEqualByComparingTo("60");
 		assertThat(airport.get("cars").get(1).get("roundTrip").decimalValue()).isEqualByComparingTo("90");
 
 		// Published only.
@@ -285,14 +285,14 @@ class TransferProductQuoteIntegrationTests extends IntegrationTestBase {
 		assertThat(sedan.get("total").decimalValue()).isEqualByComparingTo("35");
 		assertThat(car(one, this.van).get("price").get("total").decimalValue()).isEqualByComparingTo("55");
 
-		// Round trip at night (the product has no night extra): the sedan gets 10 % off each leg, the van its own
-		// round-trip price split in two; the zone is added on each leg.
+		// Round trip at night (the product has no night extra): the sedan one way x 2 (no global discount since
+		// 2026-12-31), the van its own round-trip price split in two; the zone is added on each leg.
 		JsonNode round = ok(visitor.post(quote(), trip("airport", "roundTrip", airport(), address(31.70, -8.0),
 				"23:00", "rak-airport")));
 		JsonNode s = car(round, this.sedan).get("price");
-		assertThat(s.get("discount").decimalValue()).isEqualByComparingTo("6");
+		assertThat(s.get("discount").decimalValue()).isEqualByComparingTo("0");
 		assertThat(s.get("return").get("night").decimalValue()).isEqualByComparingTo("0");
-		assertThat(s.get("total").decimalValue()).isEqualByComparingTo("64");
+		assertThat(s.get("total").decimalValue()).isEqualByComparingTo("70");
 		JsonNode v = car(round, this.van).get("price");
 		assertThat(v.get("outbound").get("base").decimalValue()).isEqualByComparingTo("45");
 		assertThat(v.get("total").decimalValue()).isEqualByComparingTo("100");

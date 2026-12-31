@@ -25,11 +25,28 @@ public record TransferSettings(int version, General general, Window window, Plac
 	}
 
 	/** @param types airport, cityToCity, inCity, golf on/off */
+	/**
+	 * Owner, 2026-12-31: the 4 transfer types are always on, round trips always allowed and there is no global round
+	 * trip discount any more (each transfer product has its own round trip switch and price). Whatever is stored or
+	 * sent, {@code types} = all four, {@code roundTrip} = true, {@code roundTripDiscountPercent} = 0 (kept in the shape
+	 * for the old forms and hub tabs; old bookings keep their amounts).
+	 */
 	public record General(boolean active, String offMessage, Types types, boolean roundTrip,
 			int roundTripDiscountPercent, BigDecimal roundingStep) {
+
+		public General {
+			types = Types.ALL;
+			roundTrip = true;
+			roundTripDiscountPercent = 0;
+		}
+
 	}
 
 	public record Types(boolean airport, boolean cityToCity, boolean inCity, boolean golf) {
+
+		/** All four (owner, 2026-12-31: a type can no longer be turned off). */
+		public static final Types ALL = new Types(true, true, true, true);
+
 	}
 
 	public record Window(int minNoticeHours, int maxMonthsAhead, Hours serviceHours) {
