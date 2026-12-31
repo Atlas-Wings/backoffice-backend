@@ -225,8 +225,9 @@ public class TransferProductService {
 	public record Airport(UUID id, String code, String name, BigDecimal fee) {
 	}
 
+	/** @param minCapacity owner, 2026-12-31: min passengers, null = no rule (information in the editor) */
 	public record VehicleClass(UUID id, String name, boolean active, Integer maxPeople, Integer maxBags,
-			String imageUrl) {
+			String imageUrl, Integer minCapacity) {
 	}
 
 	public record Defaults(Hours serviceHours, int minNoticeHours, Integer freeCancellationHours,
@@ -258,7 +259,7 @@ public class TransferProductService {
 
 	private List<VehicleClass> vehicleClasses() {
 		return this.jdbc.query("""
-				SELECT c.id, c.name, c.active, c.capacity, c.max_bags,
+				SELECT c.id, c.name, c.active, c.capacity, c.max_bags, c.min_passengers,
 				       (SELECT i.id FROM vehicle_class_images i WHERE i.vehicle_class_id = c.id
 				        ORDER BY i.position LIMIT 1) AS image_id
 				FROM vehicle_classes c ORDER BY c.display_order, lower(c.name)""", (rs, n) -> {
@@ -266,7 +267,8 @@ public class TransferProductService {
 			UUID image = rs.getObject("image_id", UUID.class);
 			return new VehicleClass(id, rs.getString("name"), rs.getBoolean("active"),
 					rs.getObject("capacity", Integer.class), rs.getObject("max_bags", Integer.class),
-					(image != null) ? "/api/config/vehicle-classes/" + id + "/images/" + image : null);
+					(image != null) ? "/api/config/vehicle-classes/" + id + "/images/" + image : null,
+					rs.getObject("min_passengers", Integer.class));
 		});
 	}
 

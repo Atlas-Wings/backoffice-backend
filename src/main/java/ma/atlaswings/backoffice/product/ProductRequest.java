@@ -508,12 +508,26 @@ public record ProductRequest(String name, UUID categoryId, String overview, Stri
 	 * @param priceRanges batch 18: people from..to → one price for the WHOLE vehicle; 1 to 60 ranges, no gaps or
 	 * overlaps between the first and the last, the last within maxPeople; a group size without a range = the
 	 * vehicle is not offered for it
+	 * @param minCapacity owner, 2026-12-31: the class's min passengers, read live (read-only, never saved; left out
+	 * when the class has none): under it the vehicle is not offered
 	 */
 	public record VehicleRow(UUID vehicleClassId, Integer maxPeople, BigDecimal price,
 			@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
 			List<SeatRange> seatRanges,
 			@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
-			List<SeatRange> priceRanges) {
+			List<SeatRange> priceRanges,
+			@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+			Integer minCapacity) {
+
+		public VehicleRow(UUID vehicleClassId, Integer maxPeople, BigDecimal price, List<SeatRange> seatRanges,
+				List<SeatRange> priceRanges) {
+			this(vehicleClassId, maxPeople, price, seatRanges, priceRanges, null);
+		}
+
+		/** Owner, 2026-12-31: fewer people than the class's min passengers (no minimum = never). */
+		public boolean underMinimum(int people) {
+			return this.minCapacity != null && people < this.minCapacity;
+		}
 
 		public VehicleRow(UUID vehicleClassId, Integer maxPeople, BigDecimal price) {
 			this(vehicleClassId, maxPeople, price, null, null);

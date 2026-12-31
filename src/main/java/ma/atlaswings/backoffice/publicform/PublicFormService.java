@@ -1253,8 +1253,11 @@ public class PublicFormService {
 					.filter((row) -> row.priceFor(total) != null)
 					.sorted(java.util.Comparator.comparing((ProductRequest.VehicleRow row) -> row.priceFor(total)))
 					.toList();
+		// Owner, 2026-12-31: a vehicle under its min passengers is not offered ("too_few_people", never trust the form).
+		List<ProductRequest.VehicleRow> roomy = fits;
+		fits = fits.stream().filter((row) -> !row.underMinimum(total)).toList();
 		if (fits.isEmpty()) {
-			reasons.put("tickets", "no_vehicle_fits");
+			reasons.put("tickets", roomy.isEmpty() ? "no_vehicle_fits" : "too_few_people");
 			return null;
 		}
 		if (blank(given)) {
@@ -1273,7 +1276,8 @@ public class PublicFormService {
 			return null;
 		}
 		if (fits.stream().noneMatch((row) -> id.equals(row.vehicleClassId()))) {
-			reasons.put("vehicle", "too_small");
+			reasons.put("vehicle", roomy.stream().anyMatch((row) -> id.equals(row.vehicleClassId())) ? "too_few_people"
+					: "too_small");
 			return null;
 		}
 		return id;
@@ -1646,7 +1650,8 @@ public class PublicFormService {
 						java.util.Comparator.nullsLast(java.util.Comparator.naturalOrder())))
 				.forEach((row) -> vehicles.add(new PublicFormResponse.Vehicle(row.vehicleClassId(),
 						vehicleNames.get(row.vehicleClassId()), row.maxPeople(), row.price(),
-						bySeat ? row.seatRanges() : null, row.priceRanges(), vehicleImages.get(row.vehicleClassId()))));
+						bySeat ? row.seatRanges() : null, row.priceRanges(), vehicleImages.get(row.vehicleClassId()),
+						row.minCapacity())));
 		}
 		return new PublicFormResponse.OptionPeople(people.mode(), types, vehicles, people.seatRule(),
 				people.priceRanges());

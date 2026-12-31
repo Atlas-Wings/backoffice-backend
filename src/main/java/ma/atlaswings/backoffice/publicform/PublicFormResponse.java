@@ -288,7 +288,15 @@ public final class PublicFormResponse {
 			@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
 			List<ma.atlaswings.backoffice.product.ProductRequest.SeatRange> seatRanges,
 			@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
-			List<ma.atlaswings.backoffice.product.ProductRequest.SeatRange> priceRanges, String imageUrl) {
+			List<ma.atlaswings.backoffice.product.ProductRequest.SeatRange> priceRanges, String imageUrl,
+			Integer minCapacity) {
+
+		/** Without the min passengers (none). */
+		public Vehicle(UUID vehicleClassId, String name, Integer maxPeople, java.math.BigDecimal price,
+				List<ma.atlaswings.backoffice.product.ProductRequest.SeatRange> seatRanges,
+				List<ma.atlaswings.backoffice.product.ProductRequest.SeatRange> priceRanges, String imageUrl) {
+			this(vehicleClassId, name, maxPeople, price, seatRanges, priceRanges, imageUrl, null);
+		}
 
 		public Vehicle(UUID vehicleClassId, String name, Integer maxPeople, java.math.BigDecimal price,
 				List<ma.atlaswings.backoffice.product.ProductRequest.SeatRange> seatRanges,

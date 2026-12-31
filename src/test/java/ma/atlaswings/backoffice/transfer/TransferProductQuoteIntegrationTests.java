@@ -248,6 +248,84 @@ class TransferProductQuoteIntegrationTests extends IntegrationTestBase {
 	}
 
 	@Test
+	void aCarUnderItsMinPassengersIsLeftOut() throws Exception {
+		// Owner, 2026-12-31: a minibus for 8 to 14, next to the sedan (no minimum, 3 seats).
+		String minibus = UUID.randomUUID().toString();
+		this.jdbc.update("""
+				INSERT INTO vehicle_classes (id, name, display_order, active, capacity, max_bags, min_passengers,
+				                             created_at, updated_at)
+				VALUES (?::uuid, 'Test Q minibus', 52, true, 14, 14, 8, now(), now())""", minibus);
+		String zones = """
+				"zones":{"mode":"drawn","polygons":[{"id":"%s","name":"Medina","price":0,"points":[
+				  {"lat":31.68,"lng":-8.02},{"lat":31.72,"lng":-8.02},{"lat":31.72,"lng":-7.98},{"lat":31.68,"lng":-7.98}]}]}"""
+			.formatted(UUID.randomUUID());
+		product("group-airport", true, """
+				{"kind":"AIRPORT","shortDescription":null,"route":{"airportId":"%s","direction":"BOTH","areaIds":["%s"]},
+				 "prices":[{"vehicleClassId":"%s","active":true,"oneWay":30,"roundTrip":null},
+				           {"vehicleClassId":"%s","active":true,"oneWay":120,"roundTrip":null}],
+				 "roundTripOn":true,"nightExtraOn":false,"rules":null,%s,"fixedPrice":null}"""
+			.formatted(AIRPORT, AREA, this.sedan, minibus, zones));
+		product("minibus-only", true, """
+				{"kind":"AIRPORT","shortDescription":null,"route":{"airportId":"%s","direction":"BOTH","areaIds":["%s"]},
+				 "prices":[{"vehicleClassId":"%s","active":true,"oneWay":120,"roundTrip":null}],
+				 "roundTripOn":true,"nightExtraOn":false,"rules":null,%s,"fixedPrice":null}"""
+			.formatted(AIRPORT, AREA, minibus, zones.replace("Medina", "Medina 2")));
+		Client visitor = client();
+		JsonNode cars = ok(visitor.get("/api/public/transfer/products/group-airport")).get("cars");
+		assertThat(cars.get(0).get("minCapacity").isNull()).isTrue();
+		assertThat(cars.get(1).get("minCapacity").asInt()).isEqualTo(8);
+
+		// 2: the sedan only, the minibus left out; nothing to ask (a car fits).
+		JsonNode two = groupQuote(visitor, 2);
+		assertThat(two.get("vehicles").size()).isEqualTo(1);
+		assertThat(two.get("vehicles").get(0).get("vehicleClassId").asString()).isEqualTo(this.sedan);
+		assertThat(two.get("minPeopleNeeded").isNull()).isTrue();
+		// 7: the sedan is too small, the minibus left out: "This trip is for 8 people or more".
+		JsonNode seven = groupQuote(visitor, 7);
+		assertThat(seven.get("vehicles").size()).isEqualTo(1);
+		assertThat(seven.get("vehicles").get(0).get("fits").asBoolean()).isFalse();
+		assertThat(seven.get("minPeopleNeeded").asInt()).isEqualTo(8);
+		// 8 and 14: the minibus fits (exactly the minimum, exactly the max).
+		for (int people : new int[] { 8, 14 }) {
+			JsonNode q = groupQuote(visitor, people);
+			assertThat(car(q, minibus).get("fits").asBoolean()).isTrue();
+			assertThat(car(q, minibus).get("minCapacity").asInt()).isEqualTo(8);
+			assertThat(q.get("minPeopleNeeded").isNull()).isTrue();
+		}
+		// 15: too many for the minibus too (listed, too small); not a minimum problem.
+		JsonNode fifteen = groupQuote(visitor, 15);
+		assertThat(car(fifteen, minibus).get("tooSmall").asString()).isEqualTo("people");
+		assertThat(fifteen.get("minPeopleNeeded").isNull()).isTrue();
+		// A round trip follows the same rule.
+		JsonNode round = ok(visitor.post(quote(), trip("airport", "roundTrip", airport(), address(31.70, -8.0),
+				"18:00", "group-airport").replace("\"adults\":2", "\"adults\":9")));
+		assertThat(car(round, minibus).get("fits").asBoolean()).isTrue();
+		// The product with ONLY the minibus: no car at all for 3.
+		JsonNode alone = ok(visitor.post(quote(), trip("airport", "oneWay", airport(), address(31.70, -8.0), null,
+				"minibus-only").replace("\"adults\":2", "\"adults\":3")));
+		assertThat(alone.get("vehicles").size()).isZero();
+		assertThat(alone.get("minPeopleNeeded").asInt()).isEqualTo(8);
+
+		// Never trust the form: the request with the minibus for 4 is refused, for 8 it is booked.
+		String body = trip("airport", "oneWay", airport(), address(31.70, -8.0), null, "group-airport");
+		body = body.substring(0, body.lastIndexOf('}')) + """
+				,"vehicleClassId":"%s","flight":"AT 800",
+				 "fullName":"Emma Laurent","phone":{"country":"FR","e164":"+33612345678"},"email":"emma@example.com",
+				 "language":"en","note":null,"website":"","startedAt":"%s"}"""
+			.formatted(minibus, Instant.now().minusSeconds(60));
+		assertReason(visitor.post("/api/public/transfer/requests?brand=" + BRAND,
+				body.replace("\"adults\":2", "\"adults\":4")), "vehicle", "too_few_people");
+		HttpResponse<String> sent = visitor.post("/api/public/transfer/requests?brand=" + BRAND,
+				body.replace("\"adults\":2", "\"adults\":8"));
+		assertThat(sent.statusCode()).as(sent.body()).isEqualTo(201);
+	}
+
+	private JsonNode groupQuote(Client visitor, int people) throws Exception {
+		return ok(visitor.post(quote(), trip("airport", "oneWay", airport(), address(31.70, -8.0), null, "group-airport")
+			.replace("\"adults\":2", "\"adults\":" + people)));
+	}
+
+	@Test
 	void golfHasOneFixedPriceForTheWholeTrip() throws Exception {
 		Client visitor = client();
 		JsonNode q = ok(visitor.post(quote(), trip("golf", "roundTrip", address(31.66, -8.0), golf(), "18:00",

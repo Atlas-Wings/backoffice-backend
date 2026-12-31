@@ -789,8 +789,10 @@ public class ProductService {
 			return product;
 		}
 		Map<UUID, Integer> capacities = new HashMap<>();
-		this.jdbc.query("SELECT id, capacity FROM vehicle_classes", (rs) -> {
+		Map<UUID, Integer> minimums = new HashMap<>();
+		this.jdbc.query("SELECT id, capacity, min_passengers FROM vehicle_classes", (rs) -> {
 			capacities.put(rs.getObject("id", UUID.class), rs.getObject("capacity", Integer.class));
+			minimums.put(rs.getObject("id", UUID.class), rs.getObject("min_passengers", Integer.class));
 		});
 		return product.withOptions(product.options().stream().map((option) -> {
 			if (option.people() == null || !option.people().withVehicles()) {
@@ -798,7 +800,7 @@ public class ProductService {
 			}
 			List<ProductRequest.VehicleRow> rows = option.people().vehicles().stream()
 				.map((row) -> new ProductRequest.VehicleRow(row.vehicleClassId(), capacities.get(row.vehicleClassId()),
-						row.price(), row.seatRanges(), row.priceRanges()))
+						row.price(), row.seatRanges(), row.priceRanges(), minimums.get(row.vehicleClassId())))
 				.toList();
 			return option.withPeople(new ProductRequest.OptionPeople(option.people().mode(), List.of(), rows, null,
 					option.people().seatRule()), option.prices());

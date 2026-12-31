@@ -210,12 +210,23 @@ public class TransferService {
 			throw invalid(reasons);
 		}
 		List<TransferResponse.VehicleQuote> vehicles = new ArrayList<>();
+		// Owner, 2026-12-31: a car under its min passengers is LEFT OUT (an old form never shows it).
+		Integer minPeopleNeeded = null;
 		for (Car car : offered(s, trip.product())) {
+			if (car.underMinimum(trip)) {
+				if (car.tooSmall(trip) == null && (minPeopleNeeded == null || car.minCapacity() < minPeopleNeeded)) {
+					minPeopleNeeded = car.minCapacity();
+				}
+				continue;
+			}
 			vehicles.add(car.quote(trip, price(s, trip, car), rule(s)));
 		}
 		vehicles.sort(Comparator.comparing((TransferResponse.VehicleQuote v) -> v.price().total())
 			.thenComparing(TransferResponse.VehicleQuote::capacity));
-		return new TransferResponse.Quote(CURRENCY, trip.routes(), vehicles, freeCancellation(s, trip));
+		// Only when no car is left that fits: the smallest minimum of the cars the minimum alone left out.
+		boolean anyFits = vehicles.stream().anyMatch(TransferResponse.VehicleQuote::fits);
+		return new TransferResponse.Quote(CURRENCY, trip.routes(), vehicles, freeCancellation(s, trip),
+				anyFits ? null : minPeopleNeeded);
 	}
 
 	// ---------------------------------------------------------------- transfer products (zones-contract.md 5, 6)
@@ -274,7 +285,7 @@ public class TransferService {
 				BigDecimal roundTrip = (price.roundTrip() != null) ? price.roundTrip().setScale(2)
 						: roundTripOf(s, price.oneWay());
 				cars.add(new TransferResponse.ProductCar(car.id(), car.name(), car.imageUrl(), car.capacity(),
-						car.maxBags(), price.oneWay().setScale(2), roundTrip));
+						car.maxBags(), price.oneWay().setScale(2), roundTrip, car.minCapacity()));
 			}
 		}
 		TransferProductService.Rules r = d.rules();
@@ -450,6 +461,10 @@ public class TransferService {
 		}
 		else if (trip != null && car.tooSmall(trip) != null) {
 			reasons.put("vehicle", "too_small");
+		}
+		else if (trip != null && car.underMinimum(trip)) {
+			// Owner, 2026-12-31: under the car's min passengers (never trust the form).
+			reasons.put("vehicle", "too_few_people");
 		}
 		return car;
 	}
@@ -1300,7 +1315,7 @@ public class TransferService {
 		}
 		List<Car> cars = new ArrayList<>();
 		this.jdbc.query("""
-				SELECT v.id, v.name, v.description, v.capacity, v.max_bags,
+				SELECT v.id, v.name, v.description, v.capacity, v.max_bags, v.min_passengers,
 				       (SELECT i.id FROM vehicle_class_images i WHERE i.vehicle_class_id = v.id ORDER BY i.position
 				        LIMIT 1) AS cover
 				FROM vehicle_classes v WHERE v.active AND v.capacity IS NOT NULL ORDER BY v.display_order""", (rs) -> {
@@ -1310,7 +1325,8 @@ public class TransferService {
 				UUID cover = rs.getObject("cover", UUID.class);
 				cars.add(new Car(id, rs.getString("name"), rs.getString("description"), rs.getInt("capacity"),
 						rs.getObject("max_bags", Integer.class),
-						(cover != null) ? "/api/public/vehicle-classes/" + id + "/images/" + cover : null, price, null));
+						(cover != null) ? "/api/public/vehicle-classes/" + id + "/images/" + cover : null, price, null,
+						rs.getObject("min_passengers", Integer.class)));
 			}
 		});
 		cars.sort(Comparator.comparingInt(Car::capacity));
@@ -1327,7 +1343,7 @@ public class TransferService {
 		}
 		List<Car> cars = new ArrayList<>();
 		this.jdbc.query("""
-				SELECT v.id, v.name, v.description, v.capacity, v.max_bags,
+				SELECT v.id, v.name, v.description, v.capacity, v.max_bags, v.min_passengers,
 				       (SELECT i.id FROM vehicle_class_images i WHERE i.vehicle_class_id = v.id ORDER BY i.position
 				        LIMIT 1) AS cover
 				FROM vehicle_classes v WHERE v.active AND v.capacity IS NOT NULL ORDER BY v.display_order""", (rs) -> {
@@ -1337,7 +1353,8 @@ public class TransferService {
 				UUID cover = rs.getObject("cover", UUID.class);
 				cars.add(new Car(id, rs.getString("name"), rs.getString("description"), rs.getInt("capacity"),
 						rs.getObject("max_bags", Integer.class),
-						(cover != null) ? "/api/public/vehicle-classes/" + id + "/images/" + cover : null, null, price));
+						(cover != null) ? "/api/public/vehicle-classes/" + id + "/images/" + cover : null, null, price,
+						rs.getObject("min_passengers", Integer.class)));
 			}
 		});
 		cars.sort(Comparator.comparingInt(Car::capacity));
@@ -1555,9 +1572,17 @@ public class TransferService {
 
 	}
 
-	/** @param productPrice the transfer product's price row (with a product, not golf), else null */
+	/**
+	 * @param productPrice the transfer product's price row (with a product, not golf), else null
+	 * @param minCapacity owner, 2026-12-31: the class's min passengers, null = no rule
+	 */
 	record Car(UUID id, String name, String description, int capacity, Integer maxBags, String imageUrl,
-			TransferSettings.ClassPrice price, TransferProductService.Price productPrice) {
+			TransferSettings.ClassPrice price, TransferProductService.Price productPrice, Integer minCapacity) {
+
+		/** Fewer passengers than the car's minimum (counted like the max). */
+		boolean underMinimum(Trip trip) {
+			return this.minCapacity != null && trip.adults() + trip.children() < this.minCapacity;
+		}
 
 		/** null, "people" or "bags". */
 		String tooSmall(Trip trip) {
@@ -1575,14 +1600,14 @@ public class TransferService {
 
 		TransferResponse.VehicleClass view() {
 			return new TransferResponse.VehicleClass(this.id, this.name, this.description, this.capacity, this.maxBags,
-					this.imageUrl);
+					this.imageUrl, this.minCapacity);
 		}
 
 		TransferResponse.VehicleQuote quote(Trip trip, Price price,
 				ma.atlaswings.backoffice.product.ProductRequest.Payment rule) {
 			String small = tooSmall(trip);
 			return new TransferResponse.VehicleQuote(this.id, this.name, this.capacity, this.maxBags, this.imageUrl,
-					small == null, small, price.view(rule));
+					small == null, small, price.view(rule), this.minCapacity);
 		}
 
 	}

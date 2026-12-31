@@ -65,9 +65,12 @@ public final class TransferResponse {
 	public record Area(String name, double lat, double lng, int radiusKm) {
 	}
 
-	/** @param maxBags null = no bag limit; @param imageUrl the class cover image, or null */
+	/**
+	 * @param maxBags null = no bag limit; @param imageUrl the class cover image, or null
+	 * @param minCapacity owner, 2026-12-31: min passengers, null = no rule
+	 */
 	public record VehicleClass(UUID id, String name, String description, int capacity, Integer maxBags,
-			String imageUrl) {
+			String imageUrl, Integer minCapacity) {
 	}
 
 	public record Extra(UUID id, String name, BigDecimal price, int maxQuantity) {
@@ -79,8 +82,13 @@ public final class TransferResponse {
 	public record Texts(String trustLine, String intro, String infoBox, String thankYou, String termsUrl) {
 	}
 
+	/**
+	 * @param vehicles the cars under their min passengers are left out (owner, 2026-12-31)
+	 * @param minPeopleNeeded no car left that fits, and the minimum alone left some out: the smallest of those
+	 * minimums ("This trip is for 8 people or more"); null otherwise
+	 */
 	public record Quote(String currency, Routes route, List<VehicleQuote> vehicles,
-			OffsetDateTime freeCancellationUntil) {
+			OffsetDateTime freeCancellationUntil, Integer minPeopleNeeded) {
 	}
 
 	/** @param returnLeg roundTrip only (null otherwise) */
@@ -102,7 +110,7 @@ public final class TransferResponse {
 
 	/** @param tooSmall null, "people" or "bags" */
 	public record VehicleQuote(UUID vehicleClassId, String name, int capacity, Integer maxBags, String imageUrl,
-			boolean fits, String tooSmall, Price price) {
+			boolean fits, String tooSmall, Price price, Integer minCapacity) {
 	}
 
 	public record Price(LegPrice outbound, @com.fasterxml.jackson.annotation.JsonProperty("return") LegPrice returnLeg,
@@ -132,7 +140,7 @@ public final class TransferResponse {
 	}
 
 	public record ProductCar(UUID vehicleClassId, String name, String imageUrl, int capacity, Integer maxBags,
-			BigDecimal oneWay, BigDecimal roundTrip) {
+			BigDecimal oneWay, BigDecimal roundTrip, Integer minCapacity) {
 	}
 
 	public record ProductRules(TransferSettings.Hours serviceHours, int minNoticeHours, Integer freeCancellationHours,

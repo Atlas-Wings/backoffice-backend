@@ -566,6 +566,86 @@ class PerksVehiclesOpenHoursIntegrationTests extends IntegrationTestBase {
 		return String.join(" ", parts);
 	}
 
+	@Test
+	void aVehicleUnderItsMinPassengersIsNotOffered() throws Exception {
+		// Owner, 2026-12-31: the minibus holds 14 and needs 8 at least; the van (no minimum) holds 8.
+		Client owner = loggedIn("owner@example.com");
+		HttpResponse<String> over = owner.put("/api/config/vehicle-classes/" + this.minibus,
+				"{\"name\":\"Test B6 minibus\",\"capacity\":14,\"minCapacity\":15}");
+		assertThat(over.statusCode()).isEqualTo(400);
+		assertThat(over.body()).contains("minCapacity: 1 to the max passengers (14)");
+		JsonNode set = ok(owner.put("/api/config/vehicle-classes/" + this.minibus,
+				"{\"name\":\"Test B6 minibus\",\"capacity\":14,\"minCapacity\":8}"));
+		assertThat(set.get("minCapacity").asInt()).isEqualTo(8);
+		// Left out = unchanged (an old hub tab); the max can't go under the minimum.
+		assertThat(ok(owner.put("/api/config/vehicle-classes/" + this.minibus,
+				"{\"name\":\"Test B6 minibus\",\"capacity\":14}")).get("minCapacity").asInt()).isEqualTo(8);
+		assertThat(owner.put("/api/config/vehicle-classes/" + this.minibus,
+				"{\"name\":\"Test B6 minibus\",\"capacity\":7}").body())
+			.contains("capacity: not under the min passengers (8)");
+		// Null clears it; min = max is fine.
+		assertThat(ok(owner.put("/api/config/vehicle-classes/" + this.minibus,
+				"{\"name\":\"Test B6 minibus\",\"minCapacity\":null}")).get("minCapacity").isNull()).isTrue();
+		assertThat(ok(owner.put("/api/config/vehicle-classes/" + this.minibus,
+				"{\"name\":\"Test B6 minibus\",\"minCapacity\":14}")).get("minCapacity").asInt()).isEqualTo(14);
+		ok(owner.put("/api/config/vehicle-classes/" + this.minibus,
+				"{\"name\":\"Test B6 minibus\",\"minCapacity\":8}"));
+		assertThat(this.jdbc.queryForObject(
+				"SELECT count(*) FROM audit_log WHERE target_id = ? AND new_value::text LIKE '%\"minCapacity\": 8%'",
+				Integer.class, this.minibus)).isPositive();
+
+		JsonNode product = created(owner.post("/api/products", product(vehicleOption("""
+				[{"vehicleClassId":"%s","price":150},{"vehicleClassId":"%s","price":100}]"""
+			.formatted(this.minibus, this.van)), "[]")));
+		String id = product.get("id").asString();
+		String optionId = product.get("options").get(0).get("id").asString();
+		// The hub's product and the form show the minimum (read live from the class); none = left out / null.
+		JsonNode rows = ok(owner.get("/api/products/" + id)).get("options").get(0).get("people").get("vehicles");
+		assertThat(rows.get(0).get("minCapacity").asInt()).isEqualTo(8);
+		assertThat(rows.get(1).has("minCapacity")).isFalse();
+		JsonNode vehicles = ok(client().get("/api/public/form?brand=" + BRAND + "&product=" + id)).get("product")
+			.get("options").get(0).get("people").get("vehicles");
+		assertThat(vehicles.get(0).get("name").asString()).isEqualTo("Test B6 van");
+		assertThat(vehicles.get(0).get("minCapacity").isNull()).isTrue();
+		assertThat(vehicles.get(1).get("minCapacity").asInt()).isEqualTo(8);
+
+		// The public form: 7 people can't take the minibus; 8 can; left out = the cheapest that fits (minimum included).
+		Client visitor = client();
+		assertThat(visitor.post("/api/public/requests", request(id, optionId, "09:00", 7, this.minibus)).body())
+			.contains("\"vehicle\":\"too_few_people\"");
+		HttpResponse<String> eight = visitor.post("/api/public/requests", request(id, optionId, "09:00", 8,
+				this.minibus));
+		assertThat(eight.statusCode()).as(eight.body()).isEqualTo(201);
+		// 9 people: the van is too small, the minibus fits; 15: none (too many: no_vehicle_fits).
+		assertThat(visitor.post("/api/public/requests", request(id, optionId, "09:00", 15, null)).body())
+			.contains("\"tickets\":\"no_vehicle_fits\"");
+		// A product with ONLY the minibus: 3 people = every vehicle under its minimum.
+		JsonNode only = created(owner.post("/api/products", product(vehicleOption("""
+				[{"vehicleClassId":"%s","price":150}]""".formatted(this.minibus)), "[]").replace("Agafay", "Group only")));
+		HttpResponse<String> few = client().post("/api/public/requests", request(only.get("id").asString(),
+				only.get("options").get(0).get("id").asString(), "09:00", 3, null));
+		assertThat(few.statusCode()).isEqualTo(400);
+		assertThat(few.body()).contains("\"tickets\":\"too_few_people\"");
+
+		// Staff: the cheapest that fits leaves the minibus out for 5; a NEW choice under the minimum is refused.
+		JsonNode five = ok(owner.post("/api/bookings/quote", manual(id, optionId, "09:00", 5, "")));
+		assertThat(five.get("price").get("total").decimalValue()).isEqualByComparingTo("100");
+		assertThat(owner.post("/api/bookings/quote", manual(id, optionId, "09:00", 5,
+				",\"vehicleClassId\":\"" + this.minibus + "\"")).body())
+			.contains("vehicleClassId: this vehicle needs at least 8 people");
+		// A booking that KEEPS its minibus while the people go under the minimum: allowed, with a warning.
+		JsonNode booked = created(owner.post("/api/bookings", manual(id, optionId, "09:00", 9, "")));
+		assertThat(booked.get("vehicleClass").get("id").asString()).isEqualTo(this.minibus);
+		String bookingId = booked.get("id").asString();
+		JsonNode lowered = ok(owner.post("/api/bookings/quote?bookingId=" + bookingId,
+				manual(id, optionId, "09:00", 5, "")));
+		assertThat(lowered.get("ok").asBoolean()).as(lowered.toString()).isTrue();
+		assertThat(lowered.get("warnings").toString()).contains("vehicle_under_minimum");
+		ok(owner.put("/api/bookings/" + bookingId, manual(id, optionId, "09:00", 5, "")));
+		assertThat(this.jdbc.queryForObject("SELECT vehicle_class_id::text FROM bookings WHERE id = ?::uuid",
+				String.class, bookingId)).isEqualTo(this.minibus);
+	}
+
 	private String vehicleOption(String rows) {
 		return """
 				[{"name":"Transfer","tier":"CLASSIC","privacy":"private","startTimes":["09:00"],

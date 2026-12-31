@@ -146,8 +146,9 @@ public class CatalogService {
 	public record Place(String code, String name) {
 	}
 
+	/** @param minCapacity owner, 2026-12-31: min passengers, null = no rule */
 	public record Car(UUID vehicleId, String name, Integer seats, Integer luggage, BigDecimal oneWay,
-			BigDecimal roundTrip) {
+			BigDecimal roundTrip, Integer minCapacity) {
 	}
 
 	/** A day-trip page. */
@@ -185,7 +186,8 @@ public class CatalogService {
 			List<Transfer> routes) {
 	}
 
-	public record Vehicle(UUID id, String name, Integer seats, Integer luggage, String imageUrl) {
+	/** @param minCapacity owner, 2026-12-31: min passengers, null = no rule */
+	public record Vehicle(UUID id, String name, Integer seats, Integer luggage, String imageUrl, Integer minCapacity) {
 	}
 
 	/** The stored photo. */
@@ -268,7 +270,7 @@ public class CatalogService {
 			}
 		}
 		List<Vehicle> vehicles = routes.isEmpty() ? List.of() : this.jdbc.query("""
-				SELECT c.id, c.name, c.capacity, c.max_bags,
+				SELECT c.id, c.name, c.capacity, c.max_bags, c.min_passengers,
 				       (SELECT i.id FROM vehicle_class_images i WHERE i.vehicle_class_id = c.id ORDER BY i.position LIMIT 1)
 				         AS image_id
 				FROM vehicle_classes c WHERE c.active AND c.capacity IS NOT NULL ORDER BY c.display_order, lower(c.name)""",
@@ -277,7 +279,8 @@ public class CatalogService {
 					UUID image = rs.getObject("image_id", UUID.class);
 					return new Vehicle(id, rs.getString("name"), rs.getObject("capacity", Integer.class),
 							rs.getObject("max_bags", Integer.class),
-							(image != null) ? this.apiUrl + "/api/public/vehicle-classes/" + id + "/images/" + image : null);
+							(image != null) ? this.apiUrl + "/api/public/vehicle-classes/" + id + "/images/" + image : null,
+							rs.getObject("min_passengers", Integer.class));
 				});
 		return new Transfers(airportList, List.copyOf(cities), List.copyOf(golf), vehicles, routes);
 	}
@@ -527,7 +530,8 @@ public class CatalogService {
 		String to = (r != null && r.toAreaId() != null) ? cities.get(r.toAreaId()) : null;
 		String course = (r != null && r.golfCourseId() != null) ? golf.get(r.golfCourseId()) : null;
 		List<Car> cars = p.cars().stream()
-			.map((c) -> new Car(c.vehicleClassId(), c.name(), c.capacity(), c.maxBags(), c.oneWay(), c.roundTrip()))
+			.map((c) -> new Car(c.vehicleClassId(), c.name(), c.capacity(), c.maxBags(), c.oneWay(), c.roundTrip(),
+					c.minCapacity()))
 			.toList();
 		BigDecimal from_ = (p.fixedPrice() != null) ? p.fixedPrice()
 				: cars.stream().map(Car::oneWay).filter(Objects::nonNull).min(BigDecimal::compareTo).orElse(null);

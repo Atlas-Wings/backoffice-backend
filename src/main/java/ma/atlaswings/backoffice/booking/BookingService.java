@@ -1453,6 +1453,16 @@ public class BookingService {
 				d.reasons.add("vehicleClassId: not a vehicle of this option");
 				return;
 			}
+			// Owner, 2026-12-31: under the min passengers, a NEW choice is refused; the booking's own car is kept
+			// (warning vehicle_under_minimum, staff lowered the people).
+			if (chosen.underMinimum(peopleCount)) {
+				boolean kept = existing != null && id.equals(existing.vehicleClassId());
+				if (!kept) {
+					d.reasons.add("vehicleClassId: this vehicle needs at least " + chosen.minCapacity() + " people");
+					return;
+				}
+				d.warnings.add("vehicle_under_minimum");
+			}
 			if (seatRule != null) {
 				// bySeat (batch 13): the ranges can't price more seats than the card has.
 				Integer last = chosen.lastSeat();
@@ -1470,7 +1480,7 @@ public class BookingService {
 		else if (seatRule != null) {
 			// bySeat: the card with the lowest total for these seats.
 			chosen = rows.stream()
-				.filter((row) -> BookingPricing.seatTotal(row, peopleCount) != null)
+				.filter((row) -> BookingPricing.seatTotal(row, peopleCount) != null && !row.underMinimum(peopleCount))
 				.min(java.util.Comparator.comparing((ProductRequest.VehicleRow row) -> BookingPricing.seatTotal(row, peopleCount)))
 				.orElse(null);
 			if (chosen == null) {
@@ -1481,7 +1491,7 @@ public class BookingService {
 		else {
 			// Batch 18: the cheapest vehicle with a range for this group size.
 			chosen = rows.stream()
-				.filter((row) -> row.priceFor(peopleCount) != null)
+				.filter((row) -> row.priceFor(peopleCount) != null && !row.underMinimum(peopleCount))
 				.min(java.util.Comparator.comparing((ProductRequest.VehicleRow row) -> row.priceFor(peopleCount)))
 				.orElse(null);
 			if (chosen == null) {

@@ -78,7 +78,8 @@ public class VehicleClassController {
 	@RequiresPermission("vehicle-classes.edit")
 	@PutMapping("/{id}")
 	public VehicleClassResponse update(@AuthenticationPrincipal AuthUser actor, @PathVariable UUID id,
-			@RequestBody VehicleClassRequest body) {
+			@RequestBody tools.jackson.databind.JsonNode body) {
+		// Raw JSON (owner, 2026-12-31): minCapacity left out = unchanged, null = cleared.
 		return this.service.update(actor.id(), id, body);
 	}
 

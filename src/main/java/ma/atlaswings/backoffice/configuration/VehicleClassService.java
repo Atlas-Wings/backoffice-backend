@@ -37,7 +37,8 @@ public class VehicleClassService {
 	static final int CAPACITY_MAX = 60;
 
 	private static final String SELECT = """
-			SELECT v.id, v.name, v.description, v.display_order, v.active, v.capacity, v.max_bags, v.created_at,
+			SELECT v.id, v.name, v.description, v.display_order, v.active, v.capacity, v.max_bags, v.min_passengers,
+			       v.created_at,
 			       v.updated_at,
 			       u.id AS by_id, u.display_name AS by_name
 			FROM vehicle_classes v LEFT JOIN users u ON u.id = v.updated_by""";
@@ -50,7 +51,11 @@ public class VehicleClassService {
 
 	private final VehicleClassImageService images;
 
-	public VehicleClassService(JdbcTemplate jdbc, AuditLog auditLog, Clock clock, VehicleClassImageService images) {
+	private final tools.jackson.databind.json.JsonMapper json;
+
+	public VehicleClassService(JdbcTemplate jdbc, AuditLog auditLog, Clock clock, VehicleClassImageService images,
+			tools.jackson.databind.json.JsonMapper json) {
+		this.json = json;
 		this.jdbc = jdbc;
 		this.auditLog = auditLog;
 		this.clock = clock;
@@ -101,7 +106,7 @@ public class VehicleClassService {
 			.images(classes.stream().map(VehicleClassResponse::id).toList());
 		return classes.stream()
 			.map((c) -> new VehicleClassResponse(c.id(), c.name(), c.description(), c.displayOrder(), c.active(),
-					c.capacity(), c.maxBags(), c.createdAt(), c.updatedAt(), c.updatedBy(),
+					c.capacity(), c.maxBags(), c.minCapacity(), c.createdAt(), c.updatedAt(), c.updatedBy(),
 					found.getOrDefault(c.id(), List.of())))
 			.toList();
 	}
@@ -117,6 +122,7 @@ public class VehicleClassService {
 		String description = description(body);
 		Integer capacity = capacity(body, true);
 		Integer maxBags = maxBags(body);
+		Integer minCapacity = minCapacity(body.minCapacity(), capacity, true);
 		requireFreeName(name, null);
 		UUID id = UUID.randomUUID();
 		Integer last = this.jdbc.queryForObject("SELECT coalesce(max(display_order), 0) FROM vehicle_classes",
@@ -124,18 +130,41 @@ public class VehicleClassService {
 		boolean active = (body.active() == null) || body.active();
 		Instant now = this.clock.instant();
 		this.jdbc.update("""
-				INSERT INTO vehicle_classes (id, name, description, display_order, active, capacity, max_bags, created_at,
-				                             updated_at, updated_by)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""", id, name, description, last + 1, active, capacity, maxBags,
-				Timestamp.from(now), Timestamp.from(now), actorId);
+				INSERT INTO vehicle_classes (id, name, description, display_order, active, capacity, max_bags,
+				                             min_passengers, created_at, updated_at, updated_by)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""", id, name, description, last + 1, active, capacity, maxBags,
+				minCapacity, Timestamp.from(now), Timestamp.from(now), actorId);
 		VehicleClassResponse created = get(id);
 		this.auditLog.record(AuditAction.VEHICLE_CLASS_CREATED, actorId, TARGET, id, null, values(created));
 		return created;
 	}
 
-	/** Name and description; active and capacity left out = unchanged. @throws ApiException 404, 400, 409 */
+	/**
+	 * The raw PUT body (owner, 2026-12-31): minCapacity left out = unchanged (an old hub tab), null = cleared.
+	 * @throws ApiException 404, 400, 409
+	 */
+	@Transactional
+	public VehicleClassResponse update(UUID actorId, UUID id, tools.jackson.databind.JsonNode raw) {
+		if (raw == null || !raw.isObject()) {
+			throw ConfigRules.invalid("body: required");
+		}
+		VehicleClassRequest body;
+		try {
+			body = this.json.treeToValue(raw, VehicleClassRequest.class);
+		}
+		catch (RuntimeException ex) {
+			throw ConfigRules.invalid("body: not valid");
+		}
+		return update(actorId, id, body, raw.has("minCapacity"));
+	}
+
+	/** Name and description; active, capacity and maxBags left out = unchanged. @throws ApiException 404, 400, 409 */
 	@Transactional
 	public VehicleClassResponse update(UUID actorId, UUID id, VehicleClassRequest body) {
+		return update(actorId, id, body, body != null && body.minCapacity() != null);
+	}
+
+	private VehicleClassResponse update(UUID actorId, UUID id, VehicleClassRequest body, boolean minGiven) {
 		VehicleClassResponse before = get(id);
 		String name = name(body);
 		String description = description(body);
@@ -145,14 +174,18 @@ public class VehicleClassService {
 		Integer capacity = (given != null) ? given : before.capacity();
 		Integer bags = maxBags(body);
 		Integer maxBags = (bags != null) ? bags : before.maxBags();
+		Integer minCapacity = minGiven ? minCapacity(body.minCapacity(), capacity, true) : before.minCapacity();
+		if (!minGiven && minCapacity != null && capacity != null && capacity < minCapacity) {
+			throw ConfigRules.invalid("capacity: not under the min passengers (" + minCapacity + ")");
+		}
 		VehicleClassResponse probe = new VehicleClassResponse(id, name, description, before.displayOrder(), active,
-				capacity, maxBags, null, null, null, List.of());
+				capacity, maxBags, minCapacity, null, null, null, List.of());
 		if (!values(before).equals(values(probe))) {
 			this.jdbc.update("""
 					UPDATE vehicle_classes SET name = ?, description = ?, active = ?, capacity = ?, max_bags = ?,
-					       updated_at = ?, updated_by = ?
-					WHERE id = ?""", name, description, active, capacity, maxBags, Timestamp.from(this.clock.instant()),
-					actorId, id);
+					       min_passengers = ?, updated_at = ?, updated_by = ?
+					WHERE id = ?""", name, description, active, capacity, maxBags, minCapacity,
+					Timestamp.from(this.clock.instant()), actorId, id);
 			this.auditLog.record(AuditAction.VEHICLE_CLASS_UPDATED, actorId, TARGET, id, values(before),
 					values(probe));
 		}
@@ -226,6 +259,18 @@ public class VehicleClassService {
 		return value;
 	}
 
+	/** Min passengers (owner, 2026-12-31): optional, 1 to the class's max passengers; null = no rule. */
+	private static Integer minCapacity(Integer value, Integer capacity, boolean check) {
+		if (value == null || !check) {
+			return value;
+		}
+		int max = (capacity != null) ? capacity : CAPACITY_MAX;
+		if (value < 1 || value > max) {
+			throw ConfigRules.invalid("minCapacity: 1 to the max passengers (" + max + ")");
+		}
+		return value;
+	}
+
 	private static String description(VehicleClassRequest body) {
 		return ConfigRules.optional(body.description(), "description", DESCRIPTION_MAX);
 	}
@@ -237,6 +282,7 @@ public class VehicleClassService {
 		values.put("active", item.active());
 		values.put("capacity", item.capacity());
 		values.put("maxBags", item.maxBags());
+		values.put("minCapacity", item.minCapacity());
 		return values;
 	}
 
@@ -245,7 +291,7 @@ public class VehicleClassService {
 		return new VehicleClassResponse(rs.getObject("id", UUID.class), rs.getString("name"),
 				rs.getString("description"), rs.getInt("display_order"), rs.getBoolean("active"),
 				rs.getObject("capacity", Integer.class), rs.getObject("max_bags", Integer.class),
-				rs.getTimestamp("created_at").toInstant(),
+				rs.getObject("min_passengers", Integer.class), rs.getTimestamp("created_at").toInstant(),
 				rs.getTimestamp("updated_at").toInstant(),
 				(byId != null) ? new UserResponse.Inviter(byId, rs.getString("by_name")) : null, List.of());
 	}
@@ -257,10 +303,15 @@ public class VehicleClassService {
 	 * @param capacity max passengers 1..60 (batch 6): required on create; left out on edit = unchanged
 	 */
 	public record VehicleClassRequest(String name, String description, Boolean active, Integer capacity,
-			Integer maxBags) {
+			Integer maxBags, Integer minCapacity) {
 
 		public VehicleClassRequest(String name, String description, Boolean active) {
-			this(name, description, active, null, null);
+			this(name, description, active, null, null, null);
+		}
+
+		public VehicleClassRequest(String name, String description, Boolean active, Integer capacity,
+				Integer maxBags) {
+			this(name, description, active, capacity, maxBags, null);
 		}
 
 	}
@@ -268,10 +319,11 @@ public class VehicleClassService {
 	/**
 	 * @param capacity max passengers; null for classes made before batch 6 (fill it before a by-vehicle option)
 	 * @param maxBags max bags (transfer form); null = no bag limit
+	 * @param minCapacity min passengers (owner, 2026-12-31): under it the car is not offered; null = no rule
 	 * @param images cover first (design/vehicle-class-images)
 	 */
 	public record VehicleClassResponse(UUID id, String name, String description, int displayOrder, boolean active,
-			Integer capacity, Integer maxBags, Instant createdAt, Instant updatedAt, UserResponse.Inviter updatedBy,
+			Integer capacity, Integer maxBags, Integer minCapacity, Instant createdAt, Instant updatedAt, UserResponse.Inviter updatedBy,
 			List<VehicleClassImageService.ImageResponse> images) {
 	}
 
