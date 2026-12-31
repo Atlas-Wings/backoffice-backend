@@ -78,7 +78,8 @@ class TransferRouterTests {
 	@Test
 	void googleFirstCached24Hours() {
 		TransferRouter router = router("test-key", this.osrm);
-		TransferRouter.Route route = router.route(31.60, -8.03, 31.63, -7.99);
+		// (POST /route waits for the shape; the quote takes it only when ready.)
+		TransferRouter.Route route = router.route(31.60, -8.03, 31.63, -7.99, Duration.ofSeconds(2));
 		// Km and minutes from Google; the road's SHAPE from OSRM, asked at the same time (Google's Routes content may
 		// not be stored or drawn on a non-Google map, Maps Service Specific Terms 20.2). Google gives no shape.
 		assertThat(route.source()).isEqualTo("google");
@@ -94,13 +95,14 @@ class TransferRouterTests {
 		assertThat(this.osrm.calls).hasSize(1);
 		// The Google answer is kept 24 h; the shape on its own 10 minutes, then asked again.
 		this.clock.advance(Duration.ofHours(14));
-		assertThat(router.route(31.60, -8.03, 31.63, -7.99).geometry()).isEqualTo(route.geometry());
+		assertThat(router.route(31.60, -8.03, 31.63, -7.99, Duration.ofSeconds(2)).geometry())
+			.isEqualTo(route.geometry());
 		assertThat(this.googleCalls.get()).isEqualTo(1);
 		assertThat(this.osrm.calls).hasSize(2);
 		// OSRM down: the km still from Google, no shape (null, never a fake road).
 		this.osrm.down = true;
 		this.clock.advance(Duration.ofHours(11));
-		TransferRouter.Route noShape = router.route(31.60, -8.03, 31.63, -7.99);
+		TransferRouter.Route noShape = router.route(31.60, -8.03, 31.63, -7.99, Duration.ofSeconds(2));
 		assertThat(noShape.source()).isEqualTo("google");
 		assertThat(noShape.geometry()).isNull();
 		assertThat(this.googleCalls.get()).isEqualTo(2);
@@ -217,10 +219,52 @@ class TransferRouterTests {
 		long millis = (System.nanoTime() - start) / 1_000_000;
 		assertThat(route.source()).isEqualTo("estimate");
 		assertThat(millis).isLessThan(7_500);
-		// Both paused after a timeout (no retry on a timeout): the next trip answers at once.
+		// Google paused after its timeout; OSRM is only late (not a failure: not paused), so the next trip waits for
+		// it once more at most STEP_TIMEOUT, never longer.
 		start = System.nanoTime();
 		assertThat(router.route(31.50, -8.00, 31.70, -7.90).source()).isEqualTo("estimate");
-		assertThat((System.nanoTime() - start) / 1_000_000).isLessThan(500);
+		assertThat((System.nanoTime() - start) / 1_000_000).isLessThan(3_700);
+	}
+
+	@Test
+	void aLateShapeIsKeptNotPausedAndAskedOnce() throws Exception {
+		// A slow OSRM (our 1-per-second queue, a busy moment): 1.2 s a call.
+		java.util.concurrent.atomic.AtomicInteger calls = new java.util.concurrent.atomic.AtomicInteger();
+		RouteClient slow = (points) -> {
+			calls.incrementAndGet();
+			try {
+				Thread.sleep(1_200);
+			}
+			catch (InterruptedException ex) {
+				Thread.currentThread().interrupt();
+			}
+			return this.osrm.route(points);
+		};
+		TransferRouter router = router("test-key", slow);
+		// The quote: Google's km at once, no shape yet (the quote never waits for it).
+		long start = System.nanoTime();
+		TransferRouter.Route quote = router.route(31.60, -8.03, 31.63, -7.99);
+		assertThat((System.nanoTime() - start) / 1_000_000).isLessThan(1_000);
+		assertThat(quote.source()).isEqualTo("google");
+		assertThat(quote.geometry()).isNull();
+		// The late shape was not cancelled: it lands in the cache (the booking takes it from there).
+		Thread.sleep(1_600);
+		assertThat(router.cachedShape(31.60, -8.03, 31.63, -7.99)).isNotBlank();
+		assertThat(router.route(31.60, -8.03, 31.63, -7.99).geometry()).isNotBlank();
+		assertThat(calls.get()).isEqualTo(1);
+		// Being late paused nothing: POST /route (waits up to 4 s) gets another trip's shape.
+		TransferRouter.Route road = router.route(31.50, -8.00, 31.70, -7.90, Duration.ofSeconds(4));
+		assertThat(road.geometry()).isNotBlank();
+		// The same points asked twice at once: one OSRM call.
+		int before = calls.get();
+		java.util.concurrent.ExecutorService two = java.util.concurrent.Executors.newFixedThreadPool(2);
+		java.util.concurrent.Future<TransferRouter.Route> a = two
+			.submit(() -> router.route(31.40, -8.00, 31.70, -7.90, Duration.ofSeconds(4)));
+		java.util.concurrent.Future<TransferRouter.Route> b = two
+			.submit(() -> router.route(31.40, -8.00, 31.70, -7.90, Duration.ofSeconds(4)));
+		assertThat(a.get().geometry()).isNotBlank().isEqualTo(b.get().geometry());
+		assertThat(calls.get()).isEqualTo(before + 1);
+		two.shutdown();
 	}
 
 }

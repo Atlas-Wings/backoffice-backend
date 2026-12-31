@@ -814,8 +814,10 @@ public class TransferService {
 		transfer.put("km", route.km());
 		transfer.put("minutes", route.minutes());
 		transfer.put("routeSource", route.source());
-		// Owner, 2026-12-31: the road itself, so the hub can draw it (null for an estimate).
-		transfer.put("geometry", route.geometry());
+		// Owner, 2026-12-31: the road itself, so the hub can draw it; the quote had none = the shape cached since (null
+		// for an estimate, never a fake road).
+		transfer.put("geometry", (route.geometry() != null || "estimate".equals(route.source())) ? route.geometry()
+				: this.router.cachedShape(from.lat(), from.lng(), to.lat(), to.lng()));
 		transfer.put("adults", trip.adults());
 		transfer.put("children", trip.children());
 		transfer.put("passengers", trip.adults() + trip.children());
@@ -875,6 +877,9 @@ public class TransferService {
 	// ---------------------------------------------------------------- the trip checks
 
 	/** The checked trip, with its routes; null (and reasons) when a part is wrong. */
+	/** How long POST /route waits for the road's shape (the quote never waits for it). */
+	static final java.time.Duration ROAD_SHAPE_WAIT = java.time.Duration.ofSeconds(4);
+
 	/** The places a type needs: one airport, one golf course, or two addresses. */
 	private static void typeRules(String type, Point from, Point to, Map<String, String> reasons) {
 		if (from == null || to == null || type == null || reasons.containsKey("type")) {
@@ -930,7 +935,8 @@ public class TransferService {
 		if (!reasons.isEmpty()) {
 			throw invalid(reasons);
 		}
-		TransferRouter.Route r = this.router.route(from.lat(), from.lng(), to.lat(), to.lng());
+		// Only this call waits for the shape (a few seconds); busy = null, the form asks once more.
+		TransferRouter.Route r = this.router.route(from.lat(), from.lng(), to.lat(), to.lng(), ROAD_SHAPE_WAIT);
 		return new TransferResponse.Road(r.geometry(), r.km(), r.minutes(), r.source());
 	}
 

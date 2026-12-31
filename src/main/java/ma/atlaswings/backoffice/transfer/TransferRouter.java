@@ -124,8 +124,18 @@ public class TransferRouter {
 
 	}
 
+	/** The quote's route: the shape only if it is cached or ready when the km are (a quote never waits for it). */
 	public Route route(double fromLat, double fromLng, double toLat, double toLng) {
-		String cacheKey = String.format(Locale.ROOT, "%.5f,%.5f>%.5f,%.5f", fromLat, fromLng, toLat, toLng);
+		return route(fromLat, fromLng, toLat, toLng, Duration.ZERO);
+	}
+
+	/**
+	 * The route; the shape (always OSRM) is waited for at most {@code shapeWait} once the km are known (POST /route
+	 * waits a few seconds, the quote not at all). A shape that is late is never cancelled: it finishes in the
+	 * background into the shape cache. Only a real OSRM failure pauses OSRM.
+	 */
+	public Route route(double fromLat, double fromLng, double toLat, double toLng, Duration shapeWait) {
+		String cacheKey = key(fromLat, fromLng, toLat, toLng);
 		List<RouteClient.Point> points = List.of(new RouteClient.Point(fromLat, fromLng),
 				new RouteClient.Point(toLat, toLng));
 		Instant now = this.clock.instant();
@@ -133,20 +143,15 @@ public class TransferRouter {
 		if (cached != null && cached.until().isAfter(now)) {
 			Route r = cached.route();
 			// A Google answer is kept 24 h without a shape: the shape has its own cache and is asked again soon.
-			return "google".equals(r.source()) ? withShape(r, shape(cacheKey, points, SHAPE_WAIT)) : r;
+			return "google".equals(r.source()) ? withShape(r, shape(cacheKey, points, shapeWait)) : r;
 		}
-		// The shape (OSRM) is asked at the same time as Google, so it costs no extra wait.
-		Future<RouteClient.Road> osrmCall = osrmUsable(now) ? this.osrmCalls.submit(() -> osrmTwice(points)) : null;
+		// The OSRM road (its shape, and its km when there is no Google) is asked at the same time as Google.
+		java.util.concurrent.CompletableFuture<RouteClient.Road> osrmCall = osrmFetch(cacheKey, points);
 		Route route = (key().isEmpty() || now.isBefore(this.googlePausedUntil)) ? null
 				: google(fromLat, fromLng, toLat, toLng);
-		if (route != null) {
-			RouteClient.Road road = await(osrmCall, SHAPE_WAIT);
-			if (road != null && road.geometry() != null) {
-				this.shapes.put(cacheKey, new Shape(road.geometry(), now.plus(FALLBACK_CACHE_TIME)));
-			}
-		}
-		else if (osrmCall != null) {
-			RouteClient.Road road = await(osrmCall, STEP_TIMEOUT);
+		if (route == null && osrmCall != null) {
+			// No Google: the km come from OSRM, waited for STEP_TIMEOUT (late = the estimate now, the road cached).
+			RouteClient.Road road = ready(osrmCall, STEP_TIMEOUT);
 			if (road != null && road.meters() > 0) {
 				double km = Math.round(road.meters() / 100.0) / 10.0;
 				route = new Route(km, (int) Math.ceil(road.seconds() / 60.0), "osrm", road.geometry());
@@ -162,16 +167,30 @@ public class TransferRouter {
 		Duration keep = "google".equals(route.source()) ? CACHE_TIME
 				: "osrm".equals(route.source()) ? FALLBACK_CACHE_TIME : ESTIMATE_CACHE_TIME;
 		this.cache.put(cacheKey, new Cached(route, now.plus(keep)));
-		return "google".equals(route.source()) ? withShape(route, shapeCached(cacheKey, now)) : route;
+		if ("google".equals(route.source())) {
+			RouteClient.Road road = ready(osrmCall, shapeWait);
+			return withShape(route, (road != null) ? road.geometry() : shapeCached(cacheKey, now));
+		}
+		return route;
 	}
 
-	/** After Google answered, the shape is waited for this much longer at most (a quote never waits much more). */
-	static final Duration SHAPE_WAIT = Duration.ofMillis(1500);
+	/** The cached OSRM shape between two points (the booking takes it when its quote had none); null = none yet. */
+	public String cachedShape(double fromLat, double fromLng, double toLat, double toLng) {
+		return shapeCached(key(fromLat, fromLng, toLat, toLng), this.clock.instant());
+	}
 
-	/** The OSRM shapes of Google answers, kept 10 minutes (on their own, so a missing one is asked again soon). */
+	private static String key(double fromLat, double fromLng, double toLat, double toLng) {
+		return String.format(Locale.ROOT, "%.5f,%.5f>%.5f,%.5f", fromLat, fromLng, toLat, toLng);
+	}
+
+	/** The OSRM roads (shape, km, minutes), kept 10 minutes on their own. */
 	private final Map<String, Shape> shapes = new ConcurrentHashMap<>();
 
-	private record Shape(String geometry, Instant until) {
+	/** OSRM calls in flight: the same points asked twice at once = one call. */
+	private final Map<String, java.util.concurrent.CompletableFuture<RouteClient.Road>> inFlight =
+			new ConcurrentHashMap<>();
+
+	private record Shape(RouteClient.Road road, Instant until) {
 	}
 
 	private static Route withShape(Route r, String geometry) {
@@ -180,26 +199,54 @@ public class TransferRouter {
 
 	private String shapeCached(String key, Instant now) {
 		Shape s = this.shapes.get(key);
-		return (s != null && s.until().isAfter(now)) ? s.geometry() : null;
+		return (s != null && s.until().isAfter(now)) ? s.road().geometry() : null;
 	}
 
-	/** The cached shape, else OSRM's (waiting at most {@code wait}); null when OSRM is paused or gives none. */
+	/** The cached shape, else OSRM's (waiting at most {@code wait}; late = null now, cached when it arrives). */
 	private String shape(String key, List<RouteClient.Point> points, Duration wait) {
-		Instant now = this.clock.instant();
-		String cached = shapeCached(key, now);
-		if (cached != null || !osrmUsable(now)) {
+		String cached = shapeCached(key, this.clock.instant());
+		if (cached != null) {
 			return cached;
 		}
-		RouteClient.Road road = await(this.osrmCalls.submit(() -> osrmTwice(points)), wait);
-		if (road == null || road.geometry() == null) {
-			return null;
-		}
-		this.shapes.put(key, new Shape(road.geometry(), now.plus(FALLBACK_CACHE_TIME)));
-		return road.geometry();
+		RouteClient.Road road = ready(osrmFetch(key, points), wait);
+		return (road != null) ? road.geometry() : null;
 	}
 
-	private boolean osrmUsable(Instant now) {
-		return this.osrm != null && !now.isBefore(this.osrmPausedUntil);
+	/**
+	 * The OSRM road between the points: from the cache (as a done future), from a call in flight, or a new call (one
+	 * at a time per points); null when OSRM is paused or missing. A success goes in the cache; a real failure (an
+	 * error, or OSRM's own HTTP timeout) pauses OSRM ERROR_PAUSE. Never cancelled for being late.
+	 */
+	private java.util.concurrent.CompletableFuture<RouteClient.Road> osrmFetch(String key,
+			List<RouteClient.Point> points) {
+		Instant now = this.clock.instant();
+		Shape cached = this.shapes.get(key);
+		if (cached != null && cached.until().isAfter(now)) {
+			return java.util.concurrent.CompletableFuture.completedFuture(cached.road());
+		}
+		if (this.osrm == null || now.isBefore(this.osrmPausedUntil)) {
+			return null;
+		}
+		java.util.concurrent.CompletableFuture<RouteClient.Road> mine = new java.util.concurrent.CompletableFuture<>();
+		java.util.concurrent.CompletableFuture<RouteClient.Road> running = this.inFlight.putIfAbsent(key, mine);
+		if (running != null) {
+			return running;
+		}
+		java.util.concurrent.CompletableFuture.supplyAsync(() -> osrmTwice(points), this.osrmCalls)
+			.whenComplete((road, failure) -> {
+				if (failure == null && road != null && road.meters() > 0) {
+					this.shapes.put(key, new Shape(road, this.clock.instant().plus(FALLBACK_CACHE_TIME)));
+				}
+				this.inFlight.remove(key, mine);
+				if (failure != null) {
+					osrmFailed(failure);
+					mine.completeExceptionally(failure);
+				}
+				else {
+					mine.complete(road);
+				}
+			});
+		return mine;
 	}
 
 	/** OSRM, a fast failure tried once more right away (owner, 2026-12-31). */
@@ -208,30 +255,27 @@ public class TransferRouter {
 			return this.osrm.route(points);
 		}
 		catch (RuntimeException ex) {
-			if (Thread.currentThread().isInterrupted()) {
-				throw ex;
-			}
 			return this.osrm.route(points);
 		}
 	}
 
-	/**
-	 * The OSRM answer, waiting at most {@code wait} (its queue allows 1 call per second: a busy moment never makes a
-	 * quote wait longer); null when it fails, times out or was not asked (a failure pauses OSRM ERROR_PAUSE).
-	 */
-	private RouteClient.Road await(Future<RouteClient.Road> call, Duration wait) {
+	/** The road if it arrives within {@code wait} (zero = only if done now); null otherwise. Never cancels the call. */
+	private static RouteClient.Road ready(java.util.concurrent.CompletableFuture<RouteClient.Road> call, Duration wait) {
 		if (call == null) {
 			return null;
+		}
+		if (wait.isZero() || call.isDone()) {
+			return call.isDone() && !call.isCompletedExceptionally() ? call.getNow(null) : null;
 		}
 		try {
 			return call.get(wait.toMillis(), TimeUnit.MILLISECONDS);
 		}
+		catch (InterruptedException ex) {
+			Thread.currentThread().interrupt();
+			return null;
+		}
 		catch (Exception ex) {
-			call.cancel(true);
-			if (ex instanceof InterruptedException) {
-				Thread.currentThread().interrupt();
-			}
-			return osrmFailed(ex);
+			return null;
 		}
 	}
 
@@ -239,11 +283,14 @@ public class TransferRouter {
 	void forget() {
 		this.cache.clear();
 		this.shapes.clear();
+		this.inFlight.clear();
 		this.googlePausedUntil = Instant.MIN;
 		this.osrmPausedUntil = Instant.MIN;
 	}
 
-	private RouteClient.Road osrmFailed(Exception ex) {
+	private RouteClient.Road osrmFailed(Throwable failure) {
+		Throwable ex = (failure instanceof java.util.concurrent.CompletionException && failure.getCause() != null)
+				? failure.getCause() : failure;
 		this.osrmPausedUntil = this.clock.instant().plus(ERROR_PAUSE);
 		logger.warn("OSRM route failed ({}): the estimate, OSRM paused {} s",
 				(ex instanceof java.util.concurrent.TimeoutException) ? "timeout"
