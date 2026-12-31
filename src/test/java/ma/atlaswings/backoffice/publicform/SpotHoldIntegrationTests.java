@@ -450,6 +450,39 @@ class SpotHoldIntegrationTests extends IntegrationTestBase {
 	}
 
 	@Test
+	void theGuideFlagOnTheReceiptIsASwitch() throws Exception {
+		// Owner, 2026-12-31: guideFlagOnReceipt, top level; default true (also for stored settings without it).
+		Client owner = loggedIn("owner@example.com");
+		assertThat(ok(owner.get("/api/config/form-settings")).get("guideFlagOnReceipt").asBoolean()).isTrue();
+		this.jdbc.update("UPDATE form_settings SET settings = settings - 'guideFlagOnReceipt' WHERE id = 1");
+		assertThat(ok(owner.get("/api/config/form-settings")).get("guideFlagOnReceipt").asBoolean()).isTrue();
+		assertThat(ok(client().get("/api/public/form?brand=" + BRAND + "&product=" + this.productId)).get("formSettings")
+			.get("guideFlagOnReceipt").asBoolean()).isTrue();
+		// Off: saved, logged like its neighbours, and the form gets it.
+		String base = settings(15);
+		JsonNode off = ok(owner.put("/api/config/form-settings",
+				base.substring(0, base.length() - 1) + ",\"guideFlagOnReceipt\":false}"));
+		assertThat(off.get("guideFlagOnReceipt").asBoolean()).isFalse();
+		assertThat(ok(client().get("/api/public/form?brand=" + BRAND + "&product=" + this.productId)).get("formSettings")
+			.get("guideFlagOnReceipt").asBoolean()).isFalse();
+		assertThat(this.jdbc.queryForObject("""
+				SELECT count(*) FROM audit_log WHERE action = 'FORM_SETTINGS_CHANGED'
+				  AND new_value ->> 'guideFlagOnReceipt' = 'false'""", Integer.class)).isEqualTo(1);
+		// An old hub tab leaves it out: kept; the look saved alone keeps it too.
+		assertThat(ok(owner.put("/api/config/form-settings", base)).get("guideFlagOnReceipt").asBoolean()).isFalse();
+		assertThat(ok(owner.put("/api/config/form-settings", "{\"appearance\":{\"accentText\":\"dark\"}}"))
+			.get("guideFlagOnReceipt").asBoolean()).isFalse();
+		// Not a boolean: refused.
+		HttpResponse<String> bad = owner.put("/api/config/form-settings",
+				base.substring(0, base.length() - 1) + ",\"guideFlagOnReceipt\":\"yes\"}");
+		assertThat(bad.statusCode()).isEqualTo(400);
+		assertThat(bad.body()).contains("guideFlagOnReceipt: true or false");
+		assertThat(ok(owner.put("/api/config/form-settings",
+				base.substring(0, base.length() - 1) + ",\"guideFlagOnReceipt\":true}")).get("guideFlagOnReceipt")
+			.asBoolean()).isTrue();
+	}
+
+	@Test
 	void theTextOnTheAccentIsTheOwnersChoice() throws Exception {
 		// Owner, 2026-12-30: appearance.accentText white (default, today) or dark; no automatic rule.
 		Client owner = loggedIn("owner@example.com");

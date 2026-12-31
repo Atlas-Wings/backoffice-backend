@@ -90,7 +90,8 @@ public class FormSettingsService {
 			UUID byId = row.getObject("by_id", UUID.class);
 			return new FormSettingsResponse(s.version(), s.dates(), s.tickets(), s.contact(), s.help(), s.payment(),
 					onlinePaymentAvailable(s), row.getTimestamp("updated_at").toInstant(),
-					(byId != null) ? new UserResponse.Inviter(byId, row.getString("by_name")) : null, s.appearance());
+					(byId != null) ? new UserResponse.Inviter(byId, row.getString("by_name")) : null, s.appearance(),
+					s.guideFlagOnReceipt());
 		});
 	}
 
@@ -204,9 +205,13 @@ public class FormSettingsService {
 				throw invalid(reasons);
 			}
 			return new FormSettings(CURRENT_VERSION, before.dates(), before.tickets(), before.contact(), before.help(),
-					before.payment(), look);
+					before.payment(), look, before.guideFlagOnReceipt());
 		}
-		keys(body, "", Set.of("version", "dates", "tickets", "contact", "help", "payment", "appearance"), reasons);
+		keys(body, "", Set.of("version", "dates", "tickets", "contact", "help", "payment", "appearance",
+				"guideFlagOnReceipt"), reasons);
+		// Owner, 2026-12-31: the flag on the receipt's guide line; left out = kept.
+		boolean guideFlag = body.has("guideFlagOnReceipt") ? bool(body, "guideFlagOnReceipt", reasons)
+				: before.guideFlagOnReceipt();
 		// Batch 16c: the forms' look; left out = kept.
 		FormSettings.Appearance appearance = appearance(body.get("appearance"), before.appearance(), reasons);
 		JsonNode version = body.get("version");
@@ -289,7 +294,7 @@ public class FormSettingsService {
 		}
 		return new FormSettings(CURRENT_VERSION, new FormSettings.Dates(minNotice, maxMonths, first, last, step.asInt()),
 				new FormSettings.Tickets(max, infants), new FormSettings.Contact(languages, paste),
-				new FormSettings.Help(whatsapp), payment, appearance);
+				new FormSettings.Help(whatsapp), payment, appearance, guideFlag);
 	}
 
 	/**
@@ -419,7 +424,9 @@ public class FormSettingsService {
 						contact.path("allowPasteConfirmEmail").asBoolean(d.contact().allowPasteConfirmEmail())),
 				new FormSettings.Help(node.path("help").path("whatsappNumber").isString()
 						? node.path("help").path("whatsappNumber").stringValue() : null),
-				payment(node.path("payment"), d.payment()), storedAppearance(node.path("appearance"), d.appearance()));
+				payment(node.path("payment"), d.payment()), storedAppearance(node.path("appearance"), d.appearance()),
+				// Stored before 2026-12-31: true.
+				node.path("guideFlagOnReceipt").asBoolean(true));
 	}
 
 	/** The stored look; missing or no longer allowed values = the default (never fails). */
@@ -561,8 +568,17 @@ public class FormSettingsService {
 	}
 
 	/** The stored JSON (version 2). */
+	/**
+	 * @param guideFlagOnReceipt owner, 2026-12-31: the booking form's receipt shows the language flag on the guide
+	 * line; default true (stored settings without it too)
+	 */
 	public record FormSettings(int version, Dates dates, Tickets tickets, Contact contact, Help help,
-			PaymentSettings payment, Appearance appearance) {
+			PaymentSettings payment, Appearance appearance, boolean guideFlagOnReceipt) {
+
+		public FormSettings(int version, Dates dates, Tickets tickets, Contact contact, Help help,
+				PaymentSettings payment, Appearance appearance) {
+			this(version, dates, tickets, contact, help, payment, appearance, true);
+		}
 
 		public FormSettings(int version, Dates dates, Tickets tickets, Contact contact, Help help,
 				PaymentSettings payment) {

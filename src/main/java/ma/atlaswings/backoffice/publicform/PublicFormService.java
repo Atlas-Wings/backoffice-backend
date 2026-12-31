@@ -160,7 +160,7 @@ public class PublicFormService {
 		FormSettings settings = this.formSettings.current();
 		return new Form(brand.view(), new PublicFormResponse.Settings(settings.dates(), settings.tickets(),
 				settings.contact(), settings.help(), FormSettingsService.MESSAGING_APPS,
-				onlinePayment(settings), settings.appearance()),
+				onlinePayment(settings), settings.appearance(), settings.guideFlagOnReceipt()),
 				view(found, settings.tickets().infantsCountTowardMax(), imageUrl(found.id(), brand),
 						destinations(found.id()), vehicleNames(), vehicleImages(), settings.payment().defaultRule(),
 						settings.dates().minNoticeHours()));

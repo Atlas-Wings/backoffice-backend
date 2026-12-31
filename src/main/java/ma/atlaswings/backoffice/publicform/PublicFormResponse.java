@@ -31,9 +31,16 @@ public final class PublicFormResponse {
 
 	/** The form settings, plus the fixed list of messaging apps. */
 	/** @param payment online payment (batch 11): available (the owner's switch + Stripe set) and the time to pay */
+	/** @param guideFlagOnReceipt owner, 2026-12-31: show the language flag on the receipt's guide line */
 	public record Settings(FormSettings.Dates dates, FormSettings.Tickets tickets, FormSettings.Contact contact,
 			FormSettings.Help help, List<String> messagingApps, OnlinePayment payment,
-			FormSettings.Appearance appearance) {
+			FormSettings.Appearance appearance, boolean guideFlagOnReceipt) {
+
+		public Settings(FormSettings.Dates dates, FormSettings.Tickets tickets, FormSettings.Contact contact,
+				FormSettings.Help help, List<String> messagingApps, OnlinePayment payment,
+				FormSettings.Appearance appearance) {
+			this(dates, tickets, contact, help, messagingApps, payment, appearance, true);
+		}
 
 		public Settings(FormSettings.Dates dates, FormSettings.Tickets tickets, FormSettings.Contact contact,
 				FormSettings.Help help, List<String> messagingApps, OnlinePayment payment) {
