@@ -141,8 +141,8 @@ class TransferRouterTests {
 		// Paused 15 seconds: another trip does not ask OSRM.
 		router.route(31.50, -8.00, 31.70, -7.90);
 		assertThat(this.osrm.calls).hasSize(2);
-		// An estimate is kept 30 seconds only: after the pause and that, OSRM is asked again for the same trip.
-		this.clock.advance(Duration.ofSeconds(31));
+		// An estimate is never cached: once the pause is over, OSRM is asked again for the same trip.
+		this.clock.advance(Duration.ofSeconds(16));
 		this.osrm.down = false;
 		assertThat(router.route(31.40, -8.00, 31.70, -7.90).source()).isEqualTo("osrm");
 		assertThat(router.route(31.60, -8.03, 31.63, -7.99).source()).isEqualTo("osrm");
@@ -224,6 +224,40 @@ class TransferRouterTests {
 		start = System.nanoTime();
 		assertThat(router.route(31.50, -8.00, 31.70, -7.90).source()).isEqualTo("estimate");
 		assertThat((System.nanoTime() - start) / 1_000_000).isLessThan(3_700);
+	}
+
+	@Test
+	void theSecondAskGetsTheLateRoadNeverACachedEstimate() throws Exception {
+		// No Google, OSRM slower than the 3 s the first ask waits (a cold connection, our 1-per-second queue).
+		java.util.concurrent.atomic.AtomicInteger calls = new java.util.concurrent.atomic.AtomicInteger();
+		RouteClient slow = (points) -> {
+			calls.incrementAndGet();
+			try {
+				Thread.sleep(4_500);
+			}
+			catch (InterruptedException ex) {
+				Thread.currentThread().interrupt();
+			}
+			return this.osrm.route(points);
+		};
+		TransferRouter router = router("", slow);
+		// The first ask (POST /route, 4 s): too late, the estimate (no road).
+		TransferRouter.Route first = router.route(31.60, -8.03, 31.63, -7.99, Duration.ofSeconds(4));
+		assertThat(first.source()).isEqualTo("estimate");
+		assertThat(first.geometry()).isNull();
+		// The second ask: no cached estimate; it waits for the SAME call in flight and takes its road and km.
+		long start = System.nanoTime();
+		TransferRouter.Route second = router.route(31.60, -8.03, 31.63, -7.99, Duration.ofSeconds(4));
+		assertThat((System.nanoTime() - start) / 1_000_000).isLessThan(2_000);
+		assertThat(second.source()).isEqualTo("osrm");
+		assertThat(second.geometry()).isNotBlank();
+		assertThat(calls.get()).isEqualTo(1);
+		// The quote after it: the same source and km as the drawn road, at once, and no new call.
+		start = System.nanoTime();
+		TransferRouter.Route quote = router.route(31.60, -8.03, 31.63, -7.99);
+		assertThat((System.nanoTime() - start) / 1_000_000).isLessThan(200);
+		assertThat(quote).isEqualTo(second);
+		assertThat(calls.get()).isEqualTo(1);
 	}
 
 	@Test

@@ -48,8 +48,10 @@ public class TransferRouter {
 
 	static final Duration FALLBACK_CACHE_TIME = Duration.ofMinutes(10);
 
-	/** An estimate (no road) is kept a very short time, so a road comes back at once (owner, 2026-12-31). */
-	static final Duration ESTIMATE_CACHE_TIME = Duration.ofSeconds(30);
+	/*
+	 * An estimate (no road) is never cached (owner, 2026-12-31): the next ask takes the road that has arrived since,
+	 * or waits for the call in flight. It costs nothing to compute again.
+	 */
 
 	static final Duration STEP_TIMEOUT = Duration.ofSeconds(3);
 
@@ -150,22 +152,23 @@ public class TransferRouter {
 		Route route = (key().isEmpty() || now.isBefore(this.googlePausedUntil)) ? null
 				: google(fromLat, fromLng, toLat, toLng);
 		if (route == null && osrmCall != null) {
-			// No Google: the km come from OSRM, waited for STEP_TIMEOUT (late = the estimate now, the road cached).
-			RouteClient.Road road = ready(osrmCall, STEP_TIMEOUT);
+			// No Google: the km AND the shape come from the same OSRM road, waited for STEP_TIMEOUT (POST /route: its
+			// longer wait). Late = the estimate now; the road finishes in the background, and the next ask takes it
+			// (from the shape cache, or by waiting for the same call in flight).
+			RouteClient.Road road = ready(osrmCall, (shapeWait.compareTo(STEP_TIMEOUT) > 0) ? shapeWait : STEP_TIMEOUT);
 			if (road != null && road.meters() > 0) {
 				double km = Math.round(road.meters() / 100.0) / 10.0;
 				route = new Route(km, (int) Math.ceil(road.seconds() / 60.0), "osrm", road.geometry());
 			}
 		}
 		if (route == null) {
-			route = estimate(fromLat, fromLng, toLat, toLng);
+			return estimate(fromLat, fromLng, toLat, toLng);
 		}
 		if (this.cache.size() > 5000) {
 			this.cache.clear();
 			this.shapes.clear();
 		}
-		Duration keep = "google".equals(route.source()) ? CACHE_TIME
-				: "osrm".equals(route.source()) ? FALLBACK_CACHE_TIME : ESTIMATE_CACHE_TIME;
+		Duration keep = "google".equals(route.source()) ? CACHE_TIME : FALLBACK_CACHE_TIME;
 		this.cache.put(cacheKey, new Cached(route, now.plus(keep)));
 		if ("google".equals(route.source())) {
 			RouteClient.Road road = ready(osrmCall, shapeWait);
