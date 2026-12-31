@@ -73,6 +73,17 @@ public class TransferPublicController {
 		return this.service.quote(brand, body);
 	}
 
+	@Operation(summary = "The road between A and B (no price)",
+			description = "Owner, 2026-12-31 (real roads): {type, from, to} (the quote's shapes) → {geometry, km, minutes, "
+					+ "source}; geometry = an encoded polyline (precision 5), null when source = estimate. No date, time "
+					+ "or car needed. 400 invalid_request {reasons}, 410 transfer_form_off, 429 too_many_requests.")
+	@PostMapping("/route")
+	public TransferResponse.Road road(@RequestParam(required = false) String brand,
+			@RequestBody(required = false) TransferRequest body, HttpServletRequest request) {
+		limit(this.reads, request);
+		return this.service.road(brand, body);
+	}
+
 	@Operation(summary = "Send a transfer request (NEW bookings, one per leg)",
 			description = "201 {reference, returnReference}. The price is calculated again by the server. 400 "
 					+ "invalid_request {reasons}, 410 transfer_form_off, 429 too_many_requests.")

@@ -87,7 +87,17 @@ public final class TransferResponse {
 	public record Routes(Leg outbound, @com.fasterxml.jackson.annotation.JsonProperty("return") Leg returnLeg) {
 	}
 
-	public record Leg(double km, int minutes, String source) {
+	/** @param geometry owner, 2026-12-31: the road (encoded polyline, precision 5); null for an estimate */
+	public record Leg(double km, int minutes, String source, String geometry) {
+
+		public Leg(double km, int minutes, String source) {
+			this(km, minutes, source, null);
+		}
+
+	}
+
+	/** POST /api/public/transfer/route (owner, 2026-12-31): the road between A and B, no price. */
+	public record Road(String geometry, double km, int minutes, String source) {
 	}
 
 	/** @param tooSmall null, "people" or "bags" */

@@ -814,6 +814,8 @@ public class TransferService {
 		transfer.put("km", route.km());
 		transfer.put("minutes", route.minutes());
 		transfer.put("routeSource", route.source());
+		// Owner, 2026-12-31: the road itself, so the hub can draw it (null for an estimate).
+		transfer.put("geometry", route.geometry());
 		transfer.put("adults", trip.adults());
 		transfer.put("children", trip.children());
 		transfer.put("passengers", trip.adults() + trip.children());
@@ -873,6 +875,65 @@ public class TransferService {
 	// ---------------------------------------------------------------- the trip checks
 
 	/** The checked trip, with its routes; null (and reasons) when a part is wrong. */
+	/** The places a type needs: one airport, one golf course, or two addresses. */
+	private static void typeRules(String type, Point from, Point to, Map<String, String> reasons) {
+		if (from == null || to == null || type == null || reasons.containsKey("type")) {
+			return;
+		}
+		int airports = (from.airport() != null ? 1 : 0) + (to.airport() != null ? 1 : 0);
+		int golf = (from.golf() != null ? 1 : 0) + (to.golf() != null ? 1 : 0);
+		switch (type) {
+			case "airport" -> {
+				if (airports != 1 || golf != 0) {
+					reasons.put(airports == 0 ? "from" : "to", "airport_required");
+				}
+			}
+			case "golf" -> {
+				if (golf != 1 || airports != 0) {
+					reasons.put(golf == 0 ? "from" : "to", "golf_required");
+				}
+			}
+			default -> {
+				if (airports + golf > 0) {
+					reasons.put(from.address() ? "to" : "from", "address_required");
+				}
+			}
+		}
+	}
+
+	/**
+	 * POST /api/public/transfer/route (owner, 2026-12-31, real roads): the road between A and B as soon as both are set
+	 * (no date, time, people or car; no price). The same place rules as the quote.
+	 * @throws PublicFormException 400 invalid_request {reasons}, 410 transfer_form_off
+	 */
+	@Transactional(readOnly = true)
+	public TransferResponse.Road road(String brandParam, TransferRequest in) {
+		brand(brandParam);
+		TransferSettings s = openSettings(brandParam);
+		Map<String, String> reasons = new LinkedHashMap<>();
+		if (in == null) {
+			throw invalid(Map.of("body", "required"));
+		}
+		String type = in.type();
+		if (blank(type)) {
+			reasons.put("type", "required");
+		}
+		else if (!TransferCatalog.TYPES.contains(type)) {
+			reasons.put("type", "invalid");
+		}
+		else if (!enabledTypes(s).contains(type)) {
+			reasons.put("type", "off");
+		}
+		Point from = point(s, in.from(), "from", reasons);
+		Point to = point(s, in.to(), "to", reasons);
+		typeRules(type, from, to, reasons);
+		if (!reasons.isEmpty()) {
+			throw invalid(reasons);
+		}
+		TransferRouter.Route r = this.router.route(from.lat(), from.lng(), to.lat(), to.lng());
+		return new TransferResponse.Road(r.geometry(), r.km(), r.minutes(), r.source());
+	}
+
 	private Trip trip(TransferSettings s, TransferRequest in, Map<String, String> reasons) {
 		if (in == null) {
 			reasons.put("body", "required");
@@ -898,27 +959,7 @@ public class TransferService {
 		Point from = point(s, in.from(), "from", reasons);
 		Point to = point(s, in.to(), "to", reasons);
 		Product product = blank(in.productSlug()) ? null : product(s, in.productSlug());
-		if (from != null && to != null && type != null && !reasons.containsKey("type")) {
-			int airports = (from.airport() != null ? 1 : 0) + (to.airport() != null ? 1 : 0);
-			int golf = (from.golf() != null ? 1 : 0) + (to.golf() != null ? 1 : 0);
-			switch (type) {
-				case "airport" -> {
-					if (airports != 1 || golf != 0) {
-						reasons.put(airports == 0 ? "from" : "to", "airport_required");
-					}
-				}
-				case "golf" -> {
-					if (golf != 1 || airports != 0) {
-						reasons.put(golf == 0 ? "from" : "to", "golf_required");
-					}
-				}
-				default -> {
-					if (airports + golf > 0) {
-						reasons.put(from.address() ? "to" : "from", "address_required");
-					}
-				}
-			}
-		}
+		typeRules(type, from, to, reasons);
 		ZoneExtra zoneExtra = ZoneExtra.NONE;
 		if (product != null && from != null && to != null && type != null && !reasons.containsKey("type")
 				&& !reasons.containsKey("from") && !reasons.containsKey("to")) {
@@ -1500,9 +1541,10 @@ public class TransferService {
 
 		TransferResponse.Routes routes() {
 			return new TransferResponse.Routes(
-					new TransferResponse.Leg(this.outbound.km(), this.outbound.minutes(), this.outbound.source()),
+					new TransferResponse.Leg(this.outbound.km(), this.outbound.minutes(), this.outbound.source(),
+							this.outbound.geometry()),
 					(this.returnLeg != null) ? new TransferResponse.Leg(this.returnLeg.km(), this.returnLeg.minutes(),
-							this.returnLeg.source()) : null);
+							this.returnLeg.source(), this.returnLeg.geometry()) : null);
 		}
 
 	}

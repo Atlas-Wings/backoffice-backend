@@ -47,6 +47,9 @@ class TransferFormIntegrationTests extends IntegrationTestBase {
 	private TransferRouter router;
 
 	@Autowired
+	private ma.atlaswings.backoffice.FakeRouteClient roads;
+
+	@Autowired
 	private ma.atlaswings.backoffice.booking.BookingService bookingService;
 
 	private String sedan;
@@ -258,6 +261,53 @@ class TransferFormIntegrationTests extends IntegrationTestBase {
 				settings(true, prices(), false, 10, extras()).replace("\"radiusKm\":40}", "\"radiusKm\":40,\"active\":false}"));
 		assertThat(noArea.statusCode()).isEqualTo(400);
 		assertThat(noArea.body()).contains("general.active: add (or turn on) at least one service area first");
+	}
+
+	@Test
+	void theRoadComesWithTheQuoteAndOnItsOwn() throws Exception {
+		// Owner, 2026-12-31 (real roads): the road's shape on each leg, the route endpoint before date/time/car, and
+		// the booking keeps it. OSRM is the fake (no Google key in tests); OSRM down = the estimate, no shape.
+		user("owner@example.com", Role.OWNER);
+		Client owner = loggedIn("owner@example.com");
+		ok(owner.put("/api/config/transfer-settings", settings(true, prices(), false, 10, extras())));
+		this.router.forget();
+		JsonNode quote = ok(client().post(quote(), trip("roundTrip", 2, 2, "10:00", "18:00", "")));
+		JsonNode out = quote.get("route").get("outbound");
+		assertThat(out.get("source").asString()).isEqualTo("osrm");
+		assertThat(ma.atlaswings.backoffice.routing.Polyline.decode(out.get("geometry").asString())).hasSize(3);
+		assertThat(quote.get("route").get("return").get("geometry").asString()).isNotBlank();
+		// The road alone: only type, from and to.
+		JsonNode road = ok(client().post("/api/public/transfer/route?brand=" + BRAND, """
+				{"type":"airport","from":{"kind":"airport","airportId":"%s"},
+				 "to":{"kind":"address","label":"Riad Yasmine, Medina","lat":31.7,"lng":-8.0}}""".formatted(AIRPORT)));
+		assertThat(road.get("geometry").asString()).isEqualTo(out.get("geometry").asString());
+		assertThat(road.get("km").asDouble()).isEqualTo(out.get("km").asDouble());
+		assertThat(road.get("source").asString()).isEqualTo("osrm");
+		// The same place rules as the quote.
+		HttpResponse<String> bad = client().post("/api/public/transfer/route?brand=" + BRAND, """
+				{"type":"airport","from":{"kind":"address","label":"A","lat":31.7,"lng":-8.0},
+				 "to":{"kind":"address","label":"B","lat":31.65,"lng":-8.0}}""");
+		assertThat(bad.statusCode()).isEqualTo(400);
+		assertThat(JSON.readTree(bad.body()).get("reasons").get("from").asString()).isEqualTo("airport_required");
+		// The booking keeps the road.
+		JsonNode sent = JSON.readTree(client().post(requests(), request(trip("oneWay", 2, 2, "10:00", null, ""),
+				this.sedan, "")).body());
+		String id = this.jdbc.queryForObject("SELECT id::text FROM bookings WHERE reference = ?", String.class,
+				sent.get("reference").asString());
+		assertThat(ok(owner.get("/api/bookings/" + id)).get("transfer").get("geometry").asString())
+			.isEqualTo(out.get("geometry").asString());
+		// No road service: the estimate, and never a fake road.
+		this.router.forget();
+		this.roads.down = true;
+		try {
+			JsonNode estimate = ok(client().post(quote(), trip("oneWay", 2, 2, "11:00", null, "")));
+			assertThat(estimate.get("route").get("outbound").get("source").asString()).isEqualTo("estimate");
+			assertThat(estimate.get("route").get("outbound").get("geometry").isNull()).isTrue();
+		}
+		finally {
+			this.roads.reset();
+			this.router.forget();
+		}
 	}
 
 	@Test

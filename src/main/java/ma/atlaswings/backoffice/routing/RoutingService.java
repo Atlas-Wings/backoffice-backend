@@ -18,8 +18,9 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 /**
- * Road routes for option itineraries (design/option-itinerary). OSRM first; when it fails or times
- * out, straight segments (source "straight"). Results are cached by the points (preview and save).
+ * Road routes for option itineraries (design/option-itinerary). Owner, 2026-12-31 (real roads): Google first when a
+ * server key is set and there are at most 12 points, then OSRM (a failure is tried once more), then straight segments
+ * (source "straight"). Road results are cached by the points (preview and save); a straight one never is.
  */
 @Service
 public class RoutingService {
@@ -32,6 +33,9 @@ public class RoutingService {
 
 	private final RouteClient client;
 
+	/** Google's road (TransferRouter holds the key and its pauses); none in tests without a router. */
+	private final org.springframework.beans.factory.ObjectProvider<ma.atlaswings.backoffice.transfer.TransferRouter> google;
+
 	/** Road routes only (a straight one is never cached, so a retry tries OSRM again). */
 	private final Map<List<Point>, ItineraryRoute> cache = Collections
 		.synchronizedMap(new LinkedHashMap<>(64, 0.75f, true) {
@@ -41,8 +45,10 @@ public class RoutingService {
 			}
 		});
 
-	public RoutingService(RouteClient client) {
+	public RoutingService(RouteClient client,
+			org.springframework.beans.factory.ObjectProvider<ma.atlaswings.backoffice.transfer.TransferRouter> google) {
 		this.client = client;
+		this.google = google;
 	}
 
 	/**
@@ -60,18 +66,36 @@ public class RoutingService {
 				return cached;
 			}
 		}
-		try {
-			RouteClient.Road road = this.client.route(key);
-			ItineraryRoute route = new ItineraryRoute(road.geometry(),
-					BigDecimal.valueOf(road.meters() / 1000).setScale(1, RoundingMode.HALF_UP),
-					(int) Math.round(road.seconds() / 60), "osrm");
-			this.cache.put(key, route);
-			return route;
+		ma.atlaswings.backoffice.transfer.TransferRouter router = this.google.getIfAvailable();
+		RouteClient.Road road = (router != null) ? router.googleRoad(key) : null;
+		String source = "google";
+		if (road == null || road.geometry() == null) {
+			road = osrm(key);
+			source = "osrm";
 		}
-		catch (RuntimeException ex) {
-			logger.warn("Road route unavailable, using straight lines: {}", ex.getMessage());
+		if (road == null) {
 			return straight(key);
 		}
+		ItineraryRoute route = new ItineraryRoute(road.geometry(),
+				BigDecimal.valueOf(road.meters() / 1000).setScale(1, RoundingMode.HALF_UP),
+				(int) Math.round(road.seconds() / 60), source);
+		this.cache.put(key, route);
+		return route;
+	}
+
+	/** OSRM, tried once more when it fails; null when both tries fail. */
+	private RouteClient.Road osrm(List<Point> key) {
+		for (int attempt = 1; attempt <= 2; attempt++) {
+			try {
+				return this.client.route(key);
+			}
+			catch (RuntimeException ex) {
+				if (attempt == 2) {
+					logger.warn("Road route unavailable, using straight lines: {}", ex.getMessage());
+				}
+			}
+		}
+		return null;
 	}
 
 	/** Straight segments between the points (OSRM failed): no duration. */

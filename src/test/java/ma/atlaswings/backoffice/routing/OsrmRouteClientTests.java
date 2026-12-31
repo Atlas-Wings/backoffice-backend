@@ -74,7 +74,9 @@ class OsrmRouteClientTests {
 		assertThatThrownBy(() -> client.route(points)).hasMessageContaining("no route");
 		OsrmRouteClient nowhere = new OsrmRouteClient("http://127.0.0.1:1");
 		assertThatThrownBy(() -> nowhere.route(points)).isInstanceOf(IllegalStateException.class);
-		RoutingService routing = new RoutingService(nowhere);
+		RoutingService routing = new RoutingService(nowhere,
+				new org.springframework.beans.factory.support.StaticListableBeanFactory()
+					.getBeanProvider(ma.atlaswings.backoffice.transfer.TransferRouter.class));
 		assertThat(routing.route(points, true).source()).isEqualTo("straight");
 	}
 

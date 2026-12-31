@@ -210,6 +210,36 @@ class PrivacyAccessibilityItineraryIntegrationTests extends IntegrationTestBase 
 		assertThat(one.get("options").get(0).get("itinerary").get("route").isNull()).isTrue();
 	}
 
+	@Autowired
+	private ma.atlaswings.backoffice.routing.ItineraryRepair repair;
+
+	@Test
+	void straightRoutesAreRepairedInTheBackground() throws Exception {
+		// Owner, 2026-12-31 (real roads): saved while OSRM was down (straight lines, tried twice) ...
+		Client owner = loggedIn("owner@example.com");
+		this.router.down = true;
+		JsonNode created = created(owner.post("/api/products", product(option("\"shared\"", STOPS), null)));
+		String id = created.get("id").asString();
+		assertThat(created.get("options").get(0).get("itinerary").get("route").get("source").asString())
+			.isEqualTo("straight");
+		assertThat(this.router.calls).hasSize(2);
+		// ... the repair finds it and saves the road once OSRM answers; good routes are left alone.
+		this.router.down = false;
+		assertThat(this.repair.repair(10, 0)).isEqualTo(1);
+		JsonNode route = ok(owner.get("/api/products/" + id)).get("options").get(0).get("itinerary").get("route");
+		assertThat(route.get("source").asString()).isEqualTo("osrm");
+		assertThat(Polyline.decode(route.get("geometry").asString())).hasSize(5);
+		assertThat(this.repair.repair(10, 0)).isZero();
+		// A save with the same stops keeps a road, but asks again for a straight one.
+		this.router.down = true;
+		this.jdbc.update("UPDATE products SET options = jsonb_set(options, '{0,itinerary,route,source}', '\"straight\"')"
+				+ " WHERE id = ?::uuid", id);
+		this.router.down = false;
+		JsonNode saved = ok(owner.put("/api/products/" + id, product(option("\"shared\"", STOPS), null)));
+		assertThat(saved.get("options").get(0).get("itinerary").get("route").get("source").asString())
+			.isEqualTo("osrm");
+	}
+
 	@Test
 	void badStopsGiveReasonsWithTheirPath() throws Exception {
 		Client owner = loggedIn("owner@example.com");

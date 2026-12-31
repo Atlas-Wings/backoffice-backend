@@ -579,7 +579,9 @@ public class ProductService {
 			if (itinerary.stops().size() >= 2) {
 				ProductRequest.Option old = (before != null) ? OptionDefaults.option(before, option.id()) : null;
 				ProductRequest.OptionItinerary oldItinerary = (old != null) ? old.itinerary() : null;
+				// A stored road is kept when the stops are the same; a straight one is asked again (owner, 2026-12-31).
 				route = (oldItinerary != null && oldItinerary.route() != null
+						&& !"straight".equals(oldItinerary.route().source())
 						&& points(oldItinerary.stops()).equals(points(itinerary.stops()))) ? oldItinerary.route()
 								: this.routing.route(points(itinerary.stops()), true);
 			}
