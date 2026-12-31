@@ -294,7 +294,12 @@ class OnlinePaymentIntegrationTests extends IntegrationTestBase {
 			.isEqualTo(balance.get("url").asString());
 		// Emailed to the client.
 		assertThat(ok(owner.post(path + "/send-email", "")).get("sentTo").asString()).isEqualTo("emma@example.com");
-		assertThat(this.mails.to("emma@example.com").get(0).text()).contains(balance.get("url").asString());
+		// (The first email is the "request received" of the booking added by hand, owner 2026-12-31.)
+		assertThat(this.mails.to("emma@example.com").stream()
+			.filter((m) -> m.subject().startsWith("Payment link"))
+			.findFirst()
+			.orElseThrow()
+			.text()).contains(balance.get("url").asString());
 
 		// The old link ran out at Stripe: nothing changes on the booking.
 		assertThat(webhook(event("evt_link_exp", "checkout.session.expired",

@@ -67,11 +67,21 @@ public final class EmailTemplateCatalog {
 			new Block("block.staff", "Staff email only: the customer's contact and the back office button"),
 			new Block("block.help", "The WhatsApp help button and the brand name"));
 
+	/** The "request received" heading and intro (owner, 2026-12-31: never says confirmed). */
+	public static final String RECEIVED_HEADING = "We received your booking request";
+
 	private static List<Variable> receiptVariables(boolean staff) {
+		return receiptVariables(staff, false);
+	}
+
+	private static List<Variable> receiptVariables(boolean staff, boolean received) {
 		List<Variable> list = new java.util.ArrayList<>(List.of(
-				new Variable("email.heading", "The heading", staff ? "New booking AW-7KQ2M" : "Your booking is confirmed"),
+				new Variable("email.heading", "The heading", staff ? "New booking AW-7KQ2M"
+						: received ? RECEIVED_HEADING : "Your booking is confirmed"),
 				new Variable("email.intro", "The line under the heading (also the inbox preview)",
-						staff ? "Paid online on the booking form." : "Thank you, Emma. Here is your booking."),
+						staff ? "Paid online on the booking form."
+								: received ? "Thank you, Emma. We received your request and will confirm it soon."
+										: "Thank you, Emma. Here is your booking."),
 				new Variable("brand.name", "The brand", "Atlas Wings"),
 				new Variable("brand.website", "The brand's website", "https://atlaswings.ma"),
 				new Variable("customer.name", "The customer's full name", "Emma Laurent"),
@@ -106,9 +116,13 @@ public final class EmailTemplateCatalog {
 
 	public static final List<Definition> ALL = List.of(
 			new Definition("booking_confirmed", "Booking receipt", "customer",
-					"Staff confirm a new booking, or an online payment is received (on the form or with a payment link)",
+					"Staff confirm a new booking or add a confirmed one by hand, or an online payment is received (on the form or with a payment link)",
 					"Your booking {{booking.reference}} is confirmed", ReceiptEmail.DEFAULT_TEMPLATE,
 					receiptVariables(false), RECEIPT_BLOCKS, RECEIPT_ESCAPE),
+			new Definition("booking_received", "Booking request received", "customer",
+					"Staff add a booking by hand with the status New",
+					"We received your booking request {{booking.reference}}", ReceiptEmail.DEFAULT_TEMPLATE,
+					receiptVariables(false, true), RECEIPT_BLOCKS, RECEIPT_ESCAPE),
 			new Definition("booking_new_staff", "New booking", "staff",
 					"A booking request is sent on the form, a form booking is paid, or a transfer request is sent",
 					"New booking {{booking.reference}}: {{booking.product}}, {{booking.shortDate}}",
@@ -169,6 +183,17 @@ public final class EmailTemplateCatalog {
 	}
 
 	/** The sample receipt the previews use (made-up data). */
+	/** The preview of "request received": the customer sample, its heading and intro saying it waits. */
+	public static ReceiptEmail.Receipt sampleReceivedReceipt() {
+		ReceiptEmail.Receipt r = sampleReceipt(false);
+		return new ReceiptEmail.Receipt(RECEIVED_HEADING,
+				"Thank you, Emma. We received your request and will confirm it soon.", r.brandName(), r.brandWebsite(),
+				r.logoUrl(), r.productName(), r.imageUrl(), r.reference(), r.tripDate(), r.optionName(), r.timeText(),
+				r.peopleText(), r.pickupText(), r.dropoffText(), r.freeUntil(), r.lines(), r.total(), r.oldTotal(),
+				r.paid(), r.left(), r.helpWhatsapp(), r.staff(), r.guideText(), r.flightText(), r.statusText(),
+				r.returnLeg());
+	}
+
 	public static ReceiptEmail.Receipt sampleReceipt(boolean staff) {
 		return new ReceiptEmail.Receipt(staff ? "New booking AW-7KQ2M" : "Your booking is confirmed",
 				staff ? "Paid online on the booking form." : "Thank you, Emma. Here is your booking.", "Atlas Wings",

@@ -147,7 +147,15 @@ public class BookingEmails {
 			if (request.customer() && b.customer() != null && b.customer().email() != null
 					&& !b.customer().email().isBlank()) {
 				ReceiptEmail.Receipt r = receipt(b, false);
-				sendOne("booking_confirmed", b, b.customer().email(), "Your booking " + b.reference() + " is confirmed", r);
+				if ("NEW".equals(b.status())) {
+					// Owner, 2026-12-31: a booking added by hand as New gets "request received" (never "confirmed").
+					sendOne("booking_received", b, b.customer().email(),
+							"We received your booking request " + b.reference(), received(r, b));
+				}
+				else {
+					sendOne("booking_confirmed", b, b.customer().email(),
+							"Your booking " + b.reference() + " is confirmed", r);
+				}
 			}
 			if (request.staff()) {
 				ReceiptEmail.Receipt r = receipt(b, true);
@@ -161,6 +169,16 @@ public class BookingEmails {
 		catch (RuntimeException ex) {
 			logger.warn("Booking emails: not sent for booking {} ({})", request.bookingId(), ex.getClass().getSimpleName());
 		}
+	}
+
+	/** The receipt as a "request received" email: same content, the heading and intro say it waits. */
+	static ReceiptEmail.Receipt received(ReceiptEmail.Receipt r, BookingResponse.Booking b) {
+		return new ReceiptEmail.Receipt(ma.atlaswings.backoffice.mail.templates.EmailTemplateCatalog.RECEIVED_HEADING,
+				"Thank you, " + firstName(b.customer().fullName()) + ". We received your request and will confirm it soon.",
+				r.brandName(), r.brandWebsite(), r.logoUrl(), r.productName(), r.imageUrl(), r.reference(), r.tripDate(),
+				r.optionName(), r.timeText(), r.peopleText(), r.pickupText(), r.dropoffText(), r.freeUntil(), r.lines(),
+				r.total(), r.oldTotal(), r.paid(), r.left(), r.helpWhatsapp(), r.staff(), r.guideText(), r.flightText(),
+				r.statusText(), r.returnLeg());
 	}
 
 	private void sendOne(String key, BookingResponse.Booking b, String to, String subject, ReceiptEmail.Receipt r) {
@@ -379,8 +397,14 @@ public class BookingEmails {
 
 	/** Batch 22: a booking's values and blocks for a template preview. */
 	public ma.atlaswings.backoffice.mail.templates.EmailTemplateService.Data templateData(UUID bookingId, boolean staff) {
+		return templateData(bookingId, staff, false);
+	}
+
+	/** @param received the "request received" email (its heading and intro) */
+	public ma.atlaswings.backoffice.mail.templates.EmailTemplateService.Data templateData(UUID bookingId, boolean staff,
+			boolean received) {
 		BookingResponse.Booking b = this.bookings.getObject().forEmail(bookingId);
-		ReceiptEmail.Receipt r = receipt(b, staff);
+		ReceiptEmail.Receipt r = received ? received(receipt(b, false), b) : receipt(b, staff);
 		return new ma.atlaswings.backoffice.mail.templates.EmailTemplateService.Data(values(b, r), ReceiptEmail.blocks(r));
 	}
 

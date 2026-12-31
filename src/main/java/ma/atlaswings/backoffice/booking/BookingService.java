@@ -463,7 +463,14 @@ public class BookingService {
 		this.billing.issueReceipt(id, actorId);
 		Stored created = load(id);
 		this.auditLog.record(AuditAction.BOOKING_CREATED, actorId, TARGET, id, null, view(created));
-		return details(created);
+		// Owner, 2026-12-31: every booking added by hand emails the client, no switch: Confirmed = the confirmation,
+		// New = "request received". Sent after the commit (once: this save is the only trigger); a failed email
+		// never fails the booking; no address = nothing sent.
+		boolean address = created.customerEmail() != null && !created.customerEmail().isBlank();
+		if (address) {
+			this.bookingEmails.customer(id);
+		}
+		return details(created).withCustomerEmail(address ? "queued" : "no_address");
 	}
 
 	/**

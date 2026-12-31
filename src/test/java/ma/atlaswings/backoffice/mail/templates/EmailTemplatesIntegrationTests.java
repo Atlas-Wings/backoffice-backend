@@ -30,7 +30,7 @@ class EmailTemplatesIntegrationTests extends IntegrationTestBase {
 		user("manager@example.com", Role.MANAGER);
 		Client owner = loggedIn("owner@example.com");
 		JsonNode list = ok(owner.get("/api/email-templates"));
-		assertThat(list).hasSize(8);
+		assertThat(list).hasSize(9);
 		assertThat(list.get(0).get("key").asString()).isEqualTo("booking_confirmed");
 		assertThat(list.get(0).get("audience").asString()).isEqualTo("customer");
 		assertThat(list.get(0).get("customised").asBoolean()).isFalse();
@@ -69,7 +69,7 @@ class EmailTemplatesIntegrationTests extends IntegrationTestBase {
 				({{link.expiresIn}})</p><script>alert(1)</script>"}"""));
 		String html = saved.get("override").get("html").asString();
 		assertThat(html).contains("<a href=\"{{link.url}}\">here</a>").doesNotContain("<script", "onclick");
-		assertThat(ok(owner.get("/api/email-templates")).get(5).get("customised").asBoolean()).isTrue();
+		assertThat(ok(owner.get("/api/email-templates")).get(6).get("customised").asBoolean()).isTrue();
 
 		// The next reset email is the owner's.
 		this.mails.clear();

@@ -413,8 +413,14 @@ public abstract class IntegrationTestBase {
 		/** A slow mail service (ms per email), to check that requests don't wait for it. */
 		public volatile long delayMillis;
 
+		/** A mail service that is down: every send fails (nothing is kept). */
+		public volatile boolean failing;
+
 		@Override
 		public void send(MailMessage message) {
+			if (this.failing) {
+				throw new IllegalStateException("mail service down (test)");
+			}
 			if (this.delayMillis > 0) {
 				try {
 					Thread.sleep(this.delayMillis);

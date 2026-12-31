@@ -228,7 +228,37 @@ public final class BookingResponse {
 			ma.atlaswings.backoffice.payment.OnlinePaymentService.Link paymentLink,
 			ma.atlaswings.backoffice.product.PickupZones.Zone dropoffZone, boolean pickupLater,
 			ma.atlaswings.backoffice.billing.Billing.BookingDocs billing, boolean startsNextDay, String scheduleMode,
-			List<ma.atlaswings.backoffice.product.ProductRequest.TimeWindow> scheduleWindows) {
+			List<ma.atlaswings.backoffice.product.ProductRequest.TimeWindow> scheduleWindows,
+			String customerEmail) {
+
+		/** Without the create answer's customerEmail (null: every answer but create). */
+		public Booking(UUID id, String reference, Instant createdAt, ProductDetails product, UUID optionId,
+				String optionName, LocalDate tripDate, String startTime, int peopleCount, List<PeopleCount> people,
+				int seats, SeatsThatDay seatsThatDay, String pickupAddress, String flight, Ref vehicleClass,
+				String customerName, String customerPhone, Customer customer, Price price, BigDecimal total,
+				String currency, String status, String paymentStatus,
+				boolean paidBySystem, String source, Ref createdBy, Ref brand, Ref channel, FleetRef assignedTo,
+				Instant assignedAt, String internalNote, CancelInfo cancel, boolean seen, boolean locked, Instant lockedAt,
+				boolean toCheck, Instant updatedAt, Ref updatedBy, String cardText, List<String> warnings,
+				tools.jackson.databind.JsonNode formDetails, List<HistoryEntry> history,
+				ma.atlaswings.backoffice.product.PickupZones.Zone pickupZone, GuideCopy guide,
+				ma.atlaswings.backoffice.product.ProductRequest.OptionDropoff dropoff, String optionPrivacy,
+				tools.jackson.databind.JsonNode transfer, List<PaymentRecord> payments,
+				ma.atlaswings.backoffice.payment.OnlinePaymentService.Link paymentLink,
+				ma.atlaswings.backoffice.product.PickupZones.Zone dropoffZone, boolean pickupLater,
+				ma.atlaswings.backoffice.billing.Billing.BookingDocs billing, boolean startsNextDay, String scheduleMode,
+				List<ma.atlaswings.backoffice.product.ProductRequest.TimeWindow> scheduleWindows) {
+			this(id, reference, createdAt, product, optionId, optionName, tripDate, startTime, peopleCount, people, seats, seatsThatDay, pickupAddress, flight, vehicleClass, customerName, customerPhone, customer, price, total, currency, status, paymentStatus, paidBySystem, source, createdBy, brand, channel, assignedTo, assignedAt, internalNote, cancel, seen, locked, lockedAt, toCheck, updatedAt, updatedBy, cardText, warnings, formDetails, history, pickupZone, guide, dropoff, optionPrivacy, transfer, payments, paymentLink, dropoffZone, pickupLater, billing, startsNextDay, scheduleMode, scheduleWindows, null);
+		}
+
+		/**
+		 * Owner, 2026-12-31: the create answer says what happened to the client's email: "queued" (sent after the save)
+		 * or "no_address".
+		 */
+		public Booking withCustomerEmail(String value) {
+			return new Booking(this.id, this.reference, this.createdAt, this.product, this.optionId, this.optionName, this.tripDate, this.startTime, this.peopleCount, this.people, this.seats, this.seatsThatDay, this.pickupAddress, this.flight, this.vehicleClass, this.customerName, this.customerPhone, this.customer, this.price, this.total, this.currency, this.status, this.paymentStatus, this.paidBySystem, this.source, this.createdBy, this.brand, this.channel, this.assignedTo, this.assignedAt, this.internalNote, this.cancel, this.seen, this.locked, this.lockedAt, this.toCheck, this.updatedAt, this.updatedBy, this.cardText, this.warnings, this.formDetails, this.history, this.pickupZone, this.guide, this.dropoff, this.optionPrivacy, this.transfer, this.payments, this.paymentLink, this.dropoffZone, this.pickupLater, this.billing, this.startsNextDay, this.scheduleMode, this.scheduleWindows, value);
+		}
+
 
 		/** When the trip starts, for the free-cancellation deadline: see {@link BookingResponse#tripStart}. */
 		public java.time.LocalDateTime tripStart() {

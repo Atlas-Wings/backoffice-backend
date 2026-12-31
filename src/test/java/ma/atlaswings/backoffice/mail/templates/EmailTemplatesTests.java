@@ -70,7 +70,8 @@ class EmailTemplatesTests {
 			.isEqualTo(AuthMails.inviteHtml(name, "Hicham", "https://app.example/accept?token=x", "7 days"));
 		assertThat(html("login_email_changed", Map.of("user.name", name, "email.old", "a@x.ma", "email.new", "b@x.ma"),
 				Map.of())).isEqualTo(AuthMails.emailChangedHtml(name, "a@x.ma", "b@x.ma"));
-		assertThat(EmailTemplateCatalog.ALL).hasSize(8);
+		// Owner, 2026-12-31: + "Booking request received" (a booking added by hand as New).
+		assertThat(EmailTemplateCatalog.ALL).hasSize(9);
 	}
 
 	@Test

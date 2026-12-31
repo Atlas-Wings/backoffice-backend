@@ -313,12 +313,13 @@ public class EmailTemplateService {
 			return new Data(def.sampleValues(), Map.of());
 		}
 		boolean staff = "booking_new_staff".equals(def.key());
+		boolean received = "booking_received".equals(def.key());
 		if (bookingId != null) {
 			ma.atlaswings.backoffice.booking.BookingEmails emails = this.bookingEmails.getObject();
-			return emails.templateData(bookingId, staff);
+			return emails.templateData(bookingId, staff, received);
 		}
-		return new Data(def.sampleValues(),
-				ma.atlaswings.backoffice.booking.ReceiptEmail.blocks(EmailTemplateCatalog.sampleReceipt(staff)));
+		return new Data(def.sampleValues(), ma.atlaswings.backoffice.booking.ReceiptEmail.blocks(received
+				? EmailTemplateCatalog.sampleReceivedReceipt() : EmailTemplateCatalog.sampleReceipt(staff)));
 	}
 
 	private Content checked(EmailTemplateCatalog.Definition def, Content in) {
