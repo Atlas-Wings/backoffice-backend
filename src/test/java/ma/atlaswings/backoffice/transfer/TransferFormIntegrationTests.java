@@ -416,6 +416,9 @@ class TransferFormIntegrationTests extends IntegrationTestBase {
 
 		JsonNode list = ok(owner.get("/api/bookings?type=transfer&sort=tripDate"));
 		assertThat(list.get("items")).hasSize(2);
+		// Each row says it is a transfer (owner, 2026-12-31: the details skeleton keeps the map's place).
+		assertThat(list.get("items").get(0).get("transfer").asBoolean()).isTrue();
+		assertThat(list.get("items").get(1).get("transfer").asBoolean()).isTrue();
 		String outboundId = this.jdbc.queryForObject("SELECT id::text FROM bookings WHERE reference = ?", String.class,
 				outbound);
 		JsonNode booking = ok(owner.get("/api/bookings/" + outboundId));

@@ -357,6 +357,8 @@ class BookingsIntegrationTests extends IntegrationTestBase {
 		assertThat(all.get("totalItems").asLong()).isEqualTo(2);
 		assertThat(all.get("items").get(0).get("id").asString()).isEqualTo(b);
 		assertThat(all.get("items").get(0).get("seen").asBoolean()).isFalse();
+		// Not a transfer (owner, 2026-12-31: the row says so for the details skeleton).
+		assertThat(all.get("items").get(0).get("transfer").asBoolean()).isFalse();
 		assertThat(all.get("counts").get("all").asLong()).isEqualTo(2);
 		assertThat(all.get("counts").get("NEW").asLong()).isEqualTo(1);
 		assertThat(all.get("counts").get("ASSIGNED").asLong()).isEqualTo(1);

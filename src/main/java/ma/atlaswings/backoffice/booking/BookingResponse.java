@@ -35,6 +35,7 @@ public final class BookingResponse {
 	 * @param seen false = nobody opened it yet (the amber dot)
 	 * @param locked trip day + 1 passed: read only
 	 * @param toCheck still NEW after the trip date (not locked)
+	 * @param transfer true for a transfer form booking (owner, 2026-12-31: the details skeleton keeps the map's place)
 	 */
 	public record Row(UUID id, String reference, Instant createdAt, ProductRef product, String optionName,
 			LocalDate tripDate, String startTime, String customerName, String customerPhone, int peopleCount,
@@ -42,7 +43,22 @@ public final class BookingResponse {
 			String currency, boolean seen, boolean locked, boolean toCheck, String paymentMethod, String promoCode,
 			String paymentCardBrand, String paymentLast4, Ref paymentRecordedBy, boolean pickupLater,
 			boolean startsNextDay, String scheduleMode,
-			List<ma.atlaswings.backoffice.product.ProductRequest.TimeWindow> scheduleWindows, GuideCopy guide) {
+			List<ma.atlaswings.backoffice.product.ProductRequest.TimeWindow> scheduleWindows, GuideCopy guide,
+			boolean transfer) {
+
+		/** Without the transfer flag (false). */
+		public Row(UUID id, String reference, Instant createdAt, ProductRef product, String optionName,
+				LocalDate tripDate, String startTime, String customerName, String customerPhone, int peopleCount,
+				List<PeopleCount> people, FleetRef assignedTo, String status, String paymentStatus, BigDecimal total,
+				String currency, boolean seen, boolean locked, boolean toCheck, String paymentMethod, String promoCode,
+				String paymentCardBrand, String paymentLast4, Ref paymentRecordedBy, boolean pickupLater,
+				boolean startsNextDay, String scheduleMode,
+				List<ma.atlaswings.backoffice.product.ProductRequest.TimeWindow> scheduleWindows, GuideCopy guide) {
+			this(id, reference, createdAt, product, optionName, tripDate, startTime, customerName, customerPhone,
+					peopleCount, people, assignedTo, status, paymentStatus, total, currency, seen, locked, toCheck,
+					paymentMethod, promoCode, paymentCardBrand, paymentLast4, paymentRecordedBy, pickupLater,
+					startsNextDay, scheduleMode, scheduleWindows, guide, false);
+		}
 
 		/** Without the guide (owner, 2026-12-30: the booking's guide copy, as in the booking answer; null = none). */
 		public Row(UUID id, String reference, Instant createdAt, ProductRef product, String optionName,

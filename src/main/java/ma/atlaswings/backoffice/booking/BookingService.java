@@ -1772,7 +1772,7 @@ public class BookingService {
 				toCheck(s, today), (pay != null) ? pay.method() : null, (s.promo() != null) ? s.promo().code() : null,
 				(pay != null) ? pay.cardBrand() : null, (pay != null) ? pay.last4() : null,
 				(pay != null) ? pay.recordedBy() : null, s.pickupLater(), s.startsNextDay(), s.scheduleMode(),
-				s.scheduleWindows(), s.guide());
+				s.scheduleWindows(), s.guide(), s.transfer());
 	}
 
 	/** Batch 17: the latest payment of a booking for the list (method, card, who entered it). */
