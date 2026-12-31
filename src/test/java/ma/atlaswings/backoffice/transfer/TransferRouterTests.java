@@ -261,6 +261,28 @@ class TransferRouterTests {
 	}
 
 	@Test
+	void aBookingWaitsLongerForTheRoadThanAQuote() {
+		// No Google, OSRM slower than a quote's 3 s (a cold connection): the booking still gets the road.
+		RouteClient slow = (points) -> {
+			try {
+				Thread.sleep(4_500);
+			}
+			catch (InterruptedException ex) {
+				Thread.currentThread().interrupt();
+			}
+			return this.osrm.route(points);
+		};
+		TransferRouter router = router("", slow);
+		long start = System.nanoTime();
+		TransferRouter.Route booked = router.routeToBook(31.60, -8.03, 31.63, -7.99);
+		assertThat((System.nanoTime() - start) / 1_000_000).isBetween(4_000L, 7_000L);
+		assertThat(booked.source()).isEqualTo("osrm");
+		assertThat(router.cachedShape(31.60, -8.03, 31.63, -7.99)).isNotBlank();
+		// A quote for other points does not wait that long: the estimate after 3 s.
+		assertThat(router.route(31.50, -8.00, 31.70, -7.90).source()).isEqualTo("estimate");
+	}
+
+	@Test
 	void aLateShapeIsKeptNotPausedAndAskedOnce() throws Exception {
 		// A slow OSRM (our 1-per-second queue, a busy moment): 1.2 s a call.
 		java.util.concurrent.atomic.AtomicInteger calls = new java.util.concurrent.atomic.AtomicInteger();

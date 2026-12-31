@@ -539,7 +539,7 @@ public class TransferService {
 		Brand brand = brand(brandParam);
 		TransferSettings s = openSettings(brandParam);
 		Map<String, String> reasons = new LinkedHashMap<>();
-		Trip trip = trip(s, in, reasons);
+		Trip trip = trip(s, in, reasons, true);
 		Car car = car(s, trip, in, reasons);
 		if (!reasons.isEmpty()) {
 			throw invalid(reasons);
@@ -608,7 +608,7 @@ public class TransferService {
 		TransferSettings s = (started != null && started.activeAt(this.clock.instant())) ? this.settings.current()
 				: openSettings(brandParam);
 		Map<String, String> reasons = new LinkedHashMap<>();
-		Trip trip = trip(s, in, reasons);
+		Trip trip = trip(s, in, reasons, true);
 
 		// The car.
 		Car car = car(s, trip, in, reasons);
@@ -956,6 +956,11 @@ public class TransferService {
 	}
 
 	private Trip trip(TransferSettings s, TransferRequest in, Map<String, String> reasons) {
+		return trip(s, in, reasons, false);
+	}
+
+	/** @param booking a hold or a request: waits longer for the road (TransferRouter.routeToBook) */
+	private Trip trip(TransferSettings s, TransferRequest in, Map<String, String> reasons, boolean booking) {
 		if (in == null) {
 			reasons.put("body", "required");
 			return null;
@@ -1000,8 +1005,11 @@ public class TransferService {
 				|| reasons.containsKey("to")) {
 			return null;
 		}
-		TransferRouter.Route outbound = this.router.route(from.lat(), from.lng(), to.lat(), to.lng());
-		TransferRouter.Route back = roundTrip ? this.router.route(to.lat(), to.lng(), from.lat(), from.lng()) : null;
+		TransferRouter.Route outbound = booking ? this.router.routeToBook(from.lat(), from.lng(), to.lat(), to.lng())
+				: this.router.route(from.lat(), from.lng(), to.lat(), to.lng());
+		TransferRouter.Route back = !roundTrip ? null
+				: booking ? this.router.routeToBook(to.lat(), to.lng(), from.lat(), from.lng())
+						: this.router.route(to.lat(), to.lng(), from.lat(), from.lng());
 		if ("inCity".equals(type) && outbound.km() > s.places().inCityMaxKm()) {
 			reasons.put("to", "too_far_for_in_city");
 		}

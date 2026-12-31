@@ -55,6 +55,12 @@ public class TransferRouter {
 
 	static final Duration STEP_TIMEOUT = Duration.ofSeconds(3);
 
+	/**
+	 * A hold or a request (owner, 2026-12-31): with no Google answer it waits longer for the OSRM road, so a booking
+	 * is not saved with the estimate's km because one call was slow (a cold connection, our 1-per-second queue).
+	 */
+	static final Duration BOOKING_KM_WAIT = Duration.ofSeconds(8);
+
 	static final Duration QUOTA_PAUSE = Duration.ofMinutes(10);
 
 	/** Owner, 2026-12-31: a failure pauses a road service for seconds, not a minute. */
@@ -137,6 +143,17 @@ public class TransferRouter {
 	 * background into the shape cache. Only a real OSRM failure pauses OSRM.
 	 */
 	public Route route(double fromLat, double fromLng, double toLat, double toLng, Duration shapeWait) {
+		return route(fromLat, fromLng, toLat, toLng, shapeWait,
+				(shapeWait.compareTo(STEP_TIMEOUT) > 0) ? shapeWait : STEP_TIMEOUT);
+	}
+
+	/** A hold or a request: no shape wait, but up to BOOKING_KM_WAIT for the OSRM road when Google gives none. */
+	public Route routeToBook(double fromLat, double fromLng, double toLat, double toLng) {
+		return route(fromLat, fromLng, toLat, toLng, Duration.ZERO, BOOKING_KM_WAIT);
+	}
+
+	private Route route(double fromLat, double fromLng, double toLat, double toLng, Duration shapeWait,
+			Duration kmWait) {
 		String cacheKey = key(fromLat, fromLng, toLat, toLng);
 		List<RouteClient.Point> points = List.of(new RouteClient.Point(fromLat, fromLng),
 				new RouteClient.Point(toLat, toLng));
@@ -155,7 +172,7 @@ public class TransferRouter {
 			// No Google: the km AND the shape come from the same OSRM road, waited for STEP_TIMEOUT (POST /route: its
 			// longer wait). Late = the estimate now; the road finishes in the background, and the next ask takes it
 			// (from the shape cache, or by waiting for the same call in flight).
-			RouteClient.Road road = ready(osrmCall, (shapeWait.compareTo(STEP_TIMEOUT) > 0) ? shapeWait : STEP_TIMEOUT);
+			RouteClient.Road road = ready(osrmCall, kmWait);
 			if (road != null && road.meters() > 0) {
 				double km = Math.round(road.meters() / 100.0) / 10.0;
 				route = new Route(km, (int) Math.ceil(road.seconds() / 60.0), "osrm", road.geometry());
